@@ -153,19 +153,6 @@ class TestManualLabelCapacity(unittest.TestCase):
         selection = SimpleNamespace(list_of_cells=[[0, z, t] for t in range(5) for z in ALL_PLANES])
         self.rejected_without_changes(obj, lambda: obj.delete_cell(selection))
 
-    def test_mid_z_cut_accounts_for_temporary_reservation_and_two_additions(self):
-        for available in (1, 2):
-            with self.subTest(available=available):
-                high = LIMIT - available
-                obj = self.tracker([(0, [0], ALL_PLANES), (high, range(5), ALL_PLANES)])
-                if available == 1:
-                    self.rejected_without_changes(obj, lambda: obj.cut_cell_in_midz(0))
-                else:
-                    obj.cut_cell_in_midz(0)
-                    self.assertEqual({cell.label for cell in obj.jitcells}, {high, LIMIT - 1, LIMIT})
-                    self.assertEqual(list(obj._get_cell(LIMIT - 1).zs[0]), [0, 1])
-                    self.assertEqual(list(obj._get_cell(LIMIT).zs[0]), [2, 3, 4])
-
     def test_join_checks_fragments_and_the_merged_plane_together(self):
         high = LIMIT - 2
         obj = self.tracker([(0, range(5), ALL_PLANES), (high, range(5), ALL_PLANES)])

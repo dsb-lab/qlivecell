@@ -1516,32 +1516,6 @@ class cellSegTrack(object):
         if jitcellslen == len(self.jitcells_selected):
             self.jitcells_selected.append(self.jitcells[-1])
 
-    def cut_cell_in_midz(self, lab, tid=0):
-        cell = self._get_cell(lab)
-        zplanes_ids = [i for i in range(len(cell.zs[tid]))]
-        mid_plane = np.rint(len(zplanes_ids) / 2).astype("int64")
-        ids1 = [i for i in range(mid_plane)]
-        ids2 = [i for i in range(mid_plane, len(zplanes_ids))]
-        zs1 = [cell.zs[tid][i] for i in ids1]
-        zs2 = [cell.zs[tid][i] for i in ids2]
-        outlines1 = [cell.outlines[tid][i] for i in ids1]
-        outlines2 = [cell.outlines[tid][i] for i in ids2]
-
-        max_label = max(int(self.max_label), self._manual_max_label())
-        reserved = _require_label_capacity(max_label, 1)
-        # An empty first half does not contribute to the maximum before the second append.
-        count = 1 + bool(zs1)
-        if reserved + count > MAX_CELL_LABEL:
-            remaining_max = self._max_label_after_removals([lab], max_label)
-            _require_label_capacity(remaining_max, count)
-
-        self.max_label = max_label
-        self._del_cell(cell.label)
-        self.update_label_attributes()
-        self.append_cell_from_outlines_t(outlines1, zs1, cell.times[tid])
-        self.append_cell_from_outlines_t(outlines2, zs2, cell.times[tid])
-        self.update_label_attributes()
-
     def add_cell(self, PACP):
         if self._err_corr_args["line_builder_mode"] == "points":
             lines = []
