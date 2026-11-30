@@ -3,10 +3,13 @@ from numba import jit, njit, prange, typeof
 from numba.typed import List
 from numba.types import ListType
 
-from ..dataclasses import CTattributes, construct_jitCell_from_Cell, jitCell
+from ..dataclasses import (LABEL_DTYPE, CTattributes, _check_cell_label_value,
+                           construct_jitCell_from_Cell, jitCell)
 from ..segmentation.segmentation_tools import (extract_cell_centers,
                                                label_per_z, label_per_z_jit)
 from ..tools.cell_tools import create_cell, update_cell
+from ..tools.ct_tools import (_apply_label_changes, _check_label_changes,
+                              _check_label_raster)
 
 
 def isListEmpty(inList):
@@ -181,6 +184,7 @@ def _order_labels_t(unique_labels_T, max_label):
         Q.append(Qp)
         for j in range(len(p)):
             n = p[j]
+            _check_cell_label_value(n)
             Ci[n].append(i)
             Cj[n].append(j)
 
@@ -201,26 +205,16 @@ def _order_labels_t(unique_labels_T, max_label):
     for i in prange(len(Q)):
         q = List()
         for val in Q[i]:
-            q.append(np.uint16(val))
+            q.append(LABEL_DTYPE(val))
         newQ.append(q)
 
     return P, newQ, PQ
 
 
 def create_toy_cell():
-    """
-    Create a toy cell.
-
-    This function creates a toy cell with minimal attributes for testing purposes.
-
-    Returns
-    -------
-    cell : Cell
-        A toy cell object with minimal attributes.
-
-    """
+    """Create a template cell for initializing empty typed caches."""
     cell = create_cell(
-        -1,
+        0,
         [[0]],
         [0],
         [[np.asarray([[0, 0]]).astype("int16")]],
@@ -432,7 +426,7 @@ def _init_cell(
                 OUTLINES[-1].append(np.asarray(Outlines_tz[t][z][id_l], dtype="uint16"))
                 MASKS[-1].append(np.asarray(Masks_tz[t][z][id_l], dtype="uint16"))
 
-    cell = create_cell(np.uint16(lab), ZS, TIMES, OUTLINES, MASKS, None)
+    cell = create_cell(lab, ZS, TIMES, OUTLINES, MASKS, None)
 
     return cell
 
@@ -524,6 +518,7 @@ def quickhull_2d(S: np.ndarray) -> np.ndarray:
 
 @njit
 def prepare_labels_stack_for_tracking(labels_stack):
+    _check_label_raster(labels_stack)
     times = labels_stack.shape[0]
     zs = labels_stack.shape[1]
 
@@ -582,8 +577,10 @@ def prepare_labels_stack_for_tracking(labels_stack):
             Outlines[t].append(outlinesz)
             Masks[t].append(masksz)
 
-            labels = np.unique(labels_stack[t, z])[1:]
+            labels = np.unique(labels_stack[t, z])
             for lab in labels:
+                if lab == 0:
+                    continue
                 idxs = np.where(lab == labels_stack[t, z])
                 idxs = np.vstack((idxs[1], idxs[0]))
                 mask = idxs.transpose()
@@ -596,50 +593,24 @@ def prepare_labels_stack_for_tracking(labels_stack):
     return Labels, Outlines, Masks
 
 
-# No prange here as it's not safe to write into labels in parallel
-# @njit
-# def replace_labels_t(labels, lab_corr):
-#     labels_t_copy = labels.copy()
-#     if lab_corr.shape[0] == 0:
-#         return labels_t_copy
-    
-#     for lab_init, lab_final in lab_corr:
-#         idxs = np.where(lab_init + 1 == labels)
-
-#         idxz = idxs[0]
-#         idxx = idxs[1]
-#         idxy = idxs[2]
-
-#         for q in range(len(idxz)):
-#             labels_t_copy[idxz[q], idxx[q], idxy[q]] = lab_final + 1
-#     return labels_t_copy
-
-# No prange here as it's not safe to write into labels in parallel
 @njit
 def replace_labels_t(labels, lab_corr):
-    out = labels.copy()
-    if lab_corr.shape[0] == 0:
-        return out
-
-    for i in range(lab_corr.shape[0]):
-        lab_init = lab_corr[i, 0] + 1
-        lab_final = lab_corr[i, 1] + 1
-
-        z, x, y = np.where(labels == lab_init)
-        for q in range(len(z)):
-            out[z[q], x[q], y[q]] = lab_final
-
-    return out
+    _check_label_changes(lab_corr)
+    _check_label_raster(labels)
+    out = np.empty_like(labels, dtype=LABEL_DTYPE)
+    out[:] = labels
+    return _apply_label_changes(labels, out, lab_corr)
 
 
 @njit(parallel=False)
 def replace_labels_in_place(labels, label_correspondance):
-    labels_copy = np.zeros_like(labels, dtype="uint16")
+    _check_label_raster(labels)
+    for corr in label_correspondance:
+        _check_label_changes(corr)
+
+    labels_copy = np.empty_like(labels, dtype=LABEL_DTYPE)
+    labels_copy[:] = labels
     for t in prange(len(label_correspondance)):
         t = np.uint16(t)
-        corr = label_correspondance[t]
-        if corr.shape[0] > 0: 
-            labels_copy[t] = replace_labels_t(labels[t], corr)
-        else:
-            labels_copy[t] = labels[t]
+        _apply_label_changes(labels[t], labels_copy[t], label_correspondance[t])
     return labels_copy

@@ -4,12 +4,14 @@ import os
 import re
 
 import numpy as np
-from numba import njit, prange
+from numba import njit
 from scipy.spatial import ConvexHull
 
-from ..dataclasses import Cell, cellSegTrack_info
+from ..dataclasses import LABEL_DTYPE, Cell, cellSegTrack_info
 from .cell_tools import create_cell
-from .ct_tools import compute_labels_stack
+from .ct_tools import (_apply_label_changes, _as_label_changes, _as_label_raster,
+                       _check_label_changes, _check_label_destination, _check_label_raster,
+                       compute_labels_stack)
 from .input_tools import tif_reader_5D
 from .tools import correct_path
 from skimage.exposure import rescale_intensity
@@ -156,6 +158,7 @@ def save_cells_to_json(cells, CT_info, path=None):
 def save_labels_stack(
     labels_stack, pthsave, times, filename=None, split_times=False, name_format="{}"
 ):
+    labels_stack = _as_label_raster(labels_stack)
     if split_times:
         if not os.path.isdir(pthsave):
             os.mkdir(pthsave)
@@ -209,7 +212,7 @@ def save_cells_to_labels_stack(
 
     labels_stack = np.zeros(
         (len(times), CT_info.slices, CT_info.stack_dims[0], CT_info.stack_dims[1]),
-        dtype="uint16",
+        dtype=LABEL_DTYPE,
     )
     labels_stack = compute_labels_stack(labels_stack, cells)
     save_labels_stack(
@@ -293,7 +296,7 @@ def load_cells_from_labels_stack(path=None, times=None, split_times=False):
             correct_path(pthload), range(times), name_format="_labels", extension=".npy"
         )
     else:
-        labels_stack = np.load(pthload + ".npy")
+        labels_stack = _as_label_raster(np.load(pthload + ".npy"))
 
     cells = []
     unique_labels_T = [np.unique(labs) for labs in labels_stack]
@@ -341,8 +344,6 @@ def load_cells_from_labels_stack(path=None, times=None, split_times=False):
 
 load_cells = load_cells_from_labels_stack
 
-import numpy as np
-from numba import njit
 from numba.typed import List
 from tifffile import imwrite
 
@@ -350,7 +351,7 @@ from tifffile import imwrite
 def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
     labels_stack = np.zeros(
         (CT_info.times, CT_info.slices, CT_info.stack_dims[0], CT_info.stack_dims[1]),
-        dtype="uint16",
+        dtype=LABEL_DTYPE,
     )
     labels_stack = compute_labels_stack(labels_stack, cells)
 
@@ -497,7 +498,7 @@ def read_split_times(
                 del IMG
             elif extension == ".npy":
                 IMG = np.load(path_to_file)
-                IMGS.append(IMG.astype("uint16"))
+                IMGS.append(_as_label_raster(IMG))
     if extension == ".npy":
         return np.array(IMGS)
     else:
@@ -539,12 +540,20 @@ def read_split_vectors(
 
 
 def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, batch_args):
-    post_range = prange(post_range_start, post_range_end)
     name_format = batch_args["name_format_save"]
-    for postt in post_range:
-        labs_stack = np.load(path_to_save + name_format.format(postt) + ".npy")
-        new_labs_stack = labs_stack.copy()
-        new_labs_stack = _sub_labs(labs_stack, new_labs_stack, lcT[postt])
+    # Validate the full range before rewriting any files. Native rasters need only a header read.
+    substitutions = []
+    for postt in range(post_range_start, post_range_end):
+        if not len(lcT[postt]):
+            continue
+        changes = _as_label_changes(lcT[postt])
+        path = path_to_save + name_format.format(postt) + ".npy"
+        _check_label_raster(np.load(path, mmap_mode="r"))
+        substitutions.append((postt, path, changes))
+
+    for postt, path, changes in substitutions:
+        labs_stack = np.load(path).astype(LABEL_DTYPE, copy=False)
+        new_labs_stack = _apply_label_changes(labs_stack, labs_stack.copy(), changes)
         save_labels_stack(
             new_labs_stack,
             path_to_save,
@@ -557,18 +566,11 @@ def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, batch
 
 @njit(parallel=False)
 def _sub_labs(labs_pre, labs_post, lct):
-    for lab_change in lct:
-        pre_label = lab_change[0] + 1
-        post_label = lab_change[1] + 1
-
-        idxs = np.where(labs_pre == pre_label)
-        zs = idxs[0]
-        xs = idxs[1]
-        ys = idxs[2]
-        for p in prange(len(zs)):
-            z = zs[p]
-            x = xs[p]
-            y = ys[p]
-            labs_post[z, x, y] = post_label
-
-    return labs_post
+    _check_label_destination(labs_post)
+    _check_label_changes(lct)
+    _check_label_raster(labs_pre)
+    if labs_post is labs_pre:
+        labs_pre = labs_pre.copy()
+    else:
+        _check_label_raster(labs_post)
+    return _apply_label_changes(labs_pre, labs_post, lct)

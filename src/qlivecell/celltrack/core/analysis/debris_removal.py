@@ -47,6 +47,7 @@ def plot_cell_sizes(CT, **kwargs):
 
 
 import numpy as np
+from ..dataclasses import _require_label_capacity
 
 
 def remove_small_cells(CT, area_th, update_labels=False):
@@ -62,6 +63,11 @@ def remove_small_cells(CT, area_th, update_labels=False):
             areas.append(area)
         if np.mean(areas) < area_th:
             labs_to_remove.append(cell.label)
+
+    if labs_to_remove:
+        max_label = max(int(CT.max_label), CT._manual_max_label())
+        _require_label_capacity(max_label, len(labs_to_remove))
+        CT.max_label = max_label
 
     for lab in labs_to_remove:
         CT._del_cell(lab)

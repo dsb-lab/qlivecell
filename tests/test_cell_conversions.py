@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -7,6 +8,8 @@ import numpy as np
 from numba import njit, typed
 
 from qlivecell.celltrack.core.dataclasses import (
+    LABEL_DTYPE,
+    MAX_CELL_LABEL,
     Cell,
     construct_Cell_from_jitCell,
     construct_jitCell_from_Cell,
@@ -15,9 +18,14 @@ from qlivecell.celltrack.core.dataclasses import (
 from qlivecell.celltrack.core.tools.cell_tools import (
     _extract_jitcell_from_label_stack,
     _predefine_jitcell_inputs,
+    create_cell,
 )
 from qlivecell.celltrack.core.tools.save_tools import load_cells_from_json, save_cells_to_json
-from qlivecell.celltrack.core.tracking.tracking_tools import create_toy_cell
+from qlivecell.celltrack.core.tracking.tracking_tools import (
+    _init_CT_cell_attributes,
+    _reinit_update_CT_cell_attributes,
+    create_toy_cell,
+)
 
 
 def make_cell(rem=False):
@@ -107,12 +115,18 @@ class TestCellConversions(unittest.TestCase):
                 cell = make_cell()
                 cell.times[0] = value
                 cell.zs[0][0] = value
-                cell.label = 65535
+                cell.label = MAX_CELL_LABEL
                 cell.outlines[0][0][0] = [0, 65535]
                 cell.masks[0][0][0] = [65535, 0]
                 jitcell = construct_jitCell_from_Cell(cell)
                 self.assert_cells_equal(cell, jitcell)
                 self.assert_cells_equal(cell, construct_Cell_from_jitCell(jitcell))
+        for label in (0, 123, MAX_CELL_LABEL):
+            with self.subTest(label=label):
+                cell = create_cell(label, [], [], [], [])
+                self.assertIsInstance(cell.label, LABEL_DTYPE)
+                self.assertEqual(cell.label, label)
+                self.assertEqual(construct_jitCell_from_Cell(cell).label, label)
 
     def test_invalid_indices(self):
         invalid_values = [
@@ -131,17 +145,43 @@ class TestCellConversions(unittest.TestCase):
                         construct_jitCell_from_Cell(cell)
 
     def test_invalid_labels(self):
-        for value in (-1, 65536, 2 ** 63, 1.5, np.nan, np.inf, "1", True):
+        for value in (-1, 1.5, np.nan, np.inf, "1", True):
             with self.subTest(value=value):
                 cell = make_cell()
+                with self.assertRaisesRegex(ValueError, "label"):
+                    replace(cell, label=value)
+                with self.assertRaisesRegex(ValueError, "label"):
+                    create_cell(value, [], [], [], [])
                 cell.label = value
                 with self.assertRaisesRegex(ValueError, "label"):
                     construct_jitCell_from_Cell(cell)
-        for value in (-1, 65536, np.iinfo("int64").max):
-            with self.subTest(jit_label=value):
-                jitcell = construct_jitCell_from_Cell(make_cell())
-                jitcell.label = value
+        for value in (MAX_CELL_LABEL + 1, MAX_CELL_LABEL + 2,
+                      np.uint64(2 ** 64 - 1), 2 ** 64):
+            with self.subTest(value=value):
+                cell = make_cell()
+                with self.assertRaisesRegex(OverflowError, r"^Maximum cell label capacity exceeded\.$"):
+                    replace(cell, label=value)
+                with self.assertRaisesRegex(OverflowError, r"^Maximum cell label capacity exceeded\.$"):
+                    create_cell(value, [], [], [], [])
+                cell.label = value
+                with self.assertRaisesRegex(OverflowError, r"^Maximum cell label capacity exceeded\.$"):
+                    construct_jitCell_from_Cell(cell)
+
+        jitcell = construct_jitCell_from_Cell(make_cell())
+        jit_inputs = _predefine_jitcell_inputs()
+        for value in (-1, 1.5):
+            with self.subTest(jit_constructor_label=value):
                 with self.assertRaisesRegex(ValueError, "label"):
+                    jitCell(value, *jit_inputs[1:])
+        jitcell.label = -1
+        with self.assertRaisesRegex(ValueError, "label"):
+            construct_Cell_from_jitCell(jitcell)
+        for value in (MAX_CELL_LABEL + 1, np.iinfo("int64").max):
+            with self.subTest(jit_label=value):
+                with self.assertRaisesRegex(OverflowError, r"^Maximum cell label capacity exceeded\.$"):
+                    jitCell(value, *jit_inputs[1:])
+                jitcell.label = value
+                with self.assertRaisesRegex(OverflowError, r"^Maximum cell label capacity exceeded\.$"):
                     construct_Cell_from_jitCell(jitcell)
 
     def test_invalid_coordinates(self):
@@ -236,7 +276,16 @@ class TestCellConversions(unittest.TestCase):
         self.assert_cells_equal(empty, result)
         self.assert_cells_equal(empty, construct_jitCell_from_Cell(result))
         toy = create_toy_cell()
+        self.assertEqual(toy.label, 0)
         self.assert_cells_equal(toy, construct_jitCell_from_Cell(toy))
+        ctattr = _init_CT_cell_attributes([])
+        self.assertEqual(len(ctattr.Labels), 0)
+        _reinit_update_CT_cell_attributes([], 2, 3, ctattr)
+        for name in ("Labels", "Outlines", "Masks", "Centersi", "Centersj"):
+            self.assertEqual(
+                [[len(plane) for plane in frame] for frame in getattr(ctattr, name)],
+                [[0, 0]] * 3,
+            )
         labels = np.zeros((1, 1, 5, 5), dtype="uint16")
         labels[0, 0, 1:4, 1:4] = 2
         unique_labels_T = typed.List([typed.List([0, 2])])

@@ -23,7 +23,8 @@ from .core.analysis.quantification import (correct_drift, extract_fluoro,
                                            plot_channel_quantification_bar,
                                            plot_channel_quantification_hist,
                                            quantify_channels)
-from .core.dataclasses import (backup_CellTrack, cellSegTrack_info,
+from .core.dataclasses import (MAX_CELL_LABEL, _require_label_capacity,
+                               backup_CellTrack, cellSegTrack_info,
                                construct_Cell_from_jitCell,
                                construct_jitCell_from_Cell, jitCell)
 from .core.multiprocessing import (multiprocess_add_tasks, multiprocess_end,
@@ -54,7 +55,8 @@ from .core.segmentation.segmentation_tools import (assign_labels,
 from .core.segmentation.segmentation_training import (
     check_and_fill_train_segmentation_args, get_training_set,
     train_CellposeModel, train_StardistModel)
-from .core.tools.batch_tools import (_init_hints, _update_mito_apo_events,
+from .core.tools.batch_tools import (_future_label_changes, _init_hints,
+                                     _max_label_outside_batch, _update_mito_apo_events,
                                      add_lab_change, check_and_fill_batch_args,
                                      check_and_remove_if_cell_apoptotic,
                                      check_and_remove_if_cell_mitotic,
@@ -79,7 +81,7 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
                                     find_t_discontinuities_jit,
                                     find_z_discontinuities_jit, update_cell,
                                     update_jitcell, update_jitcells)
-from .core.tools.ct_tools import (check_and_override_args,
+from .core.tools.ct_tools import (_as_label_changes, check_and_override_args,
                                   compute_labels_stack, compute_point_stack,
                                   find_discontinuities_unique_labels_T)
 from .core.tools.input_tools import (get_file_name, get_file_names,
@@ -89,7 +91,7 @@ from .core.tools.save_tools import (extract_integer_from_filename,
                                     save_3Dstack, save_4Dstack,
                                     save_4Dstack_labels,read_split_vectors,
                                     save_cells_to_labels_stack, save_CT_info,
-                                    save_labels_stack, substitute_labels)
+                                    substitute_labels)
 from .core.tools.stack_tools import (construct_RGB, isotropize_hyperstack,
                                      isotropize_stack, isotropize_stackRGB)
 from .core.tools.tools import (check_and_fill_error_correction_args,
@@ -108,7 +110,7 @@ from .core.tracking.tracking_tools import (
     _extract_unique_labels_per_time, _init_cell, _init_CT_cell_attributes,
     _order_labels_t, _reinit_update_CT_cell_attributes,
     _update_CT_cell_attributes, get_labels_centers,
-    prepare_labels_stack_for_tracking, replace_labels_in_place,
+    prepare_labels_stack_for_tracking, replace_labels_t,
     replace_labels_t)
 
 
@@ -818,6 +820,7 @@ class cellSegTrack(object):
         boverlap = 1
         rounds = np.int32(np.ceil((totalsize) / (bsize - boverlap)))
         maxlab = 0
+        label_correspondance_T = []
         printfancy("")
         for bnumber in range(rounds):
             first = (bsize * bnumber) - (boverlap * bnumber)
@@ -832,12 +835,23 @@ class cellSegTrack(object):
             if len(times) <= boverlap:
                 continue
 
-            labels = read_split_times(
-                self.path_to_save,
-                times,
-                name_format=self._batch_args["name_format_save"],
-                extension=".npy",
-            )
+            if bnumber == 0:
+                labels = read_split_times(
+                    self.path_to_save,
+                    times,
+                    name_format=self._batch_args["name_format_save"],
+                    extension=".npy",
+                )
+                label_correspondance_T.append(_as_label_changes([]))
+            else:
+                # Carry the tracked overlap forward while leaving the saved rasters intact.
+                labels[0] = labels[1]
+                labels[1] = read_split_times(
+                    self.path_to_save,
+                    times[-1:],
+                    name_format=self._batch_args["name_format_save"],
+                    extension=".npy",
+                )[0]
 
             IMGS, metadata = read_split_times(
                 self.path_to_data,
@@ -846,7 +860,6 @@ class cellSegTrack(object):
                 extension=self._batch_args["extension"],
             )
 
-            labels = labels.astype("uint16")
             Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)
             TLabels, TOutlines, TMasks, TCenters = get_labels_centers(
                 IMGS[:, :, self.channels_order[0], :, :], Labels, Outlines, Masks
@@ -871,30 +884,21 @@ class cellSegTrack(object):
                     lab_max=maxlab,
                 )
 
-            # Force each array on label correspondance to be (n,2), even if n=0
-            label_correspondance = List()
-            for sublist in _label_correspondance:
-                if len(sublist) == 0:
-                    arr = np.empty((0, 2), dtype=np.uint16)
-                else:
-                    arr = np.asarray(sublist, dtype=np.uint16).reshape((-1, 2))
-                label_correspondance.append(arr)
-
-            # label_correspondance = List(
-            #     [np.array(sublist).astype("uint16") for sublist in _label_correspondance]
-            # )
-            
-            labels_new = replace_labels_in_place(labels, label_correspondance)
-
-            maxlab = np.maximum(np.max(labels_new) - 1, maxlab)
-            save_labels_stack(
-                labels_new,
-                self.path_to_save,
-                times,
-                split_times=True,
-                name_format=self._batch_args["name_format_save"],
-            )
+            label_changes = _as_label_changes([
+                [source, target] for source, target in _label_correspondance[1]
+                if source != target
+            ])
+            if len(label_changes):
+                labels[1] = replace_labels_t(labels[1], label_changes)
+            label_correspondance_T.append(label_changes)
+            for labels_t in FinalLabels:
+                maxlab = max(maxlab, max(labels_t, default=0))
             printclear(1)
+
+        substitute_labels(
+            0, len(label_correspondance_T), self.path_to_save, label_correspondance_T,
+            self._batch_args,
+        )
 
     def init_cells_segmentation(
         self, FinalLabels, Labels_tz, Outlines_tz, Masks_tz, label_correspondance
@@ -1240,6 +1244,28 @@ class cellSegTrack(object):
         self._labels[:] = [cell.label for cell in self.jitcells]
         self._labels_selected[:] = [cell.label for cell in self.jitcells_selected]
 
+    def _manual_max_label(self, removed=()):
+        # The live batch can contain edits that have not reached unique_labels_T yet.
+        first, last = self.batch_times_list_global[0], self.batch_times_list_global[-1]
+        return max(
+            max((cell.label for cell in self.jitcells
+                 if cell.label not in removed and any(len(zs) for zs in cell.zs)), default=-1),
+            _max_label_outside_batch(self.unique_labels_T, first, last),
+            nb_get_max_nest_list(self.label_correspondance_T),
+        )
+
+    def _max_label_after_removals(self, removed, max_label):
+        # Recomputing the maximum releases reservations that did not reach future frames.
+        remaining_max = self._manual_max_label(set(removed))
+        first_future_time = self.batch_times_list_global[-1] + 1
+        for offset, label in enumerate(removed, 1):
+            changes = _future_label_changes(
+                first_future_time, label, self.label_correspondance_T, self.unique_labels_T
+            )
+            if next(changes, None) is not None:
+                remaining_max = max(remaining_max, max_label + offset)
+        return remaining_max
+
     def block_cells(self, list_of_cells):
         unblocked_cells = []
         for cell in list_of_cells:
@@ -1333,12 +1359,12 @@ class cellSegTrack(object):
             final_outlines.append(new_outline_sorted_highres)
             masks.append(mask_from_outline(new_outline_sorted_highres))
 
-        # compute current max lab
+        new_label = _require_label_capacity(self._manual_max_label(), 1)
         self.update_label_attributes()
 
         # create cell
         new_cell = create_cell(
-            self.max_label + 1,
+            new_label,
             [zs],
             [t],
             [final_outlines],
@@ -1352,7 +1378,7 @@ class cellSegTrack(object):
             ],
         )
         # update max label to new value
-        self.max_label += 1
+        self.max_label = new_label
         new_jitcell = construct_jitCell_from_Cell(new_cell)
         stack = self.hyperstack[
             :,
@@ -1423,12 +1449,12 @@ class cellSegTrack(object):
                 final_outlines[-1].append(new_outline_sorted_highres)
                 masks[-1].append(mask_from_outline(new_outline_sorted_highres))
 
-        # compute current max lab
+        new_label = _require_label_capacity(self._manual_max_label(), 1)
         self._get_max_label()
 
         # create cell
         new_cell = create_cell(
-            self.max_label + 1,
+            new_label,
             zs,
             ts,
             final_outlines,
@@ -1443,7 +1469,7 @@ class cellSegTrack(object):
         )
 
         # update max label to new value
-        self.max_label += 1
+        self.max_label = new_label
         new_jitcell = construct_jitCell_from_Cell(new_cell)
         stack = self.hyperstack[
             :,
@@ -1478,9 +1504,10 @@ class cellSegTrack(object):
         None
             The function appends a new cell to the list of cells in place.
         """
+        new_label = _require_label_capacity(self._manual_max_label(), 1)
         self.update_label_attributes()
-
-        cell.label = self.max_label + 1
+        cell.label = new_label
+        self.max_label = new_label
 
         jitcellslen = len(self.jitcells_selected)
         self.jitcells.append(cell)
@@ -1499,6 +1526,16 @@ class cellSegTrack(object):
         zs2 = [cell.zs[tid][i] for i in ids2]
         outlines1 = [cell.outlines[tid][i] for i in ids1]
         outlines2 = [cell.outlines[tid][i] for i in ids2]
+
+        max_label = max(int(self.max_label), self._manual_max_label())
+        reserved = _require_label_capacity(max_label, 1)
+        # An empty first half does not contribute to the maximum before the second append.
+        count = 1 + bool(zs1)
+        if reserved + count > MAX_CELL_LABEL:
+            remaining_max = self._max_label_after_removals([lab], max_label)
+            _require_label_capacity(remaining_max, count)
+
+        self.max_label = max_label
         self._del_cell(cell.label)
         self.update_label_attributes()
         self.append_cell_from_outlines_t(outlines1, zs1, cell.times[tid])
@@ -1652,7 +1689,7 @@ class cellSegTrack(object):
         self.nactions += 1
         self._tz_actions.append([PACP.t, PACP.z])
 
-    def delete_cell(self, PACP, count_action=True):
+    def delete_cell(self, PACP, count_action=True, joining=False):
         cells = [x[0] for x in PACP.list_of_cells]
         cell_times = {}
         Zs = [x[1] for x in PACP.list_of_cells]
@@ -1660,6 +1697,43 @@ class cellSegTrack(object):
 
         if len(cells) == 0:
             return
+
+        for lab, z, t in PACP.list_of_cells:
+            cell_times.setdefault(lab, {}).setdefault(t, []).append(z)
+
+        # Project the remaining indices. Spatial splitting keeps one run at each
+        # surviving time, so temporal splits are counted on those same times.
+        fragments = 0
+        removed = []
+        for cell in self.jitcells:
+            lab = cell.label
+            if lab not in cell_times:
+                continue
+            remaining_times = []
+            for t, zs in zip(cell.times, cell.zs):
+                if t in cell_times[lab]:
+                    zs = list(zs)
+                    for z in cell_times[lab][t]:
+                        zs.remove(z)
+                    zs.sort()
+                    fragments += sum(b - a > 1 for a, b in zip(zs, zs[1:]))
+                if len(zs):
+                    remaining_times.append(t)
+            if remaining_times:
+                remaining_times.sort()
+                fragments += sum(b - a > 1 for a, b in zip(remaining_times, remaining_times[1:]))
+            else:
+                removed.append(lab)
+
+        max_label = self._manual_max_label()
+        last_label = _require_label_capacity(max_label, len(removed) + fragments)
+        if joining and last_label == MAX_CELL_LABEL:
+            if not fragments:
+                # Reservations follow the order in which cells lose their last plane.
+                last_edit = {lab: i for i, lab in enumerate(cells)}
+                removed.sort(key=last_edit.get)
+                last_label = self._max_label_after_removals(removed, max_label)
+            _require_label_capacity(last_label, 1)
 
         if count_action:
             self.nactions += 1
@@ -1706,10 +1780,6 @@ class cellSegTrack(object):
             z = Zs[i]
             t = Ts[i]
             cell = self._get_cell(lab)
-            if lab not in cell_times:
-                cell_times[lab] = []
-            if t not in cell_times[lab]:
-                cell_times[lab].append(t)
             tid = cell.times.index(t)
 
             idrem = cell.zs[tid].index(z)
@@ -1778,9 +1848,7 @@ class cellSegTrack(object):
                 for new_jitcell in new_cells:
                     new_labs.append(new_jitcell.label)
                     # Apply successive time boundaries so events follow their fragment.
-                    lab_change = np.array(
-                        [[previous_label, new_jitcell.label]], dtype="uint16"
-                    )
+                    lab_change = _as_label_changes([[previous_label, new_jitcell.label]])
                     first_time = self.batch_times_list_global[new_jitcell.times[0]]
                     update_apo_cells(
                         self.apoptotic_events, first_time, lab_change
@@ -1796,7 +1864,7 @@ class cellSegTrack(object):
                         self.jitcells_selected.append(self.jitcells[-1])
 
                 # As with a single split, future batches and blocking follow the tail.
-                lab_change = np.array([[cell.label, new_cells[-1].label]], dtype="uint16")
+                lab_change = _as_label_changes([[cell.label, new_cells[-1].label]])
                 update_blocked_cells(self.blocked_cells, lab_change)
                 first_future_time = self.batch_times_list_global[-1] + 1
                 add_lab_change(
@@ -1840,6 +1908,8 @@ class cellSegTrack(object):
 
         if len(cells) == 0:
             return
+
+        _require_label_capacity(self._manual_max_label(), len(cells))
 
         if count_action:
             self.nactions += 1
@@ -1924,10 +1994,6 @@ class cellSegTrack(object):
         t = Ts[0]
         z = Zs[1]
 
-        # count action
-        self.nactions += 1
-        self._tz_actions.append([t, z])
-
         # extract labels from cells to be sure we can access the cells selected
         cells = [self._get_cell(label=lab) for lab in labels]
 
@@ -1945,7 +2011,10 @@ class cellSegTrack(object):
             pre_outline = np.concatenate((pre_outline, cell.outlines[tid][zid]), axis=0)
 
         # delete all selected cells at z and t
-        self.delete_cell(PACP, count_action=False)
+        self.delete_cell(PACP, count_action=False, joining=True)
+
+        self.nactions += 1
+        self._tz_actions.append([t, z])
 
         # create the combined outline using the concatenation of outlines
         hull = ConvexHull(pre_outline)
@@ -2005,14 +2074,20 @@ class cellSegTrack(object):
         # time of action of the current time on the GUI
         t = PACP.t
 
+        donors = [self._get_cell(lab) for lab in cells[1:]]
+        removed = sum(not any(time != t and len(zs) for time, zs in zip(cell.times, cell.zs))
+                      for cell in donors)
+        if removed:
+            max_label = max(int(self.max_label), self._manual_max_label())
+            _require_label_capacity(max_label, removed)
+            self.max_label = max_label
+
         self.nactions += 1
 
         # cell with the smallest label is used
         cell1 = self._get_cell(cells[0])
         tid_cell1 = cell1.times.index(t)
-        for lab in cells[1:]:
-            cell2 = self._get_cell(lab)
-
+        for cell2 in donors:
             tid_cell2 = cell2.times.index(t)
             zs_cell2 = cell2.zs[tid_cell2]
 
@@ -2186,7 +2261,7 @@ class cellSegTrack(object):
             ]
             update_jitcell(cell1, stack, self._seg_args["compute_center_method"])
 
-            lab_change = np.array([[cell2.label, cell1.label]]).astype("uint16")
+            lab_change = _as_label_changes([[cell2.label, cell1.label]])
             for t in self.batch_times_list:
                 # If the current time has been completely removed from the cell,
                 # check if it was mitotic or apoptosis at this time
@@ -2234,21 +2309,24 @@ class cellSegTrack(object):
 
         self.nactions += 1
 
-    def separate_cells_t(self, return_new_label=False):
+    def separate_cells_t(self, return_new_label=False, list_of_cells=None):
+        if list_of_cells is None:
+            list_of_cells = self.list_of_cells
         # 2 cells selected
-        if len(self.list_of_cells) != 2:
+        if len(list_of_cells) != 2:
             return
-        cells = [x[0] for x in self.list_of_cells]
-        Ts = [x[2] for x in self.list_of_cells]
+        cells = [x[0] for x in list_of_cells]
+        Ts = [x[2] for x in list_of_cells]
 
         # 2 different times
         if len(np.unique(Ts)) != 2:
             return
 
         cell = self._get_cell(cells[0])
-        new_cell = cell.copy()
-
         border = cell.times.index(max(Ts))
+        removed = () if any(len(cell.zs[tid]) for tid in range(border)) else (cell.label,)
+        new_label = _require_label_capacity(self._manual_max_label(removed), 1)
+        new_cell = cell.copy()
 
         cell.zs = cell.zs[:border]
         cell.times = cell.times[:border]
@@ -2270,8 +2348,8 @@ class cellSegTrack(object):
 
         self.update_label_attributes()
 
-        new_cell.label = self.max_label + 1
-        self.max_label += 1
+        new_cell.label = new_label
+        self.max_label = new_label
         update_jitcell(new_cell, stack, self._seg_args["compute_center_method"])
         self.jitcells.append(new_cell)
         jitcellslen = len(self.jitcells_selected)
@@ -2279,7 +2357,7 @@ class cellSegTrack(object):
             self.jitcells_selected.append(self.jitcells[-1])
 
         # check which times maxlab appears in future batches
-        lab_change = np.array([[cell.label, new_cell.label]]).astype("uint16")
+        lab_change = _as_label_changes([[cell.label, new_cell.label]])
         update_apo_cells(
             self.apoptotic_events, self.batch_times_list_global[max(Ts)], lab_change
         )
@@ -2362,31 +2440,14 @@ class cellSegTrack(object):
         if self.mito_cells[1][2] != self.mito_cells[2][2]:
             return
 
-        # If one cell has been selected as mother and daughther, separate it in time.
-        if mito0[0] == mito1[0]:
-            self.list_of_cells.append(
-                [mito0[0], 0, mito0[1] - self.batch_times_list_global[0]]
-            )
-            self.list_of_cells.append(
-                [mito1[0], 0, mito1[1] - self.batch_times_list_global[0]]
-            )
-
-            new_label = self.separate_cells_t(return_new_label=True)
-            del self.list_of_cells[:]
-            mito1[0] = new_label
-
-        elif mito0[0] == mito2[0]:
-            self.list_of_cells.append(
-                [mito0[0], 0, mito0[1] - self.batch_times_list_global[0]]
-            )
-            self.list_of_cells.append(
-                [mito2[0], 0, mito2[1] - self.batch_times_list_global[0]]
-            )
-
-            new_label = self.separate_cells_t(return_new_label=True)
-
-            del self.list_of_cells[:]
-            mito2[0] = new_label
+        # Keep temporary split selections separate from the user's selection.
+        for daughter in (mito1, mito2):
+            if mito0[0] == daughter[0]:
+                first = self.batch_times_list_global[0]
+                selection = [[lab, 0, t - first] for lab, t in (mito0, daughter)]
+                daughter[0] = self.separate_cells_t(return_new_label=True, list_of_cells=selection)
+                del self.list_of_cells[:]
+                break
 
         # Create mitotic event and add or remove
         mito_ev = List([mito0, mito1, mito2])
@@ -2448,11 +2509,14 @@ class cellSegTrack(object):
         idx1 = self._labels.index(label)
         idx2 = self._labels_selected.index(label)
 
-        poped = self.jitcells.pop(idx1)
-
         if lab_change is None:
-            self.max_label = self.max_label + 1
-            lab_change = np.array([[poped.label, self.max_label]]).astype("uint16")
+            new_label = _require_label_capacity(self.max_label, 1)
+            lab_change = _as_label_changes([[label, new_label]])
+            self.max_label = new_label
+        else:
+            lab_change = _as_label_changes(lab_change)
+
+        self.jitcells.pop(idx1)
 
         update_apo_cells(
             self.apoptotic_events, self.batch_times_list_global[0], lab_change
@@ -2471,7 +2535,7 @@ class cellSegTrack(object):
         )
 
         if len_selected_jitcells == len(self.jitcells_selected):
-            poped = self.jitcells_selected.pop(idx2)
+            self.jitcells_selected.pop(idx2)
         else:
             pass  # selected jitcells is a copy of jitcells so it was deleted already
         self._get_cell_labels()

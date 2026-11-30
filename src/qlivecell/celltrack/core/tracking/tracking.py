@@ -2,12 +2,16 @@ import numpy as np
 from munkres import Munkres
 from scipy.spatial.distance import directed_hausdorff
 
+from ..dataclasses import MAX_CELL_LABEL, _check_cell_label
 from ..tools.tools import printfancy
 
 
 def greedy_tracking(
     TLabels, TCenters, voxel_size, track_args, lab_max=0
 ):
+    lab_max = max(lab_max, 0)
+    _check_cell_label(lab_max)
+    labmax = int(lab_max)
     dist_th = track_args["dist_th"]
     z_th = track_args["z_th"]
 
@@ -16,14 +20,16 @@ def greedy_tracking(
     FinalCenters = []
     label_correspondance = []
     # for each time track to the previous one
-    for t in range(len(TLabels)):
+    for t, labs in enumerate(TLabels):
+        for lab in labs:
+            _check_cell_label(lab)
         label_correspondance.append([])
         # if the first time, labels remain the same
         if t == 0:
             FinalLabels.append(TLabels[0])
             FinalCenters.append(TCenters[0])
-            labmax = np.maximum(np.max(FinalLabels[0], initial=0), lab_max)
-            for lab in TLabels[0]:
+            for lab in labs:
+                labmax = max(labmax, int(lab))
                 label_correspondance[0].append([lab, lab])
             continue
 
@@ -87,17 +93,17 @@ def greedy_tracking(
                 # if there was no correspondance, save that
                 notcorrespondenta.append(i)
 
-        # update max label
-        labmax = np.maximum(np.max(FinalLabels[t - 1], initial=0), labmax)
         # for each future cell
         for j in range(len(a)):
             # check if the future cell is in the correspondance
             if j not in np.array(correspondance)[:, 1]:
                 # if not, save it as a new label
-                label_correspondance[t].append([TLabels[t][j], labmax + 1])
-                FinalLabels[t].append(labmax + 1)
-                FinalCenters[t].append(TCenters[t][j])
+                if labmax == MAX_CELL_LABEL:
+                    raise OverflowError("Maximum cell label capacity exceeded.")
                 labmax += 1
+                label_correspondance[t].append([TLabels[t][j], labmax])
+                FinalLabels[t].append(labmax)
+                FinalCenters[t].append(TCenters[t][j])
                 notcorrespondentb.append(j)
     return FinalLabels, label_correspondance
 
@@ -111,6 +117,9 @@ def hungarian_tracking(
     track_args,
     lab_max=0,
 ):
+    lab_max = max(lab_max, 0)
+    _check_cell_label(lab_max)
+    labmax = int(lab_max)
     z_th = track_args["z_th"]
     z_th_units = int(np.rint(z_th / voxel_size[0]))
 
@@ -123,16 +132,20 @@ def hungarian_tracking(
     label_correspondance = []
 
     FinalLabels.append(TLabels[0])
-    lc = [[l, l] for l in TLabels[0]]
+    lc = []
+    for lab in TLabels[0]:
+        _check_cell_label(lab)
+        labmax = max(labmax, int(lab))
+        lc.append([lab, lab])
     label_correspondance.append(lc)
-    
-    labmax = np.maximum(np.max(FinalLabels[0], initial=0), lab_max)
     for t in range(1, len(TLabels)):
         FinalLabels_t = []
         label_correspondance_t = []
 
         labs1 = TLabels[t - 1]
         labs2 = TLabels[t]
+        for lab in labs2:
+            _check_cell_label(lab)
 
         pos1 = TCenters[t - 1]
         pos2 = TCenters[t]
@@ -198,10 +211,10 @@ def hungarian_tracking(
             label_correspondance_t.append([label2, label1])
             FinalLabels_t.append(label1)
 
-        if len(FinalLabels[t - 1]) != 0:
-            labmax = np.maximum(np.max(FinalLabels[t - 1], initial=0), labmax)
         for lab in labs2:
             if lab not in np.array(label_correspondance_t)[:, 0]:
+                if labmax == MAX_CELL_LABEL:
+                    raise OverflowError("Maximum cell label capacity exceeded.")
                 labmax += 1
                 label_correspondance_t.append([lab, labmax])
                 FinalLabels_t.append(labmax)

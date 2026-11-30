@@ -1,8 +1,36 @@
 from dataclasses import dataclass
 
+import numpy as np
 from numba import b1, typed, typeof
 from numba.experimental import jitclass
+from numba.extending import register_jitable
 from numba.types import Array, ListType, float32, int64, uint16
+
+
+LABEL_DTYPE = np.uint16
+# Raster value zero is background, so cell labels are stored as label + 1.
+MAX_CELL_LABEL = np.iinfo(LABEL_DTYPE).max - 1
+
+
+def _require_label_capacity(max_label, count):
+    last_label = int(max_label) + count
+    if last_label > MAX_CELL_LABEL:
+        raise OverflowError("Maximum cell label capacity exceeded.")
+    return last_label
+
+
+@register_jitable
+def _check_cell_label_value(label):
+    if isinstance(label, bool) or not 0 <= label < np.inf or label % 1 != 0:
+        raise ValueError("label must be a non-negative integer")
+    if label > MAX_CELL_LABEL:
+        raise OverflowError("Maximum cell label capacity exceeded.")
+
+
+def _check_cell_label(label):
+    if not isinstance(label, (int, float, np.integer, np.floating)):
+        raise ValueError("label must be a non-negative integer")
+    _check_cell_label_value(label)
 
 
 @dataclass
@@ -42,6 +70,9 @@ class Cell:
     centers_weight: list
     centers_all_weight: list
 
+    def __post_init__(self):
+        _check_cell_label(self.label)
+
 
 specsjitCell = [
     ("label", int64),
@@ -76,6 +107,7 @@ class jitCell(object):
         centers_weight,
         centers_all_weight,
     ):
+        _check_cell_label_value(label)
         self.label = label
         self.zs = zs
         self.times = times
@@ -145,9 +177,6 @@ class jitCell(object):
         )
 
 
-import numpy as np
-
-
 def _check_integer_values(values, name, minimum, maximum):
     values = np.asarray(values)
     if values.size == 0:
@@ -169,8 +198,7 @@ def _cell_attr_to_jitcell_attr(cell: Cell):
     int64_max = np.iinfo("int64").max
 
     # Cell label
-    # 65535 is also used by the existing toy cell; label encoding is unchanged.
-    _check_integer_values(cell.label, "label", 0, 65535)
+    _check_cell_label(cell.label)
     attr_list.append(int64(cell.label))
 
     # Cell slices per time
@@ -266,7 +294,7 @@ def _jitcell_attr_to_cell_attr(cell: jitCell):
     attr_list = list()
 
     # Cell label
-    _check_integer_values(cell.label, "label", 0, 65535)
+    _check_cell_label_value(cell.label)
     attr_list.append(cell.label)
 
     # Cell slices per time

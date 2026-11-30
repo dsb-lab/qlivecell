@@ -11,7 +11,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 import qlivecell.config as cfg
-from qlivecell.celltrack.core.dataclasses import construct_jitCell_from_Cell
+from qlivecell.celltrack.core.dataclasses import MAX_CELL_LABEL, construct_jitCell_from_Cell
 from qlivecell.celltrack.core.tools.cell_tools import (
     create_cell,
     find_t_discontinuities_jit,
@@ -163,11 +163,11 @@ class TestCellDiscontinuities(unittest.TestCase):
             with self.subTest(axis=axis):
                 cell = make_cell([0, 2, 4], [[0, 2, 4]] * 3, self.stacks, "centroid")
                 expected = observations([cell])
-                with self.assertRaisesRegex(ValueError, "uint16 labels"):
+                with self.assertRaisesRegex(OverflowError, r"^Maximum cell label capacity exceeded\.$"):
                     if axis == "t":
-                        find_t_discontinuities_jit(cell, self.stacks, 65533, "centroid")
+                        find_t_discontinuities_jit(cell, self.stacks, MAX_CELL_LABEL - 1, "centroid")
                     else:
-                        find_z_discontinuities_jit(cell, self.stacks, 65533, 0)
+                        find_z_discontinuities_jit(cell, self.stacks, MAX_CELL_LABEL - 1, 0)
                 self.assertEqual(observations([cell]), expected)
 
     def test_last_supported_label_is_preserved(self):
@@ -177,14 +177,15 @@ class TestCellDiscontinuities(unittest.TestCase):
                 expected = observations([cell])
                 if axis == "t":
                     max_label, fragments = find_t_discontinuities_jit(
-                        cell, self.stacks, 65532, "centroid"
+                        cell, self.stacks, MAX_CELL_LABEL - 2, "centroid"
                     )
                 else:
                     max_label, fragments = find_z_discontinuities_jit(
-                        cell, self.stacks, 65532, 0
+                        cell, self.stacks, MAX_CELL_LABEL - 2, 0
                     )
-                self.assertEqual(max_label, 65534)
-                self.assertEqual([fragment.label for fragment in fragments], [65533, 65534])
+                self.assertEqual(max_label, MAX_CELL_LABEL)
+                self.assertEqual([fragment.label for fragment in fragments],
+                                 [MAX_CELL_LABEL - 1, MAX_CELL_LABEL])
                 self.assertEqual(observations([cell] + fragments), expected)
 
 

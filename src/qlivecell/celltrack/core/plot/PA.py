@@ -690,6 +690,8 @@ class PlotActionCT(PlotAction):
             elif event.key == "enter":
                 self.past_state = self.current_state
                 if self.current_state == "add":
+                    if self.current_subplot != None:
+                        self.CTcomplete_add_cell(self)
                     try:
                         self.CP.stopit()
                         delattr(self, "CP")
@@ -700,7 +702,6 @@ class PlotActionCT(PlotAction):
                         self.fig.patches.pop()
                         delattr(self, "patch")
                         self.linebuilder.stopit()
-                        self.CTcomplete_add_cell(self)
                         delattr(self, "linebuilder")
 
                     del self.list_of_cells[:]
@@ -712,11 +713,10 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "del":
+                    self.CTdelete_cell(self)
                     self.CP.stopit()
 
                     delattr(self, "CP")
-
-                    self.CTdelete_cell(self)
 
                     del self.list_of_cells[:]
                     self.current_subplot = None
@@ -729,11 +729,10 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "Del":
+                    self.CTdelete_cell_in_batch(self)
                     self.CP.stopit()
 
                     delattr(self, "CP")
-
-                    self.CTdelete_cell_in_batch(self)
 
                     del self.list_of_cells[:]
                     self.current_subplot = None
@@ -758,9 +757,9 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "com":
+                    self.CTcombine_cells_z(self)
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.CTcombine_cells_z(self)
                     del self.list_of_cells[:]
                     self.current_subplot = None
                     self.current_state = None
@@ -770,9 +769,9 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "joi":
+                    self.CTjoin_cells(self)
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.CTjoin_cells(self)
                     del self.list_of_cells[:]
                     self.current_subplot = None
                     self.current_state = None
@@ -782,9 +781,9 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "Sep":
+                    self.CTseparate_cells_t()
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.CTseparate_cells_t()
                     self.current_subplot = None
                     self.current_state = None
                     self.ax_sel = None
@@ -810,9 +809,9 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "mit":
+                    self.CTmitosis()
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.CTmitosis()
                     self.current_subplot = None
                     self.current_state = None
                     self.ax_sel = None

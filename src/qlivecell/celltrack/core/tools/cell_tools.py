@@ -1,12 +1,12 @@
 import numpy as np
-from numba import int64, njit, prange, uint16
+from numba import int64, njit, prange
 from numba.typed import List
 
 from qlivecell.celltrack.core.dataclasses import jitCell
 
-from ..dataclasses import Cell, jitCell
+from ..dataclasses import LABEL_DTYPE, Cell, _require_label_capacity, jitCell
 from .batch_tools import reorder_list
-from .ct_tools import nb_unique
+from .ct_tools import _as_label_raster, nb_unique
 from .tools import (checkConsecutive, compute_distance_xy,
                     compute_distance_xyz, whereNotConsecutive)
 
@@ -21,10 +21,8 @@ def create_cell(label, zs, times, outlines, masks, stacks=None):
     ]
     centers_weight = np.array([0 for t in times], dtype="float32")
     centers_all_weight = [np.array([0], dtype="float32") for t in times]
-    # Preserve the uint16 sentinel used for cells without an assigned label.
-    unassigned = np.iinfo(np.uint16).max
     cell = Cell(
-        np.uint16(unassigned if label == -1 else label),
+        label,
         zs,
         times,
         outlines,
@@ -37,6 +35,7 @@ def create_cell(label, zs, times, outlines, masks, stacks=None):
         centers_weight,
         centers_all_weight,
     )
+    cell.label = LABEL_DTYPE(cell.label)
     if stacks is None:
         return cell
     update_cell(cell, stacks)
@@ -378,9 +377,8 @@ def find_z_discontinuities_jit(cell: jitCell, stacks, max_label, t):
     tid = cell.times.index(t)
     if not checkConsecutive(cell.zs[tid]):
         discontinuities = whereNotConsecutive(cell.zs[tid])
-        # Saved pixels use label + 1, with zero reserved for background.
-        if int(max_label) + len(discontinuities) >= 65535:
-            raise ValueError("Not enough uint16 labels to split the cell")
+        max_label = int(max_label)
+        _require_label_capacity(max_label, len(discontinuities))
         new_cells = []
         for discid, disc in enumerate(discontinuities):
             try:
@@ -414,9 +412,8 @@ def find_t_discontinuities_jit(cell: jitCell, stacks, max_label, center_method):
     consecutive = checkConsecutive(cell.times)
     if not consecutive:
         discontinuities = whereNotConsecutive(cell.times)
-        # Saved pixels use label + 1, with zero reserved for background.
-        if int(max_label) + len(discontinuities) >= 65535:
-            raise ValueError("Not enough uint16 labels to split the cell")
+        max_label = int(max_label)
+        _require_label_capacity(max_label, len(discontinuities))
         new_cells = []
         for discid, disc in enumerate(discontinuities):
             try:
@@ -695,8 +692,7 @@ def outline_from_mask_nb(mask):
 @njit()
 def _extract_jitcell_from_label_stack(lab, labels_stack, unique_labels_T):
     jitcellinputs = _predefine_jitcell_inputs()
-    jitcell = jitCell(*jitcellinputs)
-    jitcell.label = lab - 1
+    jitcell = jitCell(int(lab) - 1, *jitcellinputs[1:])
     for t in range(labels_stack.shape[0]):
         if lab in unique_labels_T[t]:
             jitcell.times.append(t)
@@ -733,10 +729,13 @@ def _extract_jitcell_from_label_stack(lab, labels_stack, unique_labels_T):
 
 # @njit
 def extract_jitcells_from_label_stack(labels_stack):
+    labels_stack = _as_label_raster(labels_stack)
     unique_labels, unique_labels_T = extract_jitcells_from_label_stack_part1(
         labels_stack
     )
-    unique_labels.remove(uint16(0))
+    background = LABEL_DTYPE(0)
+    if background in unique_labels:
+        unique_labels.remove(background)
     jitcells = extract_jitcells_from_label_stack_part2(
         labels_stack, unique_labels, unique_labels_T
     )
@@ -783,7 +782,7 @@ def extract_all_elements(lst):
     for i in prange(len(lst)):
         sublist = lst[np.int64(i)]
         for lab in sublist:
-            total_labs.append(np.uint16(lab))
+            total_labs.append(LABEL_DTYPE(lab))
     return total_labs
 
 

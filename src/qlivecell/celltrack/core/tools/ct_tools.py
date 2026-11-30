@@ -3,7 +3,10 @@ import numpy as np
 from numba import jit, njit, types
 from numba.core.errors import TypingError
 from numba.extending import overload, register_jitable
+from numba.np.numpy_support import as_dtype
 
+from ..dataclasses import (LABEL_DTYPE, MAX_CELL_LABEL, _check_cell_label,
+                           _check_cell_label_value)
 from .tools import increase_point_resolution
 
 
@@ -225,7 +228,94 @@ def get_cell(cells, label):
 
 
 @njit
+def _check_raster_values(labels):
+    for value in labels.flat:
+        if not 0 <= value < np.inf or value % 1 != 0:
+            raise ValueError("Raster labels must be non-negative integers.")
+        if value > MAX_CELL_LABEL + 1:
+            raise OverflowError("Maximum cell label capacity exceeded.")
+
+
+def _check_label_raster(labels):
+    dtype = labels.dtype
+    if np.can_cast(dtype, LABEL_DTYPE, casting="safe"):
+        return
+    if dtype.kind not in "iuf":
+        raise ValueError("Raster labels must be non-negative integers.")
+    if dtype.isnative and dtype.type not in (np.float16, np.longdouble):
+        _check_raster_values(labels)
+    else:
+        _check_raster_values.py_func(labels)
+
+
+@overload(_check_label_raster)
+def _check_label_raster_numba(labels):
+    dtype = as_dtype(labels.dtype)
+    if np.can_cast(dtype, LABEL_DTYPE, casting="safe"):
+        return lambda labels: None
+    if dtype.kind not in "iuf":
+        def reject(labels):
+            raise ValueError("Raster labels must be non-negative integers.")
+        return reject
+    return _check_raster_values.py_func
+
+
+def _as_label_raster(labels):
+    if labels.dtype == LABEL_DTYPE:
+        return labels
+    _check_label_raster(labels)
+    return labels.astype(LABEL_DTYPE, copy=False)
+
+
+def _check_label_destination(labels):
+    if not np.can_cast(LABEL_DTYPE, labels.dtype, casting="safe"):
+        raise ValueError("Destination raster cannot represent all label values.")
+
+
+@overload(_check_label_destination)
+def _check_label_destination_numba(labels):
+    if np.can_cast(LABEL_DTYPE, as_dtype(labels.dtype), casting="safe"):
+        return lambda labels: None
+
+    def reject(labels):
+        raise ValueError("Destination raster cannot represent all label values.")
+    return reject
+
+
+@njit
+def _check_label_changes(changes):
+    for source, destination in changes:
+        _check_cell_label_value(source)
+        _check_cell_label_value(destination)
+
+
+def _as_label_changes(changes):
+    changes = np.asarray(changes).reshape(-1, 2)
+    dtype = changes.dtype
+    if dtype.isnative and dtype.kind in "iuf" and dtype.type not in (np.float16, np.longdouble):
+        _check_label_changes(changes)
+    else:
+        for source, destination in changes:
+            _check_cell_label(source)
+            _check_cell_label(destination)
+    return changes.astype(LABEL_DTYPE, copy=False)
+
+
+@njit
+def _apply_label_changes(labels, out, changes):
+    for source, destination in changes:
+        z, x, y = np.where(labels == int(source) + 1)
+        for q in range(len(z)):
+            out[z[q], x[q], y[q]] = int(destination) + 1
+    return out
+
+
+@njit
 def compute_labels_stack(point_stack, jitcells):
+    _check_label_destination(point_stack)
+    for jitcell in jitcells:
+        _check_cell_label_value(jitcell.label)
+
     for jitcell in jitcells:
         color = jitcell.label + 1
         for tid, t in enumerate(jitcell.times):

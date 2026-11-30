@@ -3,7 +3,8 @@ import numpy as np
 from numba import njit, prange, uint16
 from numba.typed import List
 
-from .ct_tools import nb_unique, numba_delete
+from ..dataclasses import LABEL_DTYPE, _check_cell_label_value
+from .ct_tools import _as_label_changes, _check_label_changes, nb_unique, numba_delete
 from .input_tools import get_file_names, tif_reader_5D
 
 
@@ -363,7 +364,9 @@ def fill_label_correspondance_T(
         postt = nb.int64(postt)
         for lab in unique_labels_T[postt]:
             pre_lab = correspondance.index(lab)
-            arr = np.array([[pre_lab, lab]], dtype="uint16")
+            _check_cell_label_value(pre_lab)
+            _check_cell_label_value(lab)
+            arr = np.array([[pre_lab, lab]], dtype=LABEL_DTYPE)
             new_label_correspondance_T[postt] = nb_add_row(
                 new_label_correspondance_T[postt], arr
             )
@@ -405,6 +408,16 @@ def nb_get_max_nest_list(nested2Dlist):
             continue
         max_val = np.maximum(max_val, np.max(sublist))
     return max_val
+
+
+@njit
+def _max_label_outside_batch(unique_labels_T, first, last):
+    max_label = -1
+    for t, labels in enumerate(unique_labels_T):
+        if t < first or t > last:
+            for label in labels:
+                max_label = max(max_label, label)
+    return max_label
 
 
 @njit(parallel=False)
@@ -457,6 +470,9 @@ def update_unique_labels_T(
     [[2, 4], [6]]
     """
     post_range = prange(post_range_start, post_range_end)
+    for postt in post_range:
+        _check_label_changes(label_correspondance_T[postt])
+
     for postt in post_range:
         for lab_change in label_correspondance_T[postt]:
             pre_label = lab_change[0]
@@ -514,6 +530,10 @@ def update_new_label_correspondance(
     [array([[1, 3], [3, 5]]), array([[5, 7]])]
     """
     post_range = prange(post_range_start, post_range_end)
+    for postt in post_range:
+        _check_label_changes(label_correspondance_T[postt])
+        _check_label_changes(new_label_correspondance_T[postt])
+
     for postt in post_range:
         lab_corr_range = range(len(label_correspondance_T[postt]))
         for lcid in lab_corr_range:
@@ -579,22 +599,20 @@ def update_label_correspondance_subs(
         [
             label_correspondance_T_subs[_t]
             if _t not in post_range
-            else np.empty((0, 2), dtype="uint16")
+            else np.empty((0, 2), dtype=LABEL_DTYPE)
             for _t in range(len(label_correspondance_T_subs))
         ]
     )
 
-    post_range = prange(post_range_start, post_range_end)
     for postt in post_range:
-        lab_corr_range = range(len(new_label_correspondance_T[postt]))
-
-        # First case is, pre_label is not there yet
-        for lcid in lab_corr_range:
-            lab_change = new_label_correspondance_T[postt][lcid : lcid + 1]
+        previous_changes = _as_label_changes(label_correspondance_T_subs[postt])
+        new_changes = _as_label_changes(new_label_correspondance_T[postt])
+        for lcid in range(len(new_changes)):
+            lab_change = new_changes[lcid : lcid + 1]
             pre_label = lab_change[0][0]
             post_label = lab_change[0][1]
 
-            if pre_label not in label_correspondance_T_subs[postt][:, 1]:
+            if pre_label not in previous_changes[:, 1]:
                 if not any((lcts_copy[postt][:] == lab_change[0]).all(1)):
                     # check if lab_change already in there
                     lcts_copy[postt] = nb_add_row(lcts_copy[postt], lab_change)
@@ -602,16 +620,15 @@ def update_label_correspondance_subs(
             # Second case is pre label is there.
             else:
                 # Where is pre label in the post labels
-                idx = np.where(label_correspondance_T_subs[postt][:, 1] == pre_label)
-                original_pre_label = label_correspondance_T_subs[postt][idx[0][0], 0]
+                idx = np.where(previous_changes[:, 1] == pre_label)
+                original_pre_label = previous_changes[idx[0][0], 0]
                 new_lab_change = np.array(
-                    [[original_pre_label, post_label]], dtype="uint16"
+                    [[original_pre_label, post_label]], dtype=LABEL_DTYPE
                 )
                 lcts_copy[postt] = nb_add_row(lcts_copy[postt], new_lab_change)
 
-        lab_corr_subs_range = range(len(label_correspondance_T_subs[postt]))
-        for lcid in lab_corr_subs_range:
-            lab_change = label_correspondance_T_subs[postt][lcid : lcid + 1]
+        for lcid in range(len(previous_changes)):
+            lab_change = previous_changes[lcid : lcid + 1]
             pre_label = lab_change[0][0]
 
             if pre_label not in lcts_copy[postt][:, 0]:
@@ -658,6 +675,10 @@ def fill_label_correspondance_T_subs(
     >>> label_correspondance_T_subs
     [array([[1, 2], [3, 4], [5, 6]]), array([[5, 6]])]
     """
+    for postt in range(len(label_correspondance_T_subs)):
+        _check_label_changes(label_correspondance_T_subs[postt])
+        _check_label_changes(new_label_correspondance_T[postt])
+
     for _postt in prange(len(label_correspondance_T_subs)):
         postt = np.int64(_postt)
         lab_corr_range = range(len(new_label_correspondance_T[postt]))
@@ -665,7 +686,7 @@ def fill_label_correspondance_T_subs(
             lab_change = new_label_correspondance_T[postt][lcid]
             pre_label = lab_change[0]
             post_label = lab_change[1]
-            lab_change = np.array([[pre_label, post_label]], dtype="uint16")
+            lab_change = np.array([[pre_label, post_label]], dtype=LABEL_DTYPE)
             if pre_label not in label_correspondance_T_subs[postt][:, 1]:
                 label_correspondance_T_subs[postt] = nb_add_row(
                     label_correspondance_T_subs[postt], lab_change
@@ -731,6 +752,18 @@ def remove_static_labels_label_correspondance(
     return label_correspondance_T
 
 
+def _future_label_changes(first_future_time, label, label_correspondance_T, unique_labels_T):
+    label = LABEL_DTYPE(label)
+    for t in range(first_future_time, len(unique_labels_T)):
+        table = label_correspondance_T[t]
+        if label in table[:, 0]:
+            continue
+        if label in table[:, 1]:
+            yield t, np.where(table[:, 1] == label)[0][0]
+        elif label in unique_labels_T[t]:
+            yield t, None
+
+
 def add_lab_change(
     first_future_time, lab_change, label_correspondance_T, unique_labels_T
 ):
@@ -772,31 +805,21 @@ def add_lab_change(
     [[[1,2]] , [[1,2]], [[1,2], [0,1]]]
     """
 
-    # for each future time
-    for t in range(first_future_time, len(unique_labels_T)):
-        # if pre_label is already in pre_labels, future vals have already been affected
-        # for a later time point, so this change should only affect locally and not propagate
-        if lab_change[0][0] in label_correspondance_T[t][:, 0]:
-            continue
+    lab_change = _as_label_changes(lab_change)
 
-        # if pre_label is in an already exising lab_change as post_label
-        # update the existing post_label with the new post_label
-        if lab_change[0][0] in label_correspondance_T[t][:, 1]:
-            idx = np.where(label_correspondance_T[t][:, 1] == lab_change[0][0])
-            label_correspondance_T[t][idx[0][0], 1] = lab_change[0][1]
-
-            # If pre_label == post_label, remove it as it's redundant
+    for t, row in _future_label_changes(
+        first_future_time, lab_change[0][0], label_correspondance_T, unique_labels_T
+    ):
+        if row is not None:
+            label_correspondance_T[t][row, 1] = lab_change[0][1]
             if (
-                label_correspondance_T[t][idx[0][0], 0]
-                == label_correspondance_T[t][idx[0][0], 1]
+                label_correspondance_T[t][row, 0]
+                == label_correspondance_T[t][row, 1]
             ):
                 label_correspondance_T[t] = numba_delete(
-                    label_correspondance_T[t], idx[0][0]
+                    label_correspondance_T[t], row
                 )
-
-        # else, and if pre_label is a label present if t,
-        # add the lab_change as it is.
-        elif lab_change[0][0] in unique_labels_T[t]:
+        else:
             label_correspondance_T[t] = nb_add_row(
                 label_correspondance_T[t], lab_change
             )
@@ -1185,7 +1208,10 @@ def extract_unique_labels_T(labels, start, times):
     for t in prange(times - start):
         ids = t + start
         stack = labels[ids]
-        new_labs_t = np.unique(stack)[1:] - np.uint16(1)
+        new_labs_t = np.unique(stack)
+        if new_labs_t.size and new_labs_t[0] == 0:
+            new_labs_t = new_labs_t[1:]
+        new_labs_t = new_labs_t - LABEL_DTYPE(1)
         new_labs_t = List(new_labs_t)
         labs_t.append(new_labs_t)
         order.append(np.int64(t))
