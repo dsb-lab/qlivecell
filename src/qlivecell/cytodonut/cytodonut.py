@@ -673,15 +673,10 @@ class ERKKTR:
                 )
                 donut.donut_masks[tid][zid] = deepcopy(new_don_mask)
 
-    def _get_cell(self, cells, label=None, cellid=None):
-        if label == None:
-            for cell in cells:
-                if cell.id == cellid:
-                    return cell
-        else:
-            for cell in cells:
-                if cell.label == label:
-                    return cell
+    def _get_cell(self, cells, label):
+        for cell in cells:
+            if cell.label == label:
+                return cell
 
         raise Exception("Something is wrong with the inputs of _get_cell")
 

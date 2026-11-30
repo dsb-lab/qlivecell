@@ -9,73 +9,6 @@ from ..segmentation.segmentation_tools import (extract_cell_centers,
 from ..tools.cell_tools import create_cell, update_cell
 
 
-@njit
-def _get_jitcell(jitcells, label=None, cellid=None):
-    """
-    Retrieve a jitCell object from the list of jitCells based on label or cell id.
-
-    This function searches for a jitCell object in the provided list of jitCells based on either the label or the cell id.
-
-    Parameters
-    ----------
-    jitcells : List of jitCell
-        List of jitCell objects to search through.
-    label : uint16 or None, optional
-        Label of the cell to search for. If None, search based on cell id.
-    cellid : int or None, optional
-        Cell id of the cell to search for. If None, search based on label.
-
-    Returns
-    -------
-    jitCell or None
-        The found jitCell object corresponding to the provided label or cell id, or None if not found.
-
-    Notes
-    -----
-    This function iterates through the list of jitCell objects and returns the first jitCell object that matches the provided label or cell id.
-    If no match is found, it returns None.
-
-    """
-    if label == None:
-        for cell in jitcells:
-            if cell.id == cellid:
-                return cell
-    else:
-        for cell in jitcells:
-            if cell.label == label:
-                return cell
-    return None
-
-
-@njit
-def _order_labels_z(jitcells, times):
-    # if len(skip_labels_list) > 0:
-    #     current_max_label = jmax(skip_labels_list)
-    # else:
-    current_max_label = -1
-
-    for t in range(times):
-        ids = List()
-        zs = List()
-        for cell in jitcells:
-            # Check if the current time is the first time cell appears
-            if t in cell.times:
-                if cell.times.index(t) == 0:
-                    ids.append(cell.id)
-                    zs.append(cell.centers[0][0])
-
-        sortidxs = np.argsort(np.asarray(zs))
-        ids = np.asarray(ids)[sortidxs]
-
-        for i, id in enumerate(ids):
-            cell = _get_jitcell(jitcells, cellid=id)
-            # if cell.label in skip_labels_list:
-            #     pass
-            # else:
-            cell.label = current_max_label + 1
-            current_max_label += 1
-
-
 def isListEmpty(inList):
     """
     Check if a list (or nested lists) is empty.
@@ -285,15 +218,8 @@ def create_toy_cell():
     cell : Cell
         A toy cell object with minimal attributes.
 
-    Examples
-    --------
-    >>> toy_cell = create_toy_cell()
-    >>> print(toy_cell)
-    Cell(label=-1, id=-1, outlines=[[0]], masks=[0], centersi=[array([[0, 0]], dtype=int16)], centersj=[array([[0, 0]], dtype=int16)])
-
     """
     cell = create_cell(
-        -1,
         -1,
         [[0]],
         [0],
@@ -468,7 +394,6 @@ def _extract_unique_labels_and_max_label_batch(Labels):
 
 
 def _init_cell(
-    cellid,
     lab,
     times,
     slices,
@@ -507,7 +432,7 @@ def _init_cell(
                 OUTLINES[-1].append(np.asarray(Outlines_tz[t][z][id_l], dtype="uint16"))
                 MASKS[-1].append(np.asarray(Masks_tz[t][z][id_l], dtype="uint16"))
 
-    cell = create_cell(cellid, np.uint16(lab), ZS, TIMES, OUTLINES, MASKS, None)
+    cell = create_cell(np.uint16(lab), ZS, TIMES, OUTLINES, MASKS, None)
 
     return cell
 

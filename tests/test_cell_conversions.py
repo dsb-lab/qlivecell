@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
@@ -13,6 +16,7 @@ from qlivecell.celltrack.core.tools.cell_tools import (
     _extract_jitcell_from_label_stack,
     _predefine_jitcell_inputs,
 )
+from qlivecell.celltrack.core.tools.save_tools import load_cells_from_json, save_cells_to_json
 from qlivecell.celltrack.core.tracking.tracking_tools import create_toy_cell
 
 
@@ -40,7 +44,7 @@ def make_cell(rem=False):
         centers.append(np.array([tid + 0.5, tid + 10.25, tid + 20.75]))
         centers_all_weight.append(np.arange(len(zs[tid]), dtype="float32") + 50 + tid)
     return Cell(
-        70000, 123, zs, times, outlines, masks, rem,
+        123, zs, times, outlines, masks, rem,
         centersi, centersj, centers, centers_all,
         np.array([101.25, 202.5, 303.75]), centers_all_weight,
     )
@@ -48,12 +52,12 @@ def make_cell(rem=False):
 
 @njit
 def read_cell_in_numba(cell):
-    return cell.id, cell.label, cell.times[-1], cell.zs[0][-1], cell._rem
+    return cell.label, cell.times[-1], cell.zs[0][-1], cell._rem
 
 
 class TestCellConversions(unittest.TestCase):
     def assert_cells_equal(self, expected, actual):
-        for name in ("id", "label", "_rem"):
+        for name in ("label", "_rem"):
             self.assertEqual(getattr(expected, name), getattr(actual, name), name)
         self.assertEqual(list(expected.times), list(actual.times))
         self.assertEqual(len(expected.zs), len(actual.zs))
@@ -101,7 +105,6 @@ class TestCellConversions(unittest.TestCase):
         for value in (np.iinfo("int64").min, np.iinfo("int64").max):
             with self.subTest(value=value):
                 cell = make_cell()
-                cell.id = value
                 cell.times[0] = value
                 cell.zs[0][0] = value
                 cell.label = 65535
@@ -111,21 +114,19 @@ class TestCellConversions(unittest.TestCase):
                 self.assert_cells_equal(cell, jitcell)
                 self.assert_cells_equal(cell, construct_Cell_from_jitCell(jitcell))
 
-    def test_invalid_ids_and_indices(self):
+    def test_invalid_indices(self):
         invalid_values = [
             -(2 ** 63) - 1, 2 ** 63, np.uint64(2 ** 64 - 1),
             1.5, float(2 ** 63), np.nan, np.inf, "1",
         ]
-        for name in ("id", "times", "zs"):
+        for name in ("times", "zs"):
             for value in invalid_values:
                 with self.subTest(name=name, value=value):
                     cell = make_cell()
                     if name == "times":
                         cell.times[0] = value
-                    elif name == "zs":
-                        cell.zs[0][0] = value
                     else:
-                        cell.id = value
+                        cell.zs[0][0] = value
                     with self.assertRaisesRegex(ValueError, name):
                         construct_jitCell_from_Cell(cell)
 
@@ -154,7 +155,6 @@ class TestCellConversions(unittest.TestCase):
 
     def test_integral_floats_are_preserved(self):
         cell = make_cell()
-        cell.id = 70000.0
         cell.label = 123.0
         cell.times = np.array(cell.times, dtype="float64")
         cell.zs[0] = np.array(cell.zs[0], dtype="float64")
@@ -165,7 +165,7 @@ class TestCellConversions(unittest.TestCase):
         self.assert_cells_equal(cell, construct_Cell_from_jitCell(jitcell))
 
     def test_empty_cell(self):
-        cell = Cell(0, 0, [], [], [], [], True, [], [], [], [], np.array([]), [])
+        cell = Cell(0, [], [], [], [], True, [], [], [], [], np.array([]), [])
         jitcell = construct_jitCell_from_Cell(cell)
         result = construct_Cell_from_jitCell(jitcell)
         self.assert_cells_equal(cell, result)
@@ -229,9 +229,8 @@ class TestCellConversions(unittest.TestCase):
     def test_existing_numba_callers(self):
         cell = make_cell(True)
         jitcell = construct_jitCell_from_Cell(cell)
-        self.assertEqual(read_cell_in_numba(jitcell), (70000, 123, 70000, 65536, True))
+        self.assertEqual(read_cell_in_numba(jitcell), (123, 70000, 65536, True))
         empty = jitCell(*_predefine_jitcell_inputs())
-        empty.id = 70000
         empty.centers_weight[:] = 321
         result = construct_Cell_from_jitCell(empty)
         self.assert_cells_equal(empty, result)
@@ -242,9 +241,24 @@ class TestCellConversions(unittest.TestCase):
         labels[0, 0, 1:4, 1:4] = 2
         unique_labels_T = typed.List([typed.List([0, 2])])
         extracted = _extract_jitcell_from_label_stack(2, labels, unique_labels_T)
-        self.assertEqual(extracted.id, 1)
         self.assertEqual(extracted.label, 1)
         self.assertEqual(extracted.masks[0][0].shape, (9, 2))
+
+    def test_cell_json_uses_only_labels(self):
+        cell = make_cell()
+        with tempfile.TemporaryDirectory(prefix="qlivecell-cell-json-") as directory:
+            save_cells_to_json([cell], {}, directory)
+            data = json.loads((Path(directory) / "cells.json").read_text(encoding="utf-8"))
+            self.assertNotIn("id", data[0])
+            cells, _ = load_cells_from_json(directory)
+            restored, = cells
+            self.assertEqual(restored.label, cell.label)
+            self.assertEqual(restored.times, cell.times)
+            self.assertEqual(restored.zs, cell.zs)
+            for tid, zs in enumerate(cell.zs):
+                for zid in range(len(zs)):
+                    np.testing.assert_array_equal(restored.masks[tid][zid], cell.masks[tid][zid])
+                    np.testing.assert_array_equal(restored.outlines[tid][zid], cell.outlines[tid][zid])
 
 
 if __name__ == "__main__":

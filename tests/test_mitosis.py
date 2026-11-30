@@ -56,7 +56,7 @@ class TestMitosis(unittest.TestCase):
                             self.assertEqual(list(obj._get_cell(0).times), [0])
                             self.assertEqual(list(obj._get_cell(daughter_label).times), [1, 2])
                             self.assertEqual(list(obj._get_cell(1).times), [0, 1, 2])
-                            self.assertEqual(len(set(cell.id for cell in obj.jitcells)), 3)
+                            self.assertEqual(len(set(cell.label for cell in obj.jitcells)), 3)
                             self.assertEqual(obj.max_label,
                                              max_label if shared == "distinct" else max_label + 1)
                             self.assertEqual(obj.list_of_cells, [])

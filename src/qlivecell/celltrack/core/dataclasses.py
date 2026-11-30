@@ -29,7 +29,6 @@ class backup_CellTrack:
 
 @dataclass
 class Cell:
-    id: int
     label: int
     zs: list
     times: list
@@ -45,7 +44,6 @@ class Cell:
 
 
 specsjitCell = [
-    ("id", int64),
     ("label", int64),
     ("zs", ListType(ListType(int64))),
     ("times", ListType(int64)),
@@ -65,7 +63,6 @@ specsjitCell = [
 class jitCell(object):
     def __init__(
         self,
-        id,
         label,
         zs,
         times,
@@ -79,7 +76,6 @@ class jitCell(object):
         centers_weight,
         centers_all_weight,
     ):
-        self.id = id
         self.label = label
         self.zs = zs
         self.times = times
@@ -134,7 +130,6 @@ class jitCell(object):
             centers_all_weight[tid] = centers_all_weight[tid].copy()
 
         return jitCell(
-            self.id,
             self.label,
             zs,
             self.times.copy(),
@@ -173,16 +168,12 @@ def _cell_attr_to_jitcell_attr(cell: Cell):
     int64_min = np.iinfo("int64").min
     int64_max = np.iinfo("int64").max
 
-    # [0]: cell id
-    _check_integer_values(cell.id, "id", int64_min, int64_max)
-    attr_list.append(int64(cell.id))
-
-    # [1]: cell label
+    # Cell label
     # 65535 is also used by the existing toy cell; label encoding is unchanged.
     _check_integer_values(cell.label, "label", 0, 65535)
     attr_list.append(int64(cell.label))
 
-    # [2]: cell slices per time
+    # Cell slices per time
     # Explicit element types also allow empty lists at the Python/Numba boundary.
     zs = typed.List.empty_list(ListType(int64))
     for tid in range(len(cell.times)):
@@ -193,14 +184,14 @@ def _cell_attr_to_jitcell_attr(cell: Cell):
         zs.append(zst)
     attr_list.append(zs)
 
-    # [3]: cell times
+    # Cell times
     _check_integer_values(cell.times, "times", int64_min, int64_max)
     times = typed.List.empty_list(int64)
     for t in cell.times:
         times.append(int64(t))
     attr_list.append(times)
 
-    # [4]: cell outlines
+    # Cell outlines
     outlines = typed.List.empty_list(ListType(Array(uint16, 2, "C")))
     for tid in range(len(cell.times)):
         outlinest = typed.List.empty_list(Array(uint16, 2, "C"))
@@ -212,7 +203,7 @@ def _cell_attr_to_jitcell_attr(cell: Cell):
         outlines.append(outlinest)
     attr_list.append(outlines)
 
-    # [5]: cell masks
+    # Cell masks
     masks = typed.List.empty_list(ListType(Array(uint16, 2, "C")))
     for tid in range(len(cell.times)):
         maskst = typed.List.empty_list(Array(uint16, 2, "C"))
@@ -224,31 +215,31 @@ def _cell_attr_to_jitcell_attr(cell: Cell):
         masks.append(maskst)
     attr_list.append(masks)
 
-    # [6]: cell rem
+    # Removal flag
     attr_list.append(b1(cell._rem))
 
-    # [7]: cell centersi
+    # Cell centersi
     centersi = typed.List.empty_list(Array(float32, 1, "C"))
     for tid in range(len(cell.times)):
         centersit = np.array(cell.centersi[tid]).astype("float32")
         centersi.append(centersit)
     attr_list.append(centersi)
 
-    # [8]: cell centersj
+    # Cell centersj
     centersj = typed.List.empty_list(Array(float32, 1, "C"))
     for tid in range(len(cell.times)):
         centersjt = np.array(cell.centersj[tid]).astype("float32")
         centersj.append(centersjt)
     attr_list.append(centersj)
 
-    # [9]: cell centers
+    # Cell centers
     centers = typed.List.empty_list(Array(float32, 1, "C"))
     for tid in range(len(cell.times)):
         centerst = np.array(cell.centers[tid]).astype("float32")
         centers.append(centerst)
     attr_list.append(centers)
 
-    # [10]: cell centers all
+    # Cell centers all
     centers_all = typed.List.empty_list(ListType(Array(float32, 1, "C")))
     for tid in range(len(cell.times)):
         centers_allt = typed.List.empty_list(Array(float32, 1, "C"))
@@ -257,17 +248,16 @@ def _cell_attr_to_jitcell_attr(cell: Cell):
         centers_all.append(centers_allt)
     attr_list.append(centers_all)
 
-    # [11]: cell centers weight
+    # Cell centers weight
     attr_list.append(np.array(cell.centers_weight).astype("float32"))
 
-    # [12]: cell centers weight all
+    # Cell centers weight all
     centers_all_weight = typed.List.empty_list(Array(float32, 1, "C"))
     for tid in range(len(cell.times)):
         centers_all_weightt = np.array(cell.centers_all_weight[tid]).astype("float32")
         centers_all_weight.append(centers_all_weightt)
     attr_list.append(centers_all_weight)
 
-    # [13]: cell disp
     return attr_list
 
 
@@ -275,24 +265,21 @@ def _jitcell_attr_to_cell_attr(cell: jitCell):
     # Create empty python list
     attr_list = list()
 
-    # [0]: cell id
-    attr_list.append(cell.id)
-
-    # [1]: cell label
+    # Cell label
     _check_integer_values(cell.label, "label", 0, 65535)
     attr_list.append(cell.label)
 
-    # [2]: cell slices per time
+    # Cell slices per time
     zs = list()
     for tid in range(len(cell.times)):
         zst = list(cell.zs[tid])
         zs.append(zst)
     attr_list.append(zs)
 
-    # [3]: cell times
+    # Cell times
     attr_list.append(list(cell.times))
 
-    # [4]: cell outlines
+    # Cell outlines
     outlines = list()
     for tid in range(len(cell.times)):
         outlinest = list()
@@ -302,7 +289,7 @@ def _jitcell_attr_to_cell_attr(cell: jitCell):
         outlines.append(outlinest)
     attr_list.append(outlines)
 
-    # [5]: cell masks
+    # Cell masks
     masks = list()
     for tid in range(len(cell.times)):
         maskst = list()
@@ -312,31 +299,31 @@ def _jitcell_attr_to_cell_attr(cell: jitCell):
         masks.append(maskst)
     attr_list.append(masks)
 
-    # [6]: cell rem
+    # Removal flag
     attr_list.append(b1(cell._rem))
 
-    # [7]: cell centersi
+    # Cell centersi
     centersi = list()
     for tid in range(len(cell.times)):
         centersit = np.array(cell.centersi[tid]).astype("float32")
         centersi.append(centersit)
     attr_list.append(centersi)
 
-    # [8]: cell centersj
+    # Cell centersj
     centersj = list()
     for tid in range(len(cell.times)):
         centersjt = np.array(cell.centersj[tid]).astype("float32")
         centersj.append(centersjt)
     attr_list.append(centersj)
 
-    # [9]: cell centers
+    # Cell centers
     centers = list()
     for tid in range(len(cell.times)):
         centerst = np.array(cell.centers[tid]).astype("float32")
         centers.append(centerst)
     attr_list.append(centers)
 
-    # [10]: cell centers all
+    # Cell centers all
     centers_all = list()
     for tid in range(len(cell.times)):
         centers_allt = list()
@@ -345,17 +332,16 @@ def _jitcell_attr_to_cell_attr(cell: jitCell):
         centers_all.append(centers_allt)
     attr_list.append(centers_all)
 
-    # [11]: cell centers weight
+    # Cell centers weight
     attr_list.append(np.array(cell.centers_weight).astype("float32"))
 
-    # [12]: cell centers weight all
+    # Cell centers weight all
     centers_all_weight = list()
     for tid in range(len(cell.times)):
         centers_all_weightt = np.array(cell.centers_all_weight[tid]).astype("float32")
         centers_all_weight.append(centers_all_weightt)
     attr_list.append(centers_all_weight)
 
-    # [13]: cell disp
     return attr_list
 
 

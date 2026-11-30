@@ -77,7 +77,6 @@ class CellJSONDecoder(json.JSONDecoder):
 
     def object_hook(self, d):
         if "label" in d:
-            cellid = d["id"]
             label = d["label"]
             zs = d["zs"]
             times = d["times"]
@@ -90,7 +89,7 @@ class CellJSONDecoder(json.JSONDecoder):
                 for z, masksz in enumerate(maskst):
                     masks[t][z] = np.array(masksz).astype("int32")
 
-            return create_cell(cellid, label, zs, times, outlines, masks, stacks=None)
+            return create_cell(label, zs, times, outlines, masks, stacks=None)
         else:
             return d
 
@@ -333,7 +332,7 @@ def load_cells_from_labels_stack(path=None, times=None, split_times=False):
                     )
 
         cell = create_cell(
-            lab - 1, lab - 1, cell_zs, cell_ts, cell_outlines, cell_masks, stacks=None
+            lab - 1, cell_zs, cell_ts, cell_outlines, cell_masks, stacks=None
         )
         cells.append(cell)
 

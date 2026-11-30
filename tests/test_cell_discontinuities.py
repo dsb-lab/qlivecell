@@ -52,9 +52,8 @@ def make_cell(times, zs, stacks, method):
                 [x0 + 1, y0 + height - 1], [x0, y0 + height - 1],
             ], dtype="uint16"))
     cell = construct_jitCell_from_Cell(
-        create_cell(10, 20, zs, times, outlines, masks)
+        create_cell(20, zs, times, outlines, masks)
     )
-    cell.id = 70000
     update_jitcell(cell, stacks, method)
     return cell
 
@@ -92,16 +91,11 @@ class TestCellDiscontinuities(unittest.TestCase):
     def setUp(self):
         self.stacks = np.arange(8 * 8 * 32 * 32, dtype="float32").reshape(8, 8, 32, 32) + 1
 
-    def assert_fragments(self, expected, cells, counters, method):
+    def assert_fragments(self, expected, cells, max_label, method):
         self.assertEqual(observations(cells), expected)
-        self.assertEqual(len(set(cell.id for cell in cells)), len(cells))
         self.assertEqual(len(set(cell.label for cell in cells)), len(cells))
-        self.assertEqual([cell.id for cell in cells], list(range(70000, 70000 + len(cells))))
         self.assertEqual([cell.label for cell in cells], list(range(20, 20 + len(cells))))
-        if len(cells) == 1:
-            self.assertEqual(counters, (None, None))
-        else:
-            self.assertEqual(counters, (19 + len(cells), 69999 + len(cells)))
+        self.assertEqual(max_label, None if len(cells) == 1 else 19 + len(cells))
         check_caches(cells, self.stacks, method)
 
     def test_temporal_fragments(self):
@@ -117,15 +111,15 @@ class TestCellDiscontinuities(unittest.TestCase):
                     zs = [list(range(t % 3 + 1)) for t in times]
                     cell = make_cell(times, zs, self.stacks, method)
                     expected = observations([cell])
-                    max_label, currentcellid, new_cells = find_t_discontinuities_jit(
-                        cell, self.stacks, 20, 70000, method
+                    max_label, new_cells = find_t_discontinuities_jit(
+                        cell, self.stacks, 20, method
                     )
                     update_jitcell(cell, self.stacks, method)
                     cells = [cell]
                     if new_cells is not None:
                         cells.extend(new_cells)
                     self.assertEqual([list(fragment.times) for fragment in cells], runs)
-                    self.assert_fragments(expected, cells, (max_label, currentcellid), method)
+                    self.assert_fragments(expected, cells, max_label, method)
         self.assertTrue(update_jitcell.nopython_signatures)
 
     def test_spatial_fragments(self):
@@ -140,8 +134,8 @@ class TestCellDiscontinuities(unittest.TestCase):
                 with self.subTest(method=method, zs=zs):
                     cell = make_cell([0, 1, 2], [[0, 1], zs, [0, 1, 2]], self.stacks, method)
                     expected = observations([cell])
-                    max_label, currentcellid, new_cells = find_z_discontinuities_jit(
-                        cell, self.stacks, 20, 70000, 1
+                    max_label, new_cells = find_z_discontinuities_jit(
+                        cell, self.stacks, 20, 1
                     )
                     update_jitcell(cell, self.stacks, method)
                     cells = [cell]
@@ -155,51 +149,43 @@ class TestCellDiscontinuities(unittest.TestCase):
                     self.assertEqual(list(cell.zs[0]), [0, 1])
                     self.assertEqual(list(cell.zs[2]), [0, 1, 2])
                     self.assertEqual([list(fragment.zs[fragment.times.index(1)]) for fragment in cells], runs)
-                    self.assert_fragments(expected, cells, (max_label, currentcellid), method)
+                    self.assert_fragments(expected, cells, max_label, method)
 
     def test_absent_time_is_unchanged(self):
         cell = make_cell([0, 2], [[0, 1], [0, 1]], self.stacks, "centroid")
         expected = observations([cell])
-        self.assertEqual(find_z_discontinuities_jit(cell, self.stacks, 20, 70000, 1),
-                         (None, None, None))
+        self.assertEqual(find_z_discontinuities_jit(cell, self.stacks, 20, 1),
+                         (None, None))
         self.assertEqual(observations([cell]), expected)
 
-    def test_identity_capacity_is_checked_before_splitting(self):
+    def test_label_capacity_is_checked_before_splitting(self):
         for axis in ("t", "z"):
-            for max_label, currentcellid, message in (
-                (65533, 70000, "uint16 labels"),
-                (20, int(np.iinfo("int64").max) - 1, "int64 IDs"),
-            ):
-                with self.subTest(axis=axis, message=message):
-                    cell = make_cell([0, 2, 4], [[0, 2, 4]] * 3, self.stacks, "centroid")
-                    expected = observations([cell])
-                    with self.assertRaisesRegex(ValueError, message):
-                        if axis == "t":
-                            find_t_discontinuities_jit(cell, self.stacks, max_label,
-                                                       currentcellid, "centroid")
-                        else:
-                            find_z_discontinuities_jit(cell, self.stacks, max_label,
-                                                       currentcellid, 0)
-                    self.assertEqual(observations([cell]), expected)
+            with self.subTest(axis=axis):
+                cell = make_cell([0, 2, 4], [[0, 2, 4]] * 3, self.stacks, "centroid")
+                expected = observations([cell])
+                with self.assertRaisesRegex(ValueError, "uint16 labels"):
+                    if axis == "t":
+                        find_t_discontinuities_jit(cell, self.stacks, 65533, "centroid")
+                    else:
+                        find_z_discontinuities_jit(cell, self.stacks, 65533, 0)
+                self.assertEqual(observations([cell]), expected)
 
-    def test_last_supported_id_and_label_are_preserved(self):
-        last_id = int(np.iinfo("int64").max)
+    def test_last_supported_label_is_preserved(self):
         for axis in ("t", "z"):
             with self.subTest(axis=axis):
                 cell = make_cell([0, 2, 4], [[0, 2, 4]] * 3, self.stacks, "centroid")
                 expected = observations([cell])
                 if axis == "t":
-                    result = find_t_discontinuities_jit(
-                        cell, self.stacks, 65532, last_id - 2, "centroid"
+                    max_label, fragments = find_t_discontinuities_jit(
+                        cell, self.stacks, 65532, "centroid"
                     )
                 else:
-                    result = find_z_discontinuities_jit(
-                        cell, self.stacks, 65532, last_id - 2, 0
+                    max_label, fragments = find_z_discontinuities_jit(
+                        cell, self.stacks, 65532, 0
                     )
-                self.assertEqual(result[:2], (65534, last_id))
-                self.assertEqual([fragment.id for fragment in result[2]], [last_id - 1, last_id])
-                self.assertEqual([fragment.label for fragment in result[2]], [65533, 65534])
-                self.assertEqual(observations([cell] + result[2]), expected)
+                self.assertEqual(max_label, 65534)
+                self.assertEqual([fragment.label for fragment in fragments], [65533, 65534])
+                self.assertEqual(observations([cell] + fragments), expected)
 
 
 def make_tracker(work, method="weighted_centroid", present_times=None,
@@ -304,9 +290,8 @@ class TestDiscontinuityDeletion(unittest.TestCase):
                     expected = delete_planes(obj, targets)
                     self.assertEqual(observations(obj.jitcells), expected)
                     self.assertEqual(len(obj.jitcells), count)
-                    self.assertEqual(len(set(cell.id for cell in obj.jitcells)), count)
                     self.assertEqual(len(set(cell.label for cell in obj.jitcells)), count)
-                    self.assertEqual(len(set(cell.id for cell in obj.jitcells_selected)), count)
+                    self.assertEqual(len(set(cell.label for cell in obj.jitcells_selected)), count)
                     for cell in obj.jitcells:
                         self.assertTrue(np.all(np.diff(list(cell.times)) == 1))
                         for zs in cell.zs:
@@ -327,6 +312,69 @@ class TestDiscontinuityDeletion(unittest.TestCase):
                                 mask = cell.masks[tid][zid]
                                 self.assertTrue(np.all(saved[t, z, mask[:, 1], mask[:, 0]] == cell.label + 1))
                     plt.close("all")
+
+    def test_compacted_labels_keep_fragments_with_the_right_cells(self):
+        with tempfile.TemporaryDirectory(prefix="qlivecell-compacted-deletion-") as directory:
+            obj = make_tracker(Path(directory), two_cells=True, total_times=7, batch_size=5)
+            delete_planes(obj, [(0, 0, z) for z in range(5)])
+            obj.update_labels(backup=False)
+            self.assertEqual(list(obj._get_cell(0).times), [0, 1, 2, 3, 4])
+            self.assertEqual(list(obj._get_cell(1).times), [1, 2, 3, 4])
+
+            obj.apoptotic_events = List([List([0, 3])])
+            obj.blocked_cells.append(0)
+            obj.PACP.list_of_cells = [[1, 2, 2]] + [[0, z, 2] for z in range(5)]
+            expected = observations(obj.jitcells)
+            for key in list(expected):
+                t, z, dtype, shape, data = key[:5]
+                x = np.frombuffer(data, dtype=dtype).reshape(shape)[0, 0]
+                if t == 2 and (x == 9 or z == 2):
+                    del expected[key]
+
+            obj.delete_cell(obj.PACP)
+            self.assertEqual(observations(obj.jitcells), expected)
+            self.assertEqual(len({cell.label for cell in obj.jitcells}), 4)
+            tail, = [cell for cell in obj.jitcells if list(cell.times) == [3, 4]]
+            side, = [cell for cell in obj.jitcells if list(cell.times) == [2]]
+            self.assertEqual(list(side.zs[0]), [3, 4])
+            self.assertEqual(side.masks[0][0][0, 0], 3)
+            self.assertEqual(tail.masks[0][0][0, 0], 9)
+            self.assertEqual([list(event) for event in obj.apoptotic_events], [[tail.label, 3]])
+            self.assertEqual(list(obj.blocked_cells), [tail.label])
+            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+
+            obj.update_labels(backup=False)
+            tail_label = obj.apoptotic_events[0][0]
+            obj.set_batch(batch_number=1)
+            self.assertEqual(obj.batch_times_list_global, [4, 5, 6])
+            tail, = [cell for cell in obj.jitcells if cell.label == tail_label]
+            self.assertEqual(list(tail.times), [0, 1, 2])
+            self.assertEqual(list(obj.blocked_cells), [tail_label])
+            for mask in tail.masks:
+                self.assertEqual(mask[0][0, 0], 9)
+
+    def test_deletion_fragments_the_selected_appended_cell(self):
+        with tempfile.TemporaryDirectory(prefix="qlivecell-appended-deletion-") as directory:
+            obj = make_tracker(Path(directory))
+            for shift in ([5, 0], [0, 6]):
+                cell = obj.jitcells[0].copy()
+                for frames in (cell.masks, cell.outlines):
+                    for planes in frames:
+                        for points in planes:
+                            points[:] += np.asarray(shift, dtype="uint16")
+                obj.append_cell_from_cell(cell)
+            obj.update_label_attributes()
+
+            obj.PACP.list_of_cells = [[cell.label, 2, 2]]
+            obj.delete_cell(obj.PACP)
+            edited_planes = []
+            for cell in obj.jitcells:
+                tid = cell.times.index(2)
+                if cell.masks[tid][0][0, 1] == 9:
+                    edited_planes.append(list(cell.zs[tid]))
+                else:
+                    self.assertEqual(list(cell.zs[tid]), [0, 1, 2, 3, 4])
+            self.assertEqual(sorted(edited_planes), [[0, 1], [3, 4]])
 
     def test_temporal_events_and_future_labels_follow_their_fragments(self):
         for gaps in ((2,), (1, 3)):

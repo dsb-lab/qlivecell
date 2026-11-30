@@ -106,7 +106,7 @@ from .core.tracking.tracking import (check_tracking_args, fill_tracking_args,
 from .core.tracking.tracking_tools import (
     _extract_unique_labels_and_max_label_batch,
     _extract_unique_labels_per_time, _init_cell, _init_CT_cell_attributes,
-    _order_labels_t, _order_labels_z, _reinit_update_CT_cell_attributes,
+    _order_labels_t, _reinit_update_CT_cell_attributes,
     _update_CT_cell_attributes, get_labels_centers,
     prepare_labels_stack_for_tracking, replace_labels_in_place,
     replace_labels_t)
@@ -182,10 +182,7 @@ class cellSegTrack(object):
         self.split_times = True
 
         self._labels = []
-        self._ids = []
-
         self._labels_selected = []
-        self._ids_selected = []
 
         self.init_from_args(
             segmentation_args,
@@ -385,9 +382,7 @@ class cellSegTrack(object):
             self.batch_rounds -= 1
         self.batch_max = self.batch_rounds - 1
 
-        # loop over all rounds to confirm all can be loaded and compute the absolute max_label and cellid
         self.max_label = -1
-        self.currentcellid = -1
 
         times_used = List([0])
         times_used.clear()
@@ -463,8 +458,6 @@ class cellSegTrack(object):
             else:
                 maxlabs.append(np.max(sublist))
         self.max_label = np.max(maxlabs)
-        # Currentcellid will be deprecated soon
-        self.currentcellid = self.max_label
 
         # Set initial batch as 0
         self.set_batch(batch_number=0, plotting=False, force=True)
@@ -906,7 +899,6 @@ class cellSegTrack(object):
     def init_cells_segmentation(
         self, FinalLabels, Labels_tz, Outlines_tz, Masks_tz, label_correspondance
     ):
-        self.currentcellid = 0
         self.unique_labels = np.unique(np.hstack(FinalLabels))
 
         if len(self.unique_labels) == 0:
@@ -922,7 +914,6 @@ class cellSegTrack(object):
         for l, lab in enumerate(self.unique_labels):
             progressbar(l + 1, len(self.unique_labels))
             cell = _init_cell(
-                l,
                 lab,
                 1,
                 self.slices,
@@ -948,7 +939,6 @@ class cellSegTrack(object):
             )
             self.jitcells.append(jitcell)
         self.jitcells_selected = self.jitcells
-        self.currentcellid = len(self.unique_labels) - 1
 
     def _get_hints(self):
         # get hints of conflicts in current batch
@@ -1076,7 +1066,7 @@ class cellSegTrack(object):
             self.hints, self.mitotic_events, self.apoptotic_events, self.unique_labels_T
         )
         self._get_number_of_conflicts()
-        self._get_cellids_celllabels()
+        self._get_cell_labels()
 
         ### TO BE RMEOVED ###
         discs = find_discontinuities_unique_labels_T(
@@ -1186,7 +1176,6 @@ class cellSegTrack(object):
                 self.batch_times_list_global[0], self.batch_times_list_global[-1] + 1
             ):
                 self.label_correspondance_T_subs[t] = np.empty((0, 2), dtype="uint16")
-            # _order_labels_z(self.jitcells, self.times, List(self._labels_previous_time))
 
         if self.save_cells:
             save_cells_to_labels_stack(
@@ -1247,22 +1236,9 @@ class cellSegTrack(object):
         max_lab = nb_get_max_nest_list(self.label_correspondance_T)
         self.max_label = np.maximum(self.max_label, max_lab)
 
-    def _get_cellids_celllabels(self):
-        del self._labels[:]
-        del self._ids[:]
-        self._ids = list(map(getattr, self.jitcells, ["id"] * len(self.jitcells)))
-        self._labels = list(map(getattr, self.jitcells, ["label"] * len(self.jitcells)))
-
-        del self._labels_selected[:]
-        del self._ids_selected[:]
-        self._ids_selected = list(
-            map(getattr, self.jitcells_selected, ["id"] * len(self.jitcells_selected))
-        )
-        self._labels_selected = list(
-            map(
-                getattr, self.jitcells_selected, ["label"] * len(self.jitcells_selected)
-            )
-        )
+    def _get_cell_labels(self):
+        self._labels[:] = [cell.label for cell in self.jitcells]
+        self._labels_selected[:] = [cell.label for cell in self.jitcells_selected]
 
     def block_cells(self, list_of_cells):
         unblocked_cells = []
@@ -1362,7 +1338,6 @@ class cellSegTrack(object):
 
         # create cell
         new_cell = create_cell(
-            self.currentcellid + 1,
             self.max_label + 1,
             [zs],
             [t],
@@ -1378,7 +1353,6 @@ class cellSegTrack(object):
         )
         # update max label to new value
         self.max_label += 1
-        self.currentcellid += 1
         new_jitcell = construct_jitCell_from_Cell(new_cell)
         stack = self.hyperstack[
             :,
@@ -1454,7 +1428,6 @@ class cellSegTrack(object):
 
         # create cell
         new_cell = create_cell(
-            self.currentcellid + 1,
             self.max_label + 1,
             zs,
             ts,
@@ -1471,7 +1444,6 @@ class cellSegTrack(object):
 
         # update max label to new value
         self.max_label += 1
-        self.currentcellid += 1
         new_jitcell = construct_jitCell_from_Cell(new_cell)
         stack = self.hyperstack[
             :,
@@ -1509,7 +1481,6 @@ class cellSegTrack(object):
         self.update_label_attributes()
 
         cell.label = self.max_label + 1
-        cell.id = self.currentcellid + 1
 
         jitcellslen = len(self.jitcells_selected)
         self.jitcells.append(cell)
@@ -1683,7 +1654,6 @@ class cellSegTrack(object):
 
     def delete_cell(self, PACP, count_action=True):
         cells = [x[0] for x in PACP.list_of_cells]
-        cellids = []
         cell_times = {}
         Zs = [x[1] for x in PACP.list_of_cells]
         Ts = [x[2] for x in PACP.list_of_cells]
@@ -1732,16 +1702,14 @@ class cellSegTrack(object):
         )
 
         self.update_label_attributes()
-        labs_to_replot = []
         for i, lab in enumerate(cells):
             z = Zs[i]
             t = Ts[i]
             cell = self._get_cell(lab)
-            if cell.id not in (cellids):
-                cellids.append(cell.id)
-                cell_times[cell.id] = []
-            if t not in cell_times[cell.id]:
-                cell_times[cell.id].append(t)
+            if lab not in cell_times:
+                cell_times[lab] = []
+            if t not in cell_times[lab]:
+                cell_times[lab].append(t)
             tid = cell.times.index(t)
 
             idrem = cell.zs[tid].index(z)
@@ -1763,26 +1731,19 @@ class cellSegTrack(object):
                 )
 
             if cell._rem:
-                idrem = cell.id
-                cellids.remove(idrem)
+                del cell_times[lab]
                 self._del_cell(lab, t=t)
-                if lab in labs_to_replot:
-                    labs_to_replot.remove(lab)
-            else:
-                if lab not in labs_to_replot:
-                    labs_to_replot.append(lab)
 
         new_labs = []
-        for cellid in np.unique(cellids):
-            cell = self._get_cell(cellid=cellid)
-            new_labs.append(cell.label)
+        for lab in sorted(cell_times):
+            cell = self._get_cell(lab)
+            new_labs.append(lab)
 
-            for t in cell_times[cellid]:
-                new_maxlabel, new_currentcellid, new_cells = find_z_discontinuities_jit(
+            for t in cell_times[lab]:
+                new_maxlabel, new_cells = find_z_discontinuities_jit(
                     cell,
                     stack,
                     self.max_label,
-                    self.currentcellid,
                     t,
                 )
 
@@ -1790,7 +1751,6 @@ class cellSegTrack(object):
 
                 if new_maxlabel is not None:
                     self.max_label = new_maxlabel
-                    self.currentcellid = new_currentcellid
                     for new_cell in new_cells:
                         new_jitcell = construct_jitCell_from_Cell(new_cell)
                         new_labs.append(new_jitcell.label)
@@ -1804,18 +1764,16 @@ class cellSegTrack(object):
                         if jitcellslen == len(self.jitcells_selected):
                             self.jitcells_selected.append(self.jitcells[-1])
 
-            new_maxlabel, new_currentcellid, new_cells = find_t_discontinuities_jit(
+            new_maxlabel, new_cells = find_t_discontinuities_jit(
                 cell,
                 stack,
                 self.max_label,
-                self.currentcellid,
                 self._seg_args["compute_center_method"],
             )
 
             update_jitcell(cell, stack, self._seg_args["compute_center_method"])
             if new_maxlabel is not None:
                 self.max_label = new_maxlabel
-                self.currentcellid = new_currentcellid
                 previous_label = cell.label
                 for new_jitcell in new_cells:
                     new_labs.append(new_jitcell.label)
@@ -1857,7 +1815,7 @@ class cellSegTrack(object):
             self._plot_args["dim_change"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
-            labels=[*new_labs, *labs_to_replot],
+            labels=new_labs,
             alpha=0,
             mode="masks",
         )
@@ -1869,7 +1827,7 @@ class cellSegTrack(object):
             self._plot_args["dim_change"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
-            labels=[*new_labs, *labs_to_replot],
+            labels=new_labs,
             alpha=1,
             mode="outlines",
             min_length=self._plot_args["min_outline_length"],
@@ -2313,9 +2271,7 @@ class cellSegTrack(object):
         self.update_label_attributes()
 
         new_cell.label = self.max_label + 1
-        new_cell.id = self.currentcellid + 1
         self.max_label += 1
-        self.currentcellid += 1
         update_jitcell(new_cell, stack, self._seg_args["compute_center_method"])
         self.jitcells.append(new_cell)
         jitcellslen = len(self.jitcells_selected)
@@ -2482,31 +2438,15 @@ class cellSegTrack(object):
             min_length=self._plot_args["min_outline_length"],
         )
 
-    def _get_cell(self, label=None, cellid=None):
-        if label == None:
-            if cellid not in self._ids:
-                return None
-            cell = self.jitcells[self._ids.index(cellid)]
-            return cell
-        else:
-            if label not in self._labels:
-                return None
-            cell = self.jitcells[self._labels.index(label)]
-            return cell
+    def _get_cell(self, label):
+        if label not in self._labels:
+            return None
+        return self.jitcells[self._labels.index(label)]
 
-    def _del_cell(self, label=None, cellid=None, lab_change=None, t=None):
+    def _del_cell(self, label, lab_change=None, t=None):
         len_selected_jitcells = len(self.jitcells_selected)
-        idx1 = None
-        if label == None:
-            idx1 = self._ids.index(cellid)
-        else:
-            idx1 = self._labels.index(label)
-
-        idx2 = None
-        if label == None:
-            idx2 = self._ids_selected.index(cellid)
-        else:
-            idx2 = self._labels_selected.index(label)
+        idx1 = self._labels.index(label)
+        idx2 = self._labels_selected.index(label)
 
         poped = self.jitcells.pop(idx1)
 
@@ -2534,7 +2474,7 @@ class cellSegTrack(object):
             poped = self.jitcells_selected.pop(idx2)
         else:
             pass  # selected jitcells is a copy of jitcells so it was deleted already
-        self._get_cellids_celllabels()
+        self._get_cell_labels()
 
     def print_actions(self, event):
         actions = [

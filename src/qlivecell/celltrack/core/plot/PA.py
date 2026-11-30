@@ -53,15 +53,10 @@ def get_cell_PACP(PACP, event, block=True):
     return None, None
 
 
-def _get_cell(jitcells, label=None, cellid=None):
-    if label == None:
-        for cell in jitcells:
-            if cell.id == cellid:
-                return cell
-    else:
-        for cell in jitcells:
-            if cell.label == label:
-                return cell
+def _get_cell(jitcells, label):
+    for cell in jitcells:
+        if cell.label == label:
+            return cell
     print("ERROR: label {} not found".format(label))
     return None
 

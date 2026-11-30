@@ -11,7 +11,7 @@ from .tools import (checkConsecutive, compute_distance_xy,
                     compute_distance_xyz, whereNotConsecutive)
 
 
-def create_cell(id, label, zs, times, outlines, masks, stacks=None):
+def create_cell(label, zs, times, outlines, masks, stacks=None):
     centersi = [np.array([0], dtype="float32") for tid, t in enumerate(times)]
     centersj = [np.array([0], dtype="float32") for tid, t in enumerate(times)]
     centers = [np.array([0], dtype="float32") for tid, t in enumerate(times)]
@@ -21,10 +21,9 @@ def create_cell(id, label, zs, times, outlines, masks, stacks=None):
     ]
     centers_weight = np.array([0 for t in times], dtype="float32")
     centers_all_weight = [np.array([0], dtype="float32") for t in times]
-    # Preserve the uint16 sentinel used for cells without an assigned ID/label.
+    # Preserve the uint16 sentinel used for cells without an assigned label.
     unassigned = np.iinfo(np.uint16).max
     cell = Cell(
-        np.uint16(unassigned if id == -1 else id),
         np.uint16(unassigned if label == -1 else label),
         zs,
         times,
@@ -373,17 +372,15 @@ def sort_over_t_jit(cell: jitCell):
 
 
 # @njit
-def find_z_discontinuities_jit(cell: jitCell, stacks, max_label, currentcellid, t):
+def find_z_discontinuities_jit(cell: jitCell, stacks, max_label, t):
     if t not in cell.times:
-        return None, None, None
+        return None, None
     tid = cell.times.index(t)
     if not checkConsecutive(cell.zs[tid]):
         discontinuities = whereNotConsecutive(cell.zs[tid])
         # Saved pixels use label + 1, with zero reserved for background.
         if int(max_label) + len(discontinuities) >= 65535:
             raise ValueError("Not enough uint16 labels to split the cell")
-        if int(currentcellid) + len(discontinuities) > np.iinfo("int64").max:
-            raise ValueError("Not enough int64 IDs to split the cell")
         new_cells = []
         for discid, disc in enumerate(discontinuities):
             try:
@@ -394,7 +391,6 @@ def find_z_discontinuities_jit(cell: jitCell, stacks, max_label, currentcellid, 
             newoutlines = cell.outlines[tid][disc:nextdisc]
             newmasks = cell.masks[tid][disc:nextdisc]
             new_cell = create_cell(
-                0,
                 max_label + 1,
                 [newzs],
                 [t],
@@ -402,32 +398,25 @@ def find_z_discontinuities_jit(cell: jitCell, stacks, max_label, currentcellid, 
                 [newmasks],
                 stacks,
             )
-            # create_cell narrows IDs to uint16; assign the full int64 ID here.
-            new_cell.id = currentcellid + 1
             new_cells.append(new_cell)
-            currentcellid += 1
             max_label += 1
 
         cell.zs[tid] = cell.zs[tid][0 : discontinuities[0]]
         cell.outlines[tid] = cell.outlines[tid][0 : discontinuities[0]]
         cell.masks[tid] = cell.masks[tid][0 : discontinuities[0]]
-        return max_label, currentcellid, new_cells
+        return max_label, new_cells
     else:
-        return None, None, None
+        return None, None
 
 
 # @njit
-def find_t_discontinuities_jit(
-    cell: jitCell, stacks, max_label, currentcellid, center_method
-):
+def find_t_discontinuities_jit(cell: jitCell, stacks, max_label, center_method):
     consecutive = checkConsecutive(cell.times)
     if not consecutive:
         discontinuities = whereNotConsecutive(cell.times)
         # Saved pixels use label + 1, with zero reserved for background.
         if int(max_label) + len(discontinuities) >= 65535:
             raise ValueError("Not enough uint16 labels to split the cell")
-        if int(currentcellid) + len(discontinuities) > np.iinfo("int64").max:
-            raise ValueError("Not enough int64 IDs to split the cell")
         new_cells = []
         for discid, disc in enumerate(discontinuities):
             try:
@@ -441,20 +430,18 @@ def find_t_discontinuities_jit(
             new_cell.outlines = new_cell.outlines[disc:nextdisc]
             new_cell.masks = new_cell.masks[disc:nextdisc]
             new_cell.times = new_cell.times[disc:nextdisc]
-            new_cell.id = currentcellid + 1
             new_cell.label = max_label + 1
             update_jitcell(new_cell, stacks, center_method)
             new_cells.append(new_cell)
-            currentcellid += 1
             max_label += 1
 
         cell.zs = cell.zs[0 : discontinuities[0]]
         cell.outlines = cell.outlines[0 : discontinuities[0]]
         cell.masks = cell.masks[0 : discontinuities[0]]
         cell.times = cell.times[0 : discontinuities[0]]
-        return max_label, currentcellid, new_cells
+        return max_label, new_cells
     else:
-        return None, None, None
+        return None, None
 
 
 @njit
@@ -546,7 +533,6 @@ def _predefine_jitcell_inputs():
     centers_weight = np.zeros(1, dtype="float32")
     np.delete(centers_weight, 0)
     return (
-        0,
         0,
         zs,
         times,
@@ -711,7 +697,6 @@ def _extract_jitcell_from_label_stack(lab, labels_stack, unique_labels_T):
     jitcellinputs = _predefine_jitcell_inputs()
     jitcell = jitCell(*jitcellinputs)
     jitcell.label = lab - 1
-    jitcell.id = lab - 1
     for t in range(labels_stack.shape[0]):
         if lab in unique_labels_T[t]:
             jitcell.times.append(t)

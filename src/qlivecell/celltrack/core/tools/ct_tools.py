@@ -217,16 +217,10 @@ def compute_point_stack(
     return point_stack
 
 
-def get_cell(cells, label=None, cellid=None):
-    if label == None:
-        for cell in cells:
-            if cell.id == cellid:
-                return cell
-    else:
-        for cell in cells:
-            if cell.label == label:
-                return cell
-
+def get_cell(cells, label):
+    for cell in cells:
+        if cell.label == label:
+            return cell
     return None
 
 

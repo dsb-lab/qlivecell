@@ -27,7 +27,7 @@ def copy_cell_in_numba(cell):
 
 class TestJitCellCopy(unittest.TestCase):
     def assert_cells_equal(self, expected, actual):
-        for name in ("id", "label", "_rem"):
+        for name in ("label", "_rem"):
             self.assertEqual(getattr(expected, name), getattr(actual, name), name)
         self.assertEqual(list(expected.times), list(actual.times))
         self.assertEqual(len(expected.zs), len(actual.zs))
@@ -131,7 +131,6 @@ class TestJitCellCopy(unittest.TestCase):
                 edited = original if edit_original else copied
                 unchanged = copied if edit_original else original
                 expected = construct_Cell_from_jitCell(unchanged)
-                edited.id = 80000
                 edited.label = 124
                 edited._rem = False
                 edited.times[0] = 99
@@ -139,7 +138,7 @@ class TestJitCellCopy(unittest.TestCase):
                 self.assert_cells_equal(expected, unchanged)
 
     def test_empty_cells(self):
-        cell = Cell(0, 0, [], [], [], [], True, [], [], [], [], np.array([]), [])
+        cell = Cell(0, [], [], [], [], True, [], [], [], [], np.array([]), [])
         for original in (construct_jitCell_from_Cell(cell), jitCell(*_predefine_jitcell_inputs())):
             copied = original.copy()
             self.assert_cells_equal(original, copied)
@@ -211,17 +210,16 @@ class TestJitCellCopy(unittest.TestCase):
         moved_mask = original.masks[2][0]
         moved_values = moved_mask.copy()
         stacks = np.ones((4, 3, 32, 32), dtype="float32")
-        max_label, currentcellid, new_cells = find_t_discontinuities_jit(
-            original, stacks, original.label, original.id, "centroid"
+        max_label, new_cells = find_t_discontinuities_jit(
+            original, stacks, original.label, "centroid"
         )
         self.assertEqual(len(new_cells), 1)
         new_cell = new_cells[0]
         update_jitcell(original, stacks, "centroid")
-        self.assertEqual((max_label, currentcellid), (124, 70001))
+        self.assertEqual(max_label, 124)
         self.assertEqual(list(original.times), [0, 1])
         self.assertEqual(list(new_cell.times), [3])
         self.assertEqual(new_cell.label, 124)
-        self.assertEqual(new_cell.id, 70001)
         np.testing.assert_array_equal(new_cell.masks[0][0], moved_values)
         self.assertFalse(np.shares_memory(new_cell.masks[0][0], moved_mask))
         new_cell.masks[0][0][0, 0] = 1

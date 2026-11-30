@@ -123,9 +123,8 @@ class TestAnnotatedCellDeletion(unittest.TestCase):
             self.assertEqual(obj.PACP.list_of_cells, [])
             self.assertNotEqual(obj.PACP.current_state, "del")
             self.assertEqual(list(obj.unique_labels_T[2]), [1])
-            self.assertEqual(obj._ids, [cell.id for cell in obj.jitcells])
             self.assertEqual(obj._labels, [cell.label for cell in obj.jitcells])
-            self.assertEqual(len(set(cell.id for cell in obj.jitcells)), len(obj.jitcells))
+            self.assertEqual(len(set(obj._labels)), len(obj.jitcells))
             for cell in obj.jitcells:
                 self.assertFalse(cell._rem)
                 self.assertGreater(len(cell.times), 0)

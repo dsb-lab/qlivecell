@@ -125,7 +125,7 @@ class TestTiffTimeLapse(unittest.TestCase):
             )
             self.assertEqual(observations(tracker.jitcells), observations(reloaded.jitcells))
             cell_observations.append(observations(reloaded.jitcells))
-            self.assertEqual([(cell.id, cell.label) for cell in reloaded.jitcells], [(0, 0), (1, 1)])
+            self.assertEqual([cell.label for cell in reloaded.jitcells], [0, 1])
             for cell in reloaded.jitcells:
                 self.assertEqual(list(cell.times), list(self.times))
                 for t in cell.times:
