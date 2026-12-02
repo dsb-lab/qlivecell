@@ -682,10 +682,13 @@ class PlotActionCT(PlotAction):
                         del self.list_of_cells[:]
 
             elif event.key == "enter":
+                if self.current_state == "Com" and self.CTcombine_cells_t() is False:
+                    return
                 self.past_state = self.current_state
                 if self.current_state == "add":
                     if self.current_subplot != None:
-                        self.CTcomplete_add_cell(self)
+                        if self.CTcomplete_add_cell(self) is False:
+                            return
                     try:
                         self.CP.stopit()
                         delattr(self, "CP")
@@ -736,7 +739,6 @@ class PlotActionCT(PlotAction):
                 elif self.current_state == "Com":
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.CTcombine_cells_t()
                     self.current_subplot = None
                     self.current_state = None
                     self.ax_sel = None

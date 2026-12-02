@@ -10,6 +10,7 @@ from numba.typed import List
 import qlivecell.config as cfg
 from qlivecell.celltrack.core.analysis.debris_removal import remove_small_cells
 from qlivecell.celltrack.core.dataclasses import LABEL_DTYPE, MAX_CELL_LABEL
+from qlivecell.celltrack.core.tools.cell_tools import update_jitcell
 from test_cell_discontinuities import make_tracker, observations, press
 
 
@@ -78,16 +79,25 @@ class TestManualLabelCapacity(unittest.TestCase):
                 obj = self.tracker([(0, range(5), ALL_PLANES), (LIMIT - 1, range(5), ALL_PLANES)])
                 source = obj._get_cell(0)
                 outline = np.array([[7, 3], [10, 3], [10, 6], [7, 6]], dtype=np.uint16)
+                other_outline = np.array([[3, 7], [6, 7], [6, 10], [3, 10]], dtype=np.uint16)
                 if name == "cell":
-                    obj.append_cell_from_cell(source.copy())
+                    first = source.copy()
                     candidate = source.copy()
+                    for cell, axis in ((first, 0), (candidate, 1)):
+                        for masks, outlines in zip(cell.masks, cell.outlines):
+                            for mask, boundary in zip(masks, outlines):
+                                mask[:, axis] += 4
+                                boundary[:, axis] += 4
+                        update_jitcell(cell, obj.hyperstack[:, :, obj.channels_order[0]],
+                                       obj._seg_args["compute_center_method"])
+                    obj.append_cell_from_cell(first)
                     edit = lambda: obj.append_cell_from_cell(candidate)
                 elif name == "outlines":
-                    edit = lambda: obj.append_cell_from_outlines([[outline]], [[0]], [0])
-                    edit()
+                    obj.append_cell_from_outlines([[outline]], [[0]], [0])
+                    edit = lambda: obj.append_cell_from_outlines([[other_outline]], [[0]], [0])
                 else:
-                    edit = lambda: obj.append_cell_from_outlines_t([outline], [0], 0)
-                    edit()
+                    obj.append_cell_from_outlines_t([outline], [0], 0)
+                    edit = lambda: obj.append_cell_from_outlines_t([other_outline], [0], 0)
                 self.assertEqual(obj.jitcells[-1].label, LIMIT)
                 # The appended cell has not reached every cache yet. Capacity uses the live batch.
                 self.rejected_without_changes(obj, edit)

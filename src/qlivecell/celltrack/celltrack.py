@@ -1302,6 +1302,46 @@ class cellSegTrack(object):
     def unblock_cells(self):
         del self.blocked_cells[:]
 
+    def _find_mask_overlap(self, pixels, t, z, excluded=()):
+        """Find an owner of a shared pixel in a sorted array of flat indices."""
+        for cell in self.jitcells:
+            if cell.label in excluded:
+                continue
+            for tid, time in enumerate(cell.times):
+                if time != t:
+                    continue
+                for zid, plane in enumerate(cell.zs[tid]):
+                    if plane != z:
+                        continue
+                    mask = cell.masks[tid][zid]
+                    other_pixels = np.ravel_multi_index(
+                        (mask[:, 1], mask[:, 0]), self.stack_dims
+                    )
+                    indices = np.searchsorted(pixels, other_pixels)
+                    np.minimum(indices, len(pixels) - 1, out=indices)
+                    shared = pixels[indices] == other_pixels
+                    if np.any(shared):
+                        return cell.label, other_pixels[shared.argmax()]
+        return None
+
+    def _check_new_masks(self, masks, zs, ts):
+        for tid, t in enumerate(ts):
+            for zid, z in enumerate(zs[tid]):
+                mask = masks[tid][zid]
+                if len(mask) == 0:
+                    continue
+                pixels = np.ravel_multi_index((mask[:, 1], mask[:, 0]), self.stack_dims)
+                if np.any(pixels[1:] < pixels[:-1]):
+                    pixels.sort()
+                overlap = self._find_mask_overlap(pixels, t, z)
+                if overlap is not None:
+                    label, pixel = overlap
+                    y, x = np.unravel_index(pixel, self.stack_dims)
+                    time = self.batch_times_list_global[t]
+                    raise ValueError(
+                        f"New mask overlaps cell {label} at time {time}, z {z}, XY ({x}, {y})."
+                    )
+
     def append_cell_from_outlines_t(self, outlines, zs, t):
         """
         Append a new cell from polygons drawn on slices at a specific time.
@@ -1322,6 +1362,7 @@ class cellSegTrack(object):
         """
 
         masks = [mask_from_outline(outline, self.stack_dims) for outline in outlines]
+        self._check_new_masks([masks], [zs], [t])
         final_outlines = [outline_from_mask_nb(mask) for mask in masks]
 
         new_label = _require_label_capacity(self._manual_max_label(), 1)
@@ -1380,6 +1421,7 @@ class cellSegTrack(object):
             [mask_from_outline(outline, self.stack_dims) for outline in frame]
             for frame in outlines
         ]
+        self._check_new_masks(masks, zs, ts)
         final_outlines = [[outline_from_mask_nb(mask) for mask in frame] for frame in masks]
 
         new_label = _require_label_capacity(self._manual_max_label(), 1)
@@ -1430,6 +1472,10 @@ class cellSegTrack(object):
         None
             The function appends a new cell to the list of cells in place.
         """
+        self._check_new_masks(cell.masks, cell.zs, cell.times)
+        self._append_cell_from_cell(cell)
+
+    def _append_cell_from_cell(self, cell):
         new_label = _require_label_capacity(self._manual_max_label(), 1)
         self.update_label_attributes()
         cell.label = new_label
@@ -1557,7 +1603,7 @@ class cellSegTrack(object):
             self.append_cell_from_outlines(polygons, zs, ts)
         except ValueError as error:
             printfancy(f"ERROR: {error}")
-            return
+            return False
         self.update_label_attributes()
 
         compute_point_stack(
@@ -1893,20 +1939,8 @@ class cellSegTrack(object):
             raise ValueError("The joined mask is empty.")
         # Flat pixel indices validate the bounds and sort the union in raster order.
         pixels = np.unique(np.ravel_multi_index((mask[:, 1], mask[:, 0]), self.stack_dims))
-        for cell in self.jitcells:
-            if cell.label in labels or t not in cell.times:
-                continue
-            tid = cell.times.index(t)
-            if z not in cell.zs[tid]:
-                continue
-            other_mask = cell.masks[tid][cell.zs[tid].index(z)]
-            other_pixels = np.ravel_multi_index(
-                (other_mask[:, 1], other_mask[:, 0]), self.stack_dims
-            )
-            indices = np.searchsorted(pixels, other_pixels)
-            np.minimum(indices, len(pixels) - 1, out=indices)
-            if np.any(pixels[indices] == other_pixels):
-                raise ValueError("Selected masks overlap an unselected cell.")
+        if self._find_mask_overlap(pixels, t, z, excluded=labels) is not None:
+            raise ValueError("Selected masks overlap an unselected cell.")
 
         mask = np.empty((len(pixels), 2), dtype="uint16")
         mask[:, 1], mask[:, 0] = np.unravel_index(pixels, self.stack_dims)
@@ -1919,7 +1953,7 @@ class cellSegTrack(object):
 
         # Preflight deletion, fragmentation and the joined label before editing.
         self.delete_cell(PACP, count_action=False, joining=True)
-        self.append_cell_from_cell(joined)
+        self._append_cell_from_cell(joined)
 
         self.nactions += 1
         self._tz_actions.append([t, z])
@@ -2055,94 +2089,38 @@ class cellSegTrack(object):
         )
 
     def combine_cells_t(self):
-        # 2 cells selected
         if len(self.list_of_cells) < 2:
-            return
-        cells = [x[0] for x in self.list_of_cells]
-        Ts = [x[2] for x in self.list_of_cells]
+            return False
+        selection = sorted(self.list_of_cells, key=lambda x: x[2])
+        Ts = [x[2] for x in selection]
 
         # check if each cell is selected on a different time
-        if len(np.unique(Ts)) != len(Ts):
-            return
+        if len(set(Ts)) != len(Ts):
+            return False
 
-        # sort cells according to time
-        t_idxs = np.argsort(Ts)
-        cells = np.array(cells)[t_idxs]
-        Ts = np.array(Ts)[t_idxs]
-
-        while len(cells) > 1:
-            cell_pair = cells[0:2]
-            maxlab = max(cell_pair)
-            minlab = min(cell_pair)
-
-            cellmax = self._get_cell(maxlab)
-            cellmin = self._get_cell(minlab)
-
-            # check time overlap
-            if any(i in cellmax.times for i in cellmin.times):
+        # Validate each association against the times the merged cell would occupy.
+        cell1 = self._get_cell(selection[0][0])
+        times = set(cell1.times)
+        first, last = cell1.times[0], cell1.times[-1]
+        merges = []
+        for label, _, _ in selection[1:]:
+            cell2 = self._get_cell(label)
+            if not times.isdisjoint(cell2.times):
                 printfancy("ERROR: cells overlap in time")
+                return False
 
-                self.update_label_attributes()
-                compute_point_stack(
-                    self._masks_stack,
-                    self.jitcells_selected,
-                    List(Ts),
-                    self.unique_labels_batch,
-                    self._plot_args["dim_change"],
-                    self._plot_args["labels_colors"],
-                    blocked_cells=self.blocked_cells,
-                    alpha=0,
-                    mode="masks",
-                )
-                compute_point_stack(
-                    self._outlines_stack,
-                    self.jitcells_selected,
-                    List(Ts),
-                    self.unique_labels_batch,
-                    self._plot_args["dim_change"],
-                    self._plot_args["labels_colors"],
-                    blocked_cells=self.blocked_cells,
-                    alpha=1,
-                    mode="outlines",
-                        )
-
-                return
-
-            if cellmax.times[0] > cellmin.times[-1]:
-                cell1 = cellmin
-                cell2 = cellmax
+            times.update(cell2.times)
+            if cell2.times[0] == last + 1:
+                last = cell2.times[-1]
+            elif cell2.times[-1] == first - 1:
+                first = cell2.times[0]
+                cell1, cell2 = cell2, cell1
             else:
-                cell2 = cellmin
-                cell1 = cellmax
-
-            if cell2.times[0] - cell1.times[-1] != 1:
                 printfancy("ERROR: cells not in consecutive times")
-                self.update_label_attributes()
-                compute_point_stack(
-                    self._masks_stack,
-                    self.jitcells_selected,
-                    List(Ts),
-                    self.unique_labels_batch,
-                    self._plot_args["dim_change"],
-                    self._plot_args["labels_colors"],
-                    blocked_cells=self.blocked_cells,
-                    alpha=0,
-                    mode="masks",
-                )
-                compute_point_stack(
-                    self._outlines_stack,
-                    self.jitcells_selected,
-                    List(Ts),
-                    self.unique_labels_batch,
-                    self._plot_args["dim_change"],
-                    self._plot_args["labels_colors"],
-                    blocked_cells=self.blocked_cells,
-                    alpha=1,
-                    mode="outlines",
-                        )
+                return False
+            merges.append((cell1, cell2))
 
-                return
-
+        for cell1, cell2 in merges:
             for tid, t in enumerate(cell2.times):
                 cell1.times.append(t)
                 cell1.zs.append(cell2.zs[tid])
@@ -2175,8 +2153,6 @@ class cellSegTrack(object):
                         self.apoptotic_events,
                     )
             self._del_cell(cell2.label, lab_change=lab_change, t=cell2.times[0])
-
-            cells = [cell for cell in cells if cell != cell2.label]
 
         self.update_label_attributes()
         # self.jitcells_selected = self.jitcells
