@@ -6,7 +6,7 @@ from qlivecell.celltrack.core.dataclasses import jitCell
 
 from ..dataclasses import LABEL_DTYPE, Cell, _require_label_capacity, jitCell
 from .batch_tools import reorder_list
-from .ct_tools import _as_label_raster, nb_unique
+from .ct_tools import _as_label_raster, _check_label_raster, nb_unique
 from .tools import (checkConsecutive, compute_distance_xy,
                     compute_distance_xyz, whereNotConsecutive)
 
@@ -695,6 +695,46 @@ def outline_from_mask_nb(mask):
             break
 
     return outline[:n]
+
+
+def extract_plane_masks(label_image, *, persistent=False):
+    """Return sparse XY masks and model labels in ascending label order."""
+    if max(label_image.shape) > np.iinfo(np.uint16).max + 1:
+        raise ValueError("Label plane dimensions exceed uint16 coordinate capacity.")
+    kind = label_image.dtype.kind
+    if kind not in "biuf":
+        raise ValueError("Raster labels must be non-negative integers.")
+
+    flat = label_image.ravel()
+    positions = np.flatnonzero(flat)
+    if len(positions) == 0:
+        return [], []
+
+    values = flat[positions]
+    if persistent:
+        _check_label_raster(values)
+    elif (
+        (kind in "if" and values.min() < 0)
+        or (kind == "f" and not np.all(np.isfinite(values) & (values == np.trunc(values))))
+    ):
+        raise ValueError("Raster labels must be non-negative integers.")
+
+    order = np.argsort(values, kind="stable")
+    positions = positions[order]
+    values = values[order]
+    bounds = np.r_[0, np.flatnonzero(values[1:] != values[:-1]) + 1, len(values)]
+
+    masks = []
+    labels = []
+    for start, stop in zip(bounds[:-1], bounds[1:]):
+        y, x = np.divmod(positions[start:stop], label_image.shape[1])
+        mask = np.empty((stop - start, 2), dtype=np.uint16)
+        mask[:, 0] = x
+        mask[:, 1] = y
+        masks.append(mask)
+        labels.append(int(values[start]))
+
+    return masks, labels
 
 
 @njit()

@@ -2,8 +2,7 @@ import random
 
 import numpy as np
 from numba import njit
-from scipy.spatial import ConvexHull, cKDTree
-from scipy.spatial import QhullError
+from scipy.spatial import cKDTree
 import qlivecell.config as cfg
 
 LINE_UP = "\033[1A"
@@ -269,40 +268,6 @@ def whereNotConsecutive(l):
     for i, v in enumerate(l):
         a[i] = v
     return [id + 1 for id, val in enumerate(numbadiff(a)) if val > 1]
-
-
-def get_outlines_masks_labels(label_img):
-    maxlabel = np.max(label_img)
-    if maxlabel == 0:
-        minlabel = 0
-    else:
-        minlabel = np.min(label_img[np.nonzero(label_img)])
-
-    outlines = []
-    masks = []
-    pre_labels = [l for l in range(minlabel, maxlabel + 1)]
-    labels = []
-    for lab in pre_labels:
-        if lab not in label_img or lab == 0:
-            continue
-
-        mask = np.dstack(np.where(label_img == lab))[0]
-
-        if len(mask) < 3:
-            continue
-
-        try:
-            hull = ConvexHull(mask)
-        except QhullError:
-            continue
-
-        outline = mask[hull.vertices]
-        outline[:] = outline[:, [1, 0]]
-
-        outlines.append(outline)
-        masks.append(mask)
-        labels.append(lab)
-    return outlines, masks, labels
 
 
 from scipy.ndimage import distance_transform_edt

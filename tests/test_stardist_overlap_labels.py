@@ -61,7 +61,7 @@ def test_stardist_without_overlap_markers(segmentation_data, method, method_args
     is_2d = method == "stardist2D"
     model = Mock()
     model.predict_instances.return_value = (raster[0] if is_2d else raster), {}
-    args = {"method": method, "model": model, "blur": None, "min_outline_length": 1}
+    args = {"method": method, "model": model, "blur": None}
 
     outlines, masks, labels = cell_segmentation3D(stack, args, method_args)
 

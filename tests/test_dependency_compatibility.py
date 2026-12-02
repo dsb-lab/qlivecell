@@ -177,7 +177,6 @@ class TestCellposeCompatibility(unittest.TestCase):
         args = {
             "method": "cellpose2D",
             "model": model,
-            "min_outline_length": 1,
             "blur": None,
         }
 

@@ -3,9 +3,8 @@ from importlib.metadata import version
 import numpy as np
 import skimage
 
-from ..tools.tools import (get_default_args, get_outlines_masks_labels,
-                           increase_point_resolution, mask_from_outline,
-                           printclear, printfancy, progressbar)
+from ..tools.cell_tools import extract_plane_masks, outline_from_mask_nb
+from ..tools.tools import get_default_args, printclear, printfancy, progressbar
 from .segmentation_tools import check3Dmethod
 
 
@@ -49,320 +48,117 @@ def _cellpose_masks(model, image, method_args, *, volume=False):
 
 
 def cell_segmentation2D_cellpose(img, segmentation_args, segmentation_method_args):
-    """
-    Parameters
-    ----------
-    img : 2D ndarray
-    args:
-    TODO
-        See https://cellpose.readthedocs.io/en/latest/api.html for more information
-
-    Returns
-    -------
-    outlines : list of lists
-        Contains the 2D of the points forming the outlines
-    """
-    from cellpose.utils import outlines_list
-
-    masks = _cellpose_masks(segmentation_args["model"], img, segmentation_method_args)
-    return outlines_list(masks)
+    """Return the Cellpose YX label raster for this image."""
+    return _cellpose_masks(segmentation_args["model"], img, segmentation_method_args)
 
 
 def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args):
-    """
-    Parameters
-    ----------
-    img : 2D ndarray
-    args: list
-        Contains cellpose arguments:
-        - model : cellpose model
-        - trained_model : Bool
-        - chs : list
-        - fth : float
-        See https://cellpose.readthedocs.io/en/latest/api.html for more information
-
-    Returns
-    -------
-    outlines : list of lists
-        Contains the 2D of the points forming the outlines
-    masks: list of lists
-        Contains the 2D of the points inside the outlines
-    """
+    """Return the StarDist YX label raster for this image."""
     from csbdeep.utils import normalize
 
     model = segmentation_args["model"]
     labels, _ = model.predict_instances(normalize(img), **segmentation_method_args)
-    # labels, _ = model.predict_instances(img, **segmentation_method_args)
-
     printclear()
-    outlines, masks, labs = get_outlines_masks_labels(labels)
-
-    return outlines
+    return labels
 
 
-def cell_segmentation3D_from2D(
-    stack, segmentation_args, segmentation_method_args, min_outline_length
-):
-    """
-    Parameters
-    ----------
-    stack : 3D ndarray
-
-    segmentation_function: function
-        returns outlines and masks for a 2D image
-
-    segmentation_args: list
-        arguments for segmentation_function
-
-    blur_args : None or list
-        If None, there is no image blurring. If list, contains the arguments for blurring.
-        If list, should be of the form [ksize, sigma].
-        See https://docs.opencv.org/4.x/d4/d86/group__imgproc__filter.html#gaabe8c836e97159a9193fb0b11ac52cf1 for more information.
-
-    Returns
-    -------
-    Outlines : list of lists of lists
-        Contains the 2D of the points forming the outlines
-    Masks: list of lists of lists
-        Contains the 2D of the points inside the outlines
-    """
-
-    # This function will return the Outlines and Mask of the current embryo.
-    # The structure will be (z, cell_number, outline_length)
+def cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_args):
+    """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
     Masks = []
-
-    slices = stack.shape[0]
     blur_args = segmentation_args["blur"]
-    # Loop over the z-levels
+    cellpose = "cellpose" in segmentation_args["method"]
 
-    if "cellpose" in segmentation_args["method"]:
+    if cellpose:
         segmentation_function = cell_segmentation2D_cellpose
         channels = segmentation_method_args.get("channels")
         main_ch = channels[0] - 1 if channels is not None else 0
-    elif "stardist" in segmentation_args["method"]:
+    else:
         segmentation_function = cell_segmentation2D_stardist
         main_ch = 0
 
+    slices = stack.shape[0]
     for z in range(slices):
         progressbar(z + 1, slices)
-        # Current xy plane
-
-        if "cellpose" in segmentation_args["method"]:
-            img = stack[z]
-
-        elif "stardist" in segmentation_args["method"]:
-            img = stack[z, main_ch]
-
+        signal = stack[z, main_ch]
+        img = stack[z] if cellpose else signal
         if blur_args is not None:
             img = skimage.filters.gaussian(
                 img, sigma=blur_args[0], truncate=blur_args[1]
             )
-            # Select whether we are using a pre-trained model or a cellpose base-model
-        outlines = segmentation_function(
-            img, segmentation_args, segmentation_method_args
+
+        raster = np.asarray(
+            segmentation_function(img, segmentation_args, segmentation_method_args)
         )
+        if raster.shape != signal.shape:
+            raise ValueError("2D segmentation must return a matching YX label raster.")
 
-        # Some segmentatin methods can return empty outlines, doen't make sense but has happen before
-        outlines_pop = []
-        for o, outline in enumerate(outlines):
-            if len(outline) == 0:
-                outlines_pop.append(o)
-
-        for o in reversed(outlines_pop):
-            outlines.pop(o)
-
-        # Append the empty masks list for the current z-level.
-        Masks.append([])
-
-        # We now check which outlines do we keep and which we remove.
-        idxtoremove = []
-        for cell, outline in enumerate(outlines):
-            outlines[cell] = increase_point_resolution(outline, min_outline_length)
-
-            # Compute cell mask
-            ptsin = mask_from_outline(outlines[cell])
-
-            # Check for empty masks and keep the corresponding cell index.
-            if len(ptsin) == 0:
-                idxtoremove.append(cell)
-
-            elif np.sum(stack[z, main_ch, :, :][ptsin[:, 1], ptsin[:, 0]]) < (
-                0.05 * np.max(stack[z, main_ch, :, :])
-            ):
-                idxtoremove.append(cell)
-
-            # Store the mask otherwise
-            else:
-                Masks[z].append(ptsin)
-
-        # Remove the outlines for the masks
-        idxtoremove.sort()
-        for idrem in reversed(idxtoremove):
-            outlines.pop(idrem)
-
-        # Keep the outline for the current z-level
-        for o, outline in enumerate(outlines):
-            if len(outline) < segmentation_args["min_outline_length"]:
-                outlines[o] = increase_point_resolution(
-                    outline, segmentation_args["min_outline_length"]
-                )
+        masks, _ = extract_plane_masks(raster)
+        min_signal = 0.05 * np.max(signal) if masks else 0
+        retained_masks = []
+        outlines = []
+        for mask in masks:
+            if np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+                continue
+            retained_masks.append(mask)
+            outlines.append(outline_from_mask_nb(mask).copy())
+        Masks.append(retained_masks)
         Outlines.append(outlines)
+
     return Outlines, Masks, None
 
 
 def cell_segmentation3D_cellpose(stack, segmentation_args, segmentation_method_args):
-    """
-    Parameters
-    ----------
-    img : 2D ndarray
-    args:
-    TODO
-        See https://cellpose.readthedocs.io/en/latest/api.html for more information
-
-    Returns
-    -------
-    outlines : list of lists
-        Contains the 2D of the points forming the outlines
-    """
-
-    masks = _cellpose_masks(
+    """Return the Cellpose ZYX label raster for this stack."""
+    return _cellpose_masks(
         segmentation_args["model"], stack, segmentation_method_args, volume=True
     )
 
-    Outlines = []
-    Labels = []
-    for z in range(masks.shape[0]):
-        outlines, _, labs = get_outlines_masks_labels(masks[z, :, :])
-        Outlines.append(outlines)
-        Labels.append([l - 1 for l in labs])
-    return Outlines, Labels
-
 
 def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_args):
-    """
-    Parameters
-    ----------
-    stack : 3D ndarray
-    TODO
-    Returns
-    -------
-    Outlines : list of lists
-        Contains the 2D of the points forming the outlines
-
-    """
-    from csbdeep.utils import normalize
-
+    """Return the StarDist ZYX label raster for this stack."""
     model = segmentation_args["model"]
-    # labels, _ = model.predict_instances(normalize(stack), **segmentation_method_args)
     labels, _ = model.predict_instances(stack, **segmentation_method_args)
-
     printclear()
-
-    Outlines = []
-    Labels = []
-    for z in range(labels.shape[0]):
-        outlines, masks, labs = get_outlines_masks_labels(labels[z, :, :])
-        Outlines.append(outlines)
-        Labels.append([l - 1 for l in labs])
-    return Outlines, Labels
+    return labels
 
 
-def cell_segmentation3D_from3D(
-    stack, segmentation_args, segmentation_method_args, min_outline_length
-):
-    """
-    Parameters
-    ----------
-    stack : 3D ndarray
+def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_args):
+    """Return aligned per-plane outlines, masks, and native 3D cell labels."""
+    if "cellpose" in segmentation_args["method"]:
+        segmentation_function = cell_segmentation3D_cellpose
+    else:
+        segmentation_function = cell_segmentation3D_stardist
 
-    segmentation_function: function
-        returns outlines and masks for a 2D image
+    raster = np.asarray(
+        segmentation_function(stack, segmentation_args, segmentation_method_args)
+    )
+    if raster.shape != (stack.shape[0], *stack.shape[-2:]):
+        raise ValueError("3D segmentation must return a matching ZYX label raster.")
 
-    segmentation_args: list
-        arguments for segmentation_function
-
-    blur_args : None or list
-        If None, there is no image blurring. If list, contains the arguments for blurring.
-        If list, should be of the form [ksize, sigma].
-        See https://docs.opencv.org/4.x/d4/d86/group__imgproc__filter.html#gaabe8c836e97159a9193fb0b11ac52cf1 for more information.
-
-    Returns
-    -------
-    Outlines : list of lists of lists
-        Contains the 2D of the points forming the outlines
-    Masks: list of lists of lists
-        Contains the 2D of the points inside the outlines
-    """
-
-    # This function will return the Outlines and Mask of the current embryo.
-    # The structure will be (z, cell_number, outline_length)
     Outlines = []
     Masks = []
     Labels = []
-    slices = stack.shape[0]
-    blur_args = segmentation_args["blur"]
-
-    if "cellpose" in segmentation_args["method"]:
-        segmentation_function = cell_segmentation3D_cellpose
-
-    elif "stardist" in segmentation_args["method"]:
-        segmentation_function = cell_segmentation3D_stardist
-
-    # NEED TO ADD BLUR FUNCTIONALITY
-    _Outlines, _Labels = segmentation_function(
-        stack, segmentation_args, segmentation_method_args
-    )
-
-    for z in range(slices):
-        Masks.append([])
-        outlines = _Outlines[z]
-        labels = _Labels[z]
-        # We now check which outlines do we keep and which we remove.
-        idxtoremove = []
-        for cell, outline in enumerate(outlines):
-            outlines[cell] = increase_point_resolution(outline, min_outline_length)
-
-            # Compute cell mask
-            ptsin = mask_from_outline(outlines[cell])
-
-            # Check for empty masks and keep the corresponding cell index.
-            if len(ptsin) == 0:
-                idxtoremove.append(cell)
-
-            # Store the mask otherwise
-            else:
-                Masks[z].append(ptsin)
-
-        # Remove the outlines for the masks
-        for idrem in sorted(idxtoremove, reverse=True):
-            outlines.pop(idrem)
-            labels.pop(idrem)
-
-        # Keep the outline for the current z-level
-        Outlines.append(outlines)
-        Labels.append(labels)
+    for plane in raster:
+        masks, labels = extract_plane_masks(plane, persistent=True)
+        Outlines.append([outline_from_mask_nb(mask).copy() for mask in masks])
+        Masks.append(masks)
+        Labels.append([label - 1 for label in labels])
 
     return Outlines, Masks, Labels
 
 
-def cell_segmentation3D(
-    stack, segmentation_args, segmentation_method_args, min_outline_length=100
-):
+def cell_segmentation3D(stack, segmentation_args, segmentation_method_args):
     method = segmentation_args["method"]
     if "stardist" in method and segmentation_method_args.get("overlap_label") is not None:
         raise ValueError("StarDist overlap labels are not supported by qlivecell.")
 
-    seg3d = check3Dmethod(method)
-    if seg3d:
+    if check3Dmethod(method):
         segmentation_function = cell_segmentation3D_from3D
     else:
         segmentation_function = cell_segmentation3D_from2D
 
-    Outlines, Masks, Labels = segmentation_function(
-        stack, segmentation_args, segmentation_method_args, min_outline_length
-    )
-    return Outlines, Masks, Labels
+    return segmentation_function(stack, segmentation_args, segmentation_method_args)
 
 
 def check_segmentation_args(
@@ -388,7 +184,6 @@ def fill_segmentation_args(segmentation_args):
         "model": None,
         "blur": None,
         "make_isotropic": [False, 1.0],
-        "min_outline_length": 1,
         "compute_center_method": "weighted_centroid",
     }
     if segmentation_method is None:
@@ -400,7 +195,6 @@ def fill_segmentation_args(segmentation_args):
             "model": None,
             "blur": None,
             "make_isotropic": [False, 1.0],
-            "min_outline_length": 1,
             "compute_center_method": "weighted_centroid",
         }
         model = segmentation_args["model"]
@@ -415,7 +209,6 @@ def fill_segmentation_args(segmentation_args):
             "model": None,
             "blur": None,
             "make_isotropic": [False, 1.0],
-            "min_outline_length": 1,
             "compute_center_method": "weighted_centroid",
         }
         model = segmentation_args["model"]

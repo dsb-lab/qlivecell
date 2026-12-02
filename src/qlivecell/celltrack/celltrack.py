@@ -41,7 +41,6 @@ from .core.plot.plot_iters import plotRound
 from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z)
 from .core.segmentation.segmentation import (
-    cell_segmentation2D_cellpose, cell_segmentation2D_stardist,
     cell_segmentation3D, check_and_fill_concatenation3D_args,
     check_segmentation_args, fill_segmentation_args)
 from .core.segmentation.segmentation_tools import (assign_labels,
@@ -740,6 +739,8 @@ class cellSegTrack(object):
                     )
                 else:
                     labels = dont_concatenate_to_3D(outlines)
+                max_label = max((max(plane, default=-1) for plane in labels), default=-1)
+                _require_label_capacity(max_label, 0)
 
             Outlines.append(outlines)
             Masks.append(masks)
