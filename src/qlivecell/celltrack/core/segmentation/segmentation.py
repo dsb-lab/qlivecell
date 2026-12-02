@@ -101,7 +101,7 @@ def cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_arg
             if np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
-            outlines.append(outline_from_mask_nb(mask).copy())
+            outlines.append(outline_from_mask_nb(mask))
         Masks.append(retained_masks)
         Outlines.append(outlines)
 
@@ -141,7 +141,7 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
     Labels = []
     for plane in raster:
         masks, labels = extract_plane_masks(plane, persistent=True)
-        Outlines.append([outline_from_mask_nb(mask).copy() for mask in masks])
+        Outlines.append([outline_from_mask_nb(mask) for mask in masks])
         Masks.append(masks)
         Labels.append([label - 1 for label in labels])
 
