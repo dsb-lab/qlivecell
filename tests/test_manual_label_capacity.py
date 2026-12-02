@@ -154,6 +154,7 @@ class TestManualLabelCapacity(unittest.TestCase):
 
     def test_whole_cell_removals_check_all_reservations(self):
         obj = self.tracker([(0, range(5), ALL_PLANES), (LIMIT - 1, range(5), ALL_PLANES)])
+        obj.apoptotic_events.append(List([0, 2]))
         selection = SimpleNamespace(list_of_cells=[[0, 0, 0], [LIMIT - 1, 0, 0]])
         self.rejected_without_changes(obj, lambda: obj.delete_cell_in_batch(selection))
         self.rejected_without_changes(obj, lambda: remove_small_cells(obj, 1000))

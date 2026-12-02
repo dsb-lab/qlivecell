@@ -8,7 +8,8 @@ from numba import typeof
 from numba.typed import List
 
 from ..dataclasses import construct_Cell_from_jitCell
-from ..tools.ct_tools import get_cell_color, set_cell_color
+from ..tools.ct_tools import (_SPATIAL_MERGE_GAP, _validate_spatial_merge,
+                              get_cell_color, set_cell_color)
 from ..tools.save_tools import save_cells_to_labels_stack
 from ..tools.tools import printfancy
 from .napari_tools import get_whole_lineage
@@ -684,6 +685,8 @@ class PlotActionCT(PlotAction):
             elif event.key == "enter":
                 if self.current_state == "Com" and self.CTcombine_cells_t() is False:
                     return
+                if self.current_state == "com" and self.CTcombine_cells_z(self) is False:
+                    return
                 self.past_state = self.current_state
                 if self.current_state == "add":
                     if self.current_subplot != None:
@@ -748,7 +751,6 @@ class PlotActionCT(PlotAction):
                     self.visualization()
 
                 elif self.current_state == "com":
-                    self.CTcombine_cells_z(self)
                     self.CP.stopit()
                     delattr(self, "CP")
                     del self.list_of_cells[:]
@@ -1481,35 +1483,12 @@ class PlotActionCT(PlotAction):
             self.reploting()
             return
 
-        # Check that times match among selected cells
-        if len(self.list_of_cells) != 0:
-            if cell[2] != self.list_of_cells[0][2]:
-                printfancy("ERROR: cells must be selected on same time")
-                return
-
-            # check if cells have any overlap in their zs
-            labs = [x[0] for x in self.list_of_cells]
-            labs.append(lab)
-            ZS = []
-            ZS_first_last = []
-            t = self.t
-            for l in labs:
-                c = self._CTget_cell(l)
-                tid = c.times.index(t)
-                ZS = ZS + list(c.zs[tid])
-                ZS_first_last.append([c.zs[tid][0], c.zs[tid][-1]])
-
-            if len(ZS) != len(set(ZS)):
-                printfancy("ERROR: cells overlap in z")
-                return
-
-            # check that planes selected are contiguous over z
-            ZS_first_last = np.array(ZS_first_last)
-            Zdiff = ZS_first_last[1:, 0] - ZS_first_last[:-1, 1]
-
-            if not (np.abs(Zdiff) == 1).all():
-                printfancy("ERROR: cells must be contiguous over z")
-                return
+        _, error = _validate_spatial_merge([*self.list_of_cells, cell], self._CTget_cell)
+        if error == _SPATIAL_MERGE_GAP:
+            printfancy("Select cells to fill gaps in z before merging.")
+        elif error is not None:
+            printfancy(error)
+            return
 
         # proceed with the selection
         self.list_of_cells.append(cell)

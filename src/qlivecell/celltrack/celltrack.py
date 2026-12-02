@@ -80,7 +80,8 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
                                     find_z_discontinuities_jit,
                                     outline_from_mask_nb, update_cell,
                                     update_jitcell, update_jitcells)
-from .core.tools.ct_tools import (_as_label_changes, check_and_override_args,
+from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
+                                  check_and_override_args,
                                   compute_labels_stack, compute_point_stack,
                                   find_discontinuities_unique_labels_T)
 from .core.tools.input_tools import (get_file_name, get_file_names,
@@ -1890,17 +1891,10 @@ class cellSegTrack(object):
 
         for lab in cells:
             cell = self._get_cell(lab)
-            for t in self.batch_times_list:
-                # If the current time has been completely removed from the cell,
-                # check if it was mitotic or apoptosis at this time
-                if t not in cell.times:
-                    check_and_remove_if_cell_mitotic(
-                        lab, self.batch_times_list_global[t], self.mitotic_events
-                    )
-                if t not in cell.times:
-                    check_and_remove_if_cell_apoptotic(
-                        lab, self.batch_times_list_global[t], self.apoptotic_events
-                    )
+            for t in cell.times:
+                tg = self.batch_times_list_global[t]
+                check_and_remove_if_cell_mitotic(lab, tg, self.mitotic_events)
+                check_and_remove_if_cell_apoptotic(lab, tg, self.apoptotic_events)
             self._del_cell(lab)
 
         self.update_label_attributes()
@@ -1988,8 +1982,8 @@ class cellSegTrack(object):
     def combine_cells_z(self, PACP):
         """Combine cells over z
 
-        Cells are combined to the cell with the lower label.
-        Cells must be consecutive in z but not overlap neither in z nor time
+        At the selected time, the smallest label receives all occupied planes.
+        The combined planes must be consecutive and each plane must occur once.
 
         Parameters
         ----------
@@ -1997,20 +1991,21 @@ class cellSegTrack(object):
             selected cells are stored in PACP.list_of_cells
         """
 
-        # check if there are 2 or more cells selected
-        if len(PACP.list_of_cells) < 2:
-            return
+        selection = PACP.list_of_cells
+        if len(selection) < 2:
+            printfancy("ERROR: select at least two cells")
+            return False
 
-        # extract selected labels and sort them
-        cells = [x[0] for x in PACP.list_of_cells]
-        cells.sort()
-
-        # time of action of the current time on the GUI
-        t = PACP.t
-
-        donors = [self._get_cell(lab) for lab in cells[1:]]
+        cells, error = _validate_spatial_merge(selection, self._get_cell)
+        if error is not None:
+            printfancy(error)
+            return False
+        t = selection[0][2]
+        cells.sort(key=lambda pair: pair[0].label)
+        cell1, tid_cell1 = cells[0]
+        donors = cells[1:]
         removed = sum(not any(time != t and len(zs) for time, zs in zip(cell.times, cell.zs))
-                      for cell in donors)
+                      for cell, _ in donors)
         if removed:
             max_label = max(int(self.max_label), self._manual_max_label())
             _require_label_capacity(max_label, removed)
@@ -2018,11 +2013,7 @@ class cellSegTrack(object):
 
         self.nactions += 1
 
-        # cell with the smallest label is used
-        cell1 = self._get_cell(cells[0])
-        tid_cell1 = cell1.times.index(t)
-        for cell2 in donors:
-            tid_cell2 = cell2.times.index(t)
+        for cell2, tid_cell2 in donors:
             zs_cell2 = cell2.zs[tid_cell2]
 
             outlines_cell2 = cell2.outlines[tid_cell2]
@@ -2068,7 +2059,7 @@ class cellSegTrack(object):
         compute_point_stack(
             self._masks_stack,
             self.jitcells_selected,
-            List([PACP.t]),
+            List([t]),
             self.unique_labels,
             self._plot_args["dim_change"],
             self._plot_args["labels_colors"],
@@ -2079,7 +2070,7 @@ class cellSegTrack(object):
         compute_point_stack(
             self._outlines_stack,
             self.jitcells_selected,
-            List([PACP.t]),
+            List([t]),
             self.unique_labels,
             self._plot_args["dim_change"],
             self._plot_args["labels_colors"],

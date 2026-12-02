@@ -224,6 +224,34 @@ def get_cell(cells, label):
     return None
 
 
+_SPATIAL_MERGE_GAP = "ERROR: cells must be contiguous over z"
+
+
+def _validate_spatial_merge(selection, get_cell):
+    t = selection[0][2]
+    cells = []
+    planes = []
+    for label, _, time in selection:
+        if time != t:
+            return None, "ERROR: cells must be selected on same time"
+        cell = get_cell(label)
+        if cell is not None and t in cell.times:
+            tid = cell.times.index(t)
+            zs = cell.zs[tid]
+            if len(zs):
+                cells.append((cell, tid))
+                planes.append(zs)
+                continue
+        return None, "ERROR: selected cells must have observations at the selected time"
+
+    occupied = {z for zs in planes for z in zs}
+    if len(occupied) != sum(len(zs) for zs in planes):
+        return None, "ERROR: cells overlap in z"
+    if len(occupied) != max(occupied) - min(occupied) + 1:
+        return None, _SPATIAL_MERGE_GAP
+    return cells, None
+
+
 @njit
 def _check_raster_values(labels):
     for value in labels.flat:
