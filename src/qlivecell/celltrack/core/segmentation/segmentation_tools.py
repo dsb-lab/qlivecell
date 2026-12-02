@@ -257,14 +257,16 @@ def extract_cell_centers(stack, Outlines, Masks):
         # Loop over all the cells detected in this level
         for cell, outline in enumerate(outlines):
             # x and y coordinates of the centroid.
-            xs = np.average(
-                Masks[z][cell][:, 1],
-                weights=img[Masks[z][cell][:, 1], Masks[z][cell][:, 0]],
-            )
-            ys = np.average(
-                Masks[z][cell][:, 0],
-                weights=img[Masks[z][cell][:, 1], Masks[z][cell][:, 0]],
-            )
+            mask = Masks[z][cell]
+            weights = img[mask[:, 1], mask[:, 0]]
+            try:
+                xs = np.average(mask[:, 1], weights=weights)
+                ys = np.average(mask[:, 0], weights=weights)
+            except ZeroDivisionError:
+                if len(mask) == 0:
+                    raise
+                xs = np.mean(mask[:, 1])
+                ys = np.mean(mask[:, 0])
             centersi[z].append(xs)
             centersj[z].append(ys)
 

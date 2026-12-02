@@ -1,7 +1,7 @@
 import time
 import warnings
 from collections import deque
-from copy import copy, deepcopy
+from copy import deepcopy
 from datetime import datetime
 
 import matplotlib.pyplot as plt
@@ -14,7 +14,6 @@ from matplotlib.widgets import Button, RangeSlider
 from numba import njit, prange, typed
 from numba.typed import List
 from scipy.ndimage import zoom
-from scipy.spatial import ConvexHull
 from tifffile import imwrite
 
 from .core.analysis.debris_removal import plot_cell_sizes, remove_small_cells
@@ -79,7 +78,8 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
                                     compute_movement_cell, create_cell,
                                     extract_jitcells_from_label_stack,
                                     find_t_discontinuities_jit,
-                                    find_z_discontinuities_jit, update_cell,
+                                    find_z_discontinuities_jit,
+                                    outline_from_mask_nb, update_cell,
                                     update_jitcell, update_jitcells)
 from .core.tools.ct_tools import (_as_label_changes, check_and_override_args,
                                   compute_labels_stack, compute_point_stack,
@@ -1938,7 +1938,7 @@ class cellSegTrack(object):
         self.update_label_attributes()
 
     def join_cells(self, PACP):
-        """Join selected cells. Only works for cells (> 1) on 1 plane and time
+        """Join selected masks on one plane at one time.
 
         If selected cells appear in more planes and/or times, they are separated.
         Cell sections prior to selected time maintain the label.
@@ -1950,52 +1950,57 @@ class cellSegTrack(object):
             selected cells are stored in PACP.list_of_cells
         """
 
-        # get labels, planes and times.
-        # times and zs should be equal for both cells
+        if len(PACP.list_of_cells) < 2:
+            raise ValueError("Select at least two cells to join.")
         labels, Zs, Ts = list(zip(*PACP.list_of_cells))
-
-        # sort by label
-        sortids = np.argsort(np.asarray(labels))
-        labels = np.array(labels)[sortids]
-        Zs = np.array(Zs)[sortids]
-
-        # check whether all selected cells are on same z and t
-        if len(np.unique(Ts)) != 1:
-            return
-        if len(np.unique(Zs)) != 1:
+        if len(set(Ts)) != 1 or len(set(Zs)) != 1:
             return
 
         t = Ts[0]
-        z = Zs[1]
-
-        # extract labels from cells to be sure we can access the cells selected
-        cells = [self._get_cell(label=lab) for lab in labels]
-
-        # select the first cell as the base cell
-        cell = cells[0]
-        tid = cell.times.index(t)
-        zid = cell.zs[tid].index(z)
-        pre_outline = copy(cells[0].outlines[tid][zid])
-
-        # for each of the other cells, concatenate the outlines
-        for i, cell in enumerate(cells[1:]):
-            j = i + 1
+        z = Zs[0]
+        labels = set(labels)
+        masks = []
+        for label in labels:
+            cell = self._get_cell(label)
             tid = cell.times.index(t)
             zid = cell.zs[tid].index(z)
-            pre_outline = np.concatenate((pre_outline, cell.outlines[tid][zid]), axis=0)
+            masks.append(cell.masks[tid][zid])
 
-        # delete all selected cells at z and t
+        mask = np.concatenate(masks)
+        if len(mask) == 0:
+            raise ValueError("The joined mask is empty.")
+        # Flat pixel indices validate the bounds and sort the union in raster order.
+        pixels = np.unique(np.ravel_multi_index((mask[:, 1], mask[:, 0]), self.stack_dims))
+        for cell in self.jitcells:
+            if cell.label in labels or t not in cell.times:
+                continue
+            tid = cell.times.index(t)
+            if z not in cell.zs[tid]:
+                continue
+            other_mask = cell.masks[tid][cell.zs[tid].index(z)]
+            other_pixels = np.ravel_multi_index(
+                (other_mask[:, 1], other_mask[:, 0]), self.stack_dims
+            )
+            indices = np.searchsorted(pixels, other_pixels)
+            np.minimum(indices, len(pixels) - 1, out=indices)
+            if np.any(pixels[indices] == other_pixels):
+                raise ValueError("Selected masks overlap an unselected cell.")
+
+        mask = np.empty((len(pixels), 2), dtype="uint16")
+        mask[:, 1], mask[:, 0] = np.unravel_index(pixels, self.stack_dims)
+        outline = outline_from_mask_nb(mask)
+        joined = construct_jitCell_from_Cell(
+            create_cell(0, [[z]], [t], [[outline]], [[mask]])
+        )
+        stack = self.hyperstack[:, :, self.channels_order[0], :, :]
+        update_jitcell(joined, stack, self._seg_args["compute_center_method"])
+
+        # Preflight deletion, fragmentation and the joined label before editing.
         self.delete_cell(PACP, count_action=False, joining=True)
+        self.append_cell_from_cell(joined)
 
         self.nactions += 1
         self._tz_actions.append([t, z])
-
-        # create the combined outline using the concatenation of outlines
-        hull = ConvexHull(pre_outline)
-        outline = pre_outline[hull.vertices]
-
-        # create a new cell from the outline
-        self.append_cell_from_outlines_t([outline], [z], t, sort=False)
 
         # update attributes
         self.update_label_attributes()

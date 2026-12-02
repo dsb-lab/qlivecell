@@ -159,22 +159,29 @@ def extract_cell_centers(cell: Cell, stacks):
             img = stacks[t, z, :, :]
 
             # x and y coordinates of the centroid.
-            xs = np.average(mask[:, 1], weights=img[mask[:, 1], mask[:, 0]])
-            ys = np.average(mask[:, 0], weights=img[mask[:, 1], mask[:, 0]])
+            weights = img[mask[:, 1], mask[:, 0]]
+            try:
+                xs = np.average(mask[:, 1], weights=weights)
+                ys = np.average(mask[:, 0], weights=weights)
+            except ZeroDivisionError:
+                if len(mask) == 0:
+                    raise
+                xs = np.mean(mask[:, 1])
+                ys = np.mean(mask[:, 0])
+                weight = 0
+            else:
+                weight = np.sum(weights)
             centersi[tid].append(xs)
             centersj[tid].append(ys)
             centers_all[tid].append([z, ys, xs])
-            centers_all_weight[tid].append(np.sum(img[mask[:, 1], mask[:, 0]]))
+            centers_all_weight[tid].append(weight)
 
             if len(centers) < tid + 1:
                 centers.append([z, ys, xs])
-                centers_weight.append(np.sum(img[mask[:, 1], mask[:, 0]]))
-            else:
-                curr_weight = np.sum(img[mask[:, 1], mask[:, 0]])
-                prev_weight = centers_weight[tid]
-                if curr_weight > prev_weight:
-                    centers[tid] = [z, ys, xs]
-                    centers_weight[tid] = curr_weight
+                centers_weight.append(weight)
+            elif weight > centers_weight[tid]:
+                centers[tid] = [z, ys, xs]
+                centers_weight[tid] = weight
 
     cell.centersi = centersi
     cell.centersj = centersj
@@ -239,6 +246,8 @@ def nb_weighted_average(data, weights):
         numerator = numerator + data[i] * weights[i]
 
     denominator = sum(weights)
+    if denominator == 0 and len(data) > 0:
+        return np.mean(data)
 
     return numerator / denominator
 
@@ -279,21 +288,20 @@ def extract_jitcell_centers(cell: jitCell, stacks, method):
 
             xs = nb_weighted_average(maskx, img_mask)
             ys = nb_weighted_average(masky, img_mask)
+            # Use the same sum as the weighted average to detect zero weight.
+            weight = np.sum(img_mask) if sum(img_mask) != 0 else 0
 
             centersit[zid] = xs
             centersjt[zid] = ys
             centers_allt.append(np.asarray([z, ys, xs], dtype="float32"))
-            centers_all_weightt[zid] = np.sum(img_mask)
+            centers_all_weightt[zid] = weight
 
             if len(centers) < tid + 1:
                 centers.append(np.asarray([z, ys, xs], dtype="float32"))
-                centers_weight[tid] = np.sum(img_mask)
-            else:
-                curr_weight = np.sum(img_mask)
-                prev_weight = centers_weight[tid]
-                if curr_weight > prev_weight:
-                    centers[tid] = np.asarray([z, ys, xs], dtype="float32")
-                    centers_weight[tid] = curr_weight
+                centers_weight[tid] = weight
+            elif weight > centers_weight[tid]:
+                centers[tid] = np.asarray([z, ys, xs], dtype="float32")
+                centers_weight[tid] = weight
 
         centersi.append(centersit)
         centersj.append(centersjt)

@@ -349,7 +349,11 @@ def cell_segmentation3D_from3D(
 def cell_segmentation3D(
     stack, segmentation_args, segmentation_method_args, min_outline_length=100
 ):
-    seg3d = check3Dmethod(segmentation_args["method"])
+    method = segmentation_args["method"]
+    if "stardist" in method and segmentation_method_args.get("overlap_label") is not None:
+        raise ValueError("StarDist overlap labels are not supported by qlivecell.")
+
+    seg3d = check3Dmethod(method)
     if seg3d:
         segmentation_function = cell_segmentation3D_from3D
     else:
