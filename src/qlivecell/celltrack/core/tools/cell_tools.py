@@ -6,7 +6,7 @@ from qlivecell.celltrack.core.dataclasses import jitCell
 
 from ..dataclasses import LABEL_DTYPE, Cell, _require_label_capacity, jitCell
 from .batch_tools import reorder_list
-from .ct_tools import _as_label_raster, _check_label_raster, nb_unique
+from .ct_tools import _as_label_raster, _check_label_raster
 from .tools import (checkConsecutive, compute_distance_xy,
                     compute_distance_xyz, whereNotConsecutive)
 
@@ -552,36 +552,6 @@ def _predefine_jitcell_inputs():
         centers,
     )
 
-
-from numba.np.extensions import cross2d
-
-
-# functions got from https://stackoverflow.com/a/74817179/7546279
-@njit("(int64[:,:], int64[:], int64, int64)")
-def process(S, P, a, b):
-    signed_dist = cross2d(S[P] - S[a], S[b] - S[a])
-    K = np.array(
-        [i for s, i in zip(signed_dist, P) if s > 0 and i != a and i != b],
-        dtype=np.int64,
-    )
-
-    if len(K) == 0:
-        return [a, b]
-
-    c = P[np.argmax(signed_dist)]
-    return process(S, K, a, c)[:-1] + process(S, K, c, b)
-
-
-@njit("(int64[:,:],)")
-def quickhull_2d(S: np.ndarray) -> np.ndarray:
-    a, b = np.argmin(S[:, 0]), np.argmax(S[:, 0])
-    return (
-        process(S, np.arange(S.shape[0]), a, b)[:-1]
-        + process(S, np.arange(S.shape[0]), b, a)[:-1]
-    )
-
-import numpy as np
-from numba import njit
 
 @njit
 def outline_from_mask_nb(mask):

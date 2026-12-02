@@ -5,10 +5,9 @@ import re
 
 import numpy as np
 from numba import njit
-from scipy.spatial import ConvexHull
 
-from ..dataclasses import LABEL_DTYPE, Cell, cellSegTrack_info
-from .cell_tools import create_cell
+from ..dataclasses import LABEL_DTYPE, cellSegTrack_info
+from .cell_tools import create_cell, outline_from_mask_nb
 from .ct_tools import (_apply_label_changes, _as_label_changes, _as_label_raster,
                        _check_label_changes, _check_label_destination, _check_label_raster,
                        compute_labels_stack)
@@ -82,14 +81,18 @@ class CellJSONDecoder(json.JSONDecoder):
             label = d["label"]
             zs = d["zs"]
             times = d["times"]
-            outlines = d["outlines"]
-            for t, outlinest in enumerate(outlines):
-                for z, outlinesz in enumerate(outlinest):
-                    outlines[t][z] = np.array(outlinesz).astype("int32")
             masks = d["masks"]
+            outlines = []
             for t, maskst in enumerate(masks):
+                outlines.append([])
                 for z, masksz in enumerate(maskst):
-                    masks[t][z] = np.array(masksz).astype("int32")
+                    mask = np.asarray(masksz)
+                    if mask.shape == (0,):
+                        mask = mask.reshape(0, 2)
+                    if mask.ndim != 2 or mask.shape[1] != 2:
+                        raise ValueError("Mask coordinates must be XY pairs.")
+                    outlines[-1].append(outline_from_mask_nb(mask))
+                    masks[t][z] = mask.astype(np.int32, copy=False)
 
             return create_cell(label, zs, times, outlines, masks, stacks=None)
         else:
@@ -270,79 +273,6 @@ def load_cells_from_json(path=None):
 
     return cell_dict, cellinfo_dict
 
-
-def load_cells_from_labels_stack(path=None, times=None, split_times=False):
-    """load cell objects obtained with celltrack.py from npy file
-
-    load cells from `path`/labels.tif
-    load cell tracking info from `path`/info.json
-
-    Parameters
-    ----------
-    path : str
-        path to save directory
-
-    """
-
-    pthload = correct_path(path)
-
-    file_to_store = pthload + "_info.json"
-    with open(file_to_store, "r", encoding="utf-8") as f:
-        cellinfo_dict = json.load(f, cls=CTinfoJSONDecoder)
-
-    # labels_stack, xyres_labs, zres_labs = read_img_with_resolution(pthload+"_labels.tif", stack=True, channel=None)
-    if split_times:
-        labels_stack = read_split_times(
-            correct_path(pthload), range(times), name_format="_labels", extension=".npy"
-        )
-    else:
-        labels_stack = _as_label_raster(np.load(pthload + ".npy"))
-
-    cells = []
-    unique_labels_T = [np.unique(labs) for labs in labels_stack]
-    unique_labels = np.unique(np.concatenate(unique_labels_T))
-    for lab in unique_labels:
-        if lab == 0:
-            continue
-        cell_ts = []
-        cell_zs = []
-        cell_masks = []
-        cell_outlines = []
-
-        for t in range(labels_stack.shape[0]):
-            if lab in unique_labels_T[t]:
-                cell_ts.append(t)
-                idxs = np.where(labels_stack[t] == lab)
-                zs = idxs[0]
-                idxxy = np.vstack((idxs[2], idxs[1]))
-                masks = np.transpose(idxxy)
-
-                cell_zs.append(list(np.unique(zs)))
-                cell_masks.append([])
-                cell_outlines.append([])
-
-                for zid, z in enumerate(cell_zs[-1]):
-                    zids = np.where(zs == z)[0]
-                    z1 = zids[0]
-                    z2 = zids[-1]
-                    mask = masks[z1 : z2 + 1]
-                    hull = ConvexHull(mask)
-                    outline = mask[hull.vertices]
-
-                    cell_masks[-1].append(np.ascontiguousarray(mask.astype("uint16")))
-                    cell_outlines[-1].append(
-                        np.ascontiguousarray(outline.astype("uint16"))
-                    )
-
-        cell = create_cell(
-            lab - 1, cell_zs, cell_ts, cell_outlines, cell_masks, stacks=None
-        )
-        cells.append(cell)
-
-    return cells, cellinfo_dict
-
-
-load_cells = load_cells_from_labels_stack
 
 from numba.typed import List
 from tifffile import imwrite

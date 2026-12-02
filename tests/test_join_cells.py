@@ -109,9 +109,9 @@ def test_join_centers_use_all_pixels(tracker, mode):
     assert tuple(center[1:]) not in first | second
 
 
-def right_click(actions, point, name="button_press_event"):
+def right_click(actions, point, name="button_press_event", subplot=0):
     canvas = actions.fig.canvas
-    x, y = actions.ax[0].transData.transform(point)
+    x, y = actions.ax[subplot].transData.transform(point)
     canvas.callbacks.process(name, MouseEvent(name, canvas, x, y, button=3))
 
 

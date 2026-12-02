@@ -190,7 +190,8 @@ class TestCellDiscontinuities(unittest.TestCase):
 
 
 def make_tracker(work, method="weighted_centroid", present_times=None,
-                 missing_plane=None, two_cells=False, total_times=5, batch_size=10):
+                 missing_plane=None, two_cells=False, total_times=5, batch_size=10,
+                 plot_layout=(1, 1), wheel_motor="regular"):
     images = work / "images"
     labels = work / "labels"
     images.mkdir(parents=True)
@@ -215,7 +216,7 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
         batch_args={"batch_size": batch_size, "batch_overlap": 1,
                     "name_format": "t{:04d}", "name_format_save": "{}", "extension": ".tif"},
         plot_args={"channels": [0], "plot_centers": [False, False],
-                   "plot_stack_dims": (16, 16), "plot_layout": (1, 1), "wheel_motor": "regular"},
+                   "plot_stack_dims": (16, 16), "plot_layout": plot_layout, "wheel_motor": wheel_motor},
     )
     obj.load(load_ct_info=False)
     obj.plot(update_labels=False, block_plot=False)

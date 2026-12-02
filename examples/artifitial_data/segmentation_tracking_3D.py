@@ -84,7 +84,6 @@ plot_args = {
     'plot_stack_dims': (256, 256), 
     'plot_centers':[False, False], # [Plot center as a dot, plot label on 3D center]
     'channels':[0],
-    'min_outline_length':1,
     'wheel_motor':"regular"
 }
 cST.plot(plot_args=plot_args)

@@ -7,7 +7,6 @@ from numba.np.numpy_support import as_dtype
 
 from ..dataclasses import (LABEL_DTYPE, MAX_CELL_LABEL, _check_cell_label,
                            _check_cell_label_value)
-from .tools import increase_point_resolution
 
 
 @overload(np.all)
@@ -150,8 +149,7 @@ def set_cell_color(
             for zid in nb.prange(len(cell_zs[tid])):
                 zc = cell_zs[tid][zid]
                 if z < 0 or z == zc:
-                    outline = nb_unique(points[tid][zid], axis=0)
-                    # outline = points[tid][zid]
+                    outline = points[tid][zid]
                     for pid in nb.prange(len(outline)):
                         pid = nb.int64(pid)
                         p = outline[pid]
@@ -182,7 +180,6 @@ def compute_point_stack(
     labels=None,
     mode=None,
     rem=False,
-    min_length=1,
 ):
     if labels is None:
         for t in times:

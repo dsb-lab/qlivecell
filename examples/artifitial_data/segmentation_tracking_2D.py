@@ -79,7 +79,6 @@ plot_args = {
     # 'plot_stack_dims': (512, 512), 
     'plot_centers':[False, False], # [Plot center as a dot, plot label on 3D center]
     'channels':[0],
-    'min_outline_length':1
 }
 cST.plot(plot_args=plot_args)
 

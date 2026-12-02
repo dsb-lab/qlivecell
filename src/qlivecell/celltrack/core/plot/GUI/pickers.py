@@ -83,42 +83,42 @@ class LineBuilder_lasso:
     def __init__(self, ax, z, t, slices, times):
         self.canvas = ax.figure.canvas
         self.lasso = CustomLassoSelector(ax, onselect=self.onselect, button=3)
-        self.outlines = []
-        for t in range(times):
+        self.vertices = []
+        for _ in range(times):
             outlines = [[] for s in range(slices)]
-            self.outlines.append(outlines)
+            self.vertices.append(outlines)
         self.z = z
         self.t = t
         self.sc = ax.scatter([], [], marker="o", color="r", s=2)
         self.sc.set_visible(False)
 
     def reset(self, z, t):
+        # A stroke in progress belongs to the previous observation.
+        if self.lasso.verts is not None:
+            self.lasso.verts = None
+            self.lasso.set_visible(False)
         self.z = z
         self.t = t
-        if len(self.outlines[self.t][self.z]) != 0:
+        if len(self.vertices[self.t][self.z]) != 0:
             self.sc.set_visible(True)
-            self.sc.set_offsets(self.outlines[self.t][self.z])
+            self.sc.set_offsets(self.vertices[self.t][self.z])
         else:
             self.sc.set_visible(False)
 
     def onselect(self, verts):
         self.sc.set_visible(True)
-        self.outlines[self.t][self.z] = np.rint([[x[0], x[1]] for x in verts]).astype(
-            "uint16"
-        )
-        self.outlines[self.t][self.z] = np.unique(self.outlines[self.t][self.z], axis=0)
-
-        fl = 100
-        ol = len(self.outlines)
-        step = np.ceil(ol / fl).astype("uint16")
-        self.outlines[self.t][self.z] = self.outlines[self.t][self.z][::step]
-        self.sc.set_offsets(self.outlines[self.t][self.z])
+        vertices = np.rint(verts)
+        distinct = np.r_[True, np.any(vertices[1:] != vertices[:-1], axis=1)]
+        self.vertices[self.t][self.z] = vertices[distinct]
+        self.sc.set_offsets(self.vertices[self.t][self.z])
         self.canvas.draw_idle()
 
     def stopit(self):
         self.lasso.disconnect_events()
-        self.canvas.draw_idle()
+        for artist in self.lasso.artists:
+            artist.remove()
         self.sc.remove()
+        self.canvas.draw_idle()
 
 
 class CellPicker:

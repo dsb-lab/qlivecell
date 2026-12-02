@@ -656,13 +656,7 @@ class PlotActionCT(PlotAction):
         else:
             if event.key == "escape":
                 if self.current_state == "add":
-                    if hasattr(self, "patch"):
-                        self.patch.set_visible(False)
-                        delattr(self, "patch")
-                        self.fig.patches.pop()
-                    if hasattr(self, "linebuilder"):
-                        self.linebuilder.stopit()
-                        delattr(self, "linebuilder")
+                    self._stop_drawing()
 
                 self._reset_CP()
 
@@ -697,12 +691,7 @@ class PlotActionCT(PlotAction):
                         delattr(self, "CP")
                     except AttributeError:
                         pass
-                    if self.current_subplot != None:
-                        self.patch.set_visible(False)
-                        self.fig.patches.pop()
-                        delattr(self, "patch")
-                        self.linebuilder.stopit()
-                        delattr(self, "linebuilder")
+                    self._stop_drawing()
 
                     del self.list_of_cells[:]
                     self.current_subplot = None
@@ -844,18 +833,25 @@ class PlotActionCT(PlotAction):
                 self.ax_sel = None
                 self.z = None
 
-    def onscroll(self, event):
+    def _stop_drawing(self):
+        if hasattr(self, "patch"):
+            self.fig.patches.remove(self.patch)
+            del self.patch
+        if hasattr(self, "linebuilder"):
+            self.linebuilder.stopit()
+            del self.linebuilder
+
+    def reset_state(self):
         if self.current_state == "add":
-            self.ctrl_is_held = False
-            self.shift_is_held = False
-            super().onscroll(event)
-            #### THIS SHOULD BE CHANGED IF WE GO BACK TO MULTIPANEL PLOTS
-            self.linebuilder.reset(self.cr, self.t)
-        else:
-            super().onscroll(event)
+            self._stop_drawing()
+        super().reset_state()
 
     def update(self):
         start = time.time()
+        if self.current_state == "add" and hasattr(self, "linebuilder"):
+            self.z = self.zs[self.current_subplot]
+            if (self.linebuilder.t, self.linebuilder.z) != (self.t, self.z):
+                self.linebuilder.reset(self.z, self.t)
         if self.current_state in ["apo", "Com", "mit", "Sep"]:
             if self.current_state in ["Com", "Sep"]:
                 cells_to_plot = self.CTlist_of_cells
@@ -1303,10 +1299,11 @@ class PlotActionCT(PlotAction):
         self.reploting()
 
     def add_cells(self):
-        self._reset_CP()
         self.title.set(text="ADD CELL MODE", ha="left", x=0.01)
-        if hasattr(self, "CP"):
+        if isinstance(getattr(self, "CP", None), SubplotPicker_add):
             self.current_subplot = self.CP.current_subplot
+        else:
+            self._reset_CP()
         if len(self.ax) == 1:
             self.current_subplot = 0
         if self.current_subplot == None:

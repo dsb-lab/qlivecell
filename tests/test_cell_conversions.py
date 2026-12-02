@@ -19,8 +19,13 @@ from qlivecell.celltrack.core.tools.cell_tools import (
     _extract_jitcell_from_label_stack,
     _predefine_jitcell_inputs,
     create_cell,
+    outline_from_mask_nb,
 )
-from qlivecell.celltrack.core.tools.save_tools import load_cells_from_json, save_cells_to_json
+from qlivecell.celltrack.core.tools.save_tools import (
+    CellJSONDecoder,
+    load_cells_from_json,
+    save_cells_to_json,
+)
 from qlivecell.celltrack.core.tracking.tracking_tools import (
     _init_CT_cell_attributes,
     _reinit_update_CT_cell_attributes,
@@ -295,6 +300,9 @@ class TestCellConversions(unittest.TestCase):
 
     def test_cell_json_uses_only_labels(self):
         cell = make_cell()
+        cell.masks[0][0] = np.array(
+            [(x, y) for y in range(5) for x in range(5) if (x, y) != (2, 2)] + [(8, 9)]
+        )
         with tempfile.TemporaryDirectory(prefix="qlivecell-cell-json-") as directory:
             save_cells_to_json([cell], {}, directory)
             data = json.loads((Path(directory) / "cells.json").read_text(encoding="utf-8"))
@@ -306,8 +314,22 @@ class TestCellConversions(unittest.TestCase):
             self.assertEqual(restored.zs, cell.zs)
             for tid, zs in enumerate(cell.zs):
                 for zid in range(len(zs)):
-                    np.testing.assert_array_equal(restored.masks[tid][zid], cell.masks[tid][zid])
-                    np.testing.assert_array_equal(restored.outlines[tid][zid], cell.outlines[tid][zid])
+                    mask = cell.masks[tid][zid]
+                    np.testing.assert_array_equal(restored.masks[tid][zid], mask)
+                    np.testing.assert_array_equal(
+                        data[0]["outlines"][tid][zid], cell.outlines[tid][zid]
+                    )
+                    np.testing.assert_array_equal(
+                        restored.outlines[tid][zid], outline_from_mask_nb(mask)
+                    )
+
+    def test_cell_json_rejects_invalid_mask_coordinates(self):
+        data = {"label": 0, "times": [0], "zs": [[0]], "outlines": [[[[2, 2]]]]}
+        for mask in ([[1.5, 2]], [[2**32, 2]], [[1, 2, 3], [4, 5, 6]]):
+            with self.subTest(mask=mask):
+                data["masks"] = [[mask]]
+                with self.assertRaisesRegex(ValueError, "Mask coordinates"):
+                    json.loads(json.dumps(data), cls=CellJSONDecoder)
 
 
 if __name__ == "__main__":

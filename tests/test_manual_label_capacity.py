@@ -77,8 +77,7 @@ class TestManualLabelCapacity(unittest.TestCase):
             with self.subTest(append=name):
                 obj = self.tracker([(0, range(5), ALL_PLANES), (LIMIT - 1, range(5), ALL_PLANES)])
                 source = obj._get_cell(0)
-                outline = source.outlines[0][0].copy()
-                outline[:, 0] += 4
+                outline = np.array([[7, 3], [10, 3], [10, 6], [7, 6]], dtype=np.uint16)
                 if name == "cell":
                     obj.append_cell_from_cell(source.copy())
                     candidate = source.copy()

@@ -95,10 +95,8 @@ from .core.tools.stack_tools import (construct_RGB, isotropize_hyperstack,
                                      isotropize_stack, isotropize_stackRGB)
 from .core.tools.tools import (check_and_fill_error_correction_args,
                                check_or_create_dir, copytree, correct_path,
-                               get_default_args, increase_outline_width,
-                               increase_point_resolution, mask_from_outline,
-                               printclear, printfancy, progressbar,
-                               sort_point_sequence, fill_channels,
+                               get_default_args, mask_from_outline,
+                               printclear, printfancy, progressbar, fill_channels,
                                compute_distance_xyz_jit, compute_dists_jit,
                                compute_distance_xy_jit)
 
@@ -197,10 +195,6 @@ class cellSegTrack(object):
         # list of cells used by the pickers
         self.list_of_cells = []
         self.mito_cells = []
-
-        # extra attributes
-        self._min_outline_length = 50
-        self._nearest_neighs = self._min_outline_length
 
     def init_from_args(
         self,
@@ -1221,7 +1215,6 @@ class cellSegTrack(object):
             blocked_cells=self.blocked_cells,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
     def _get_max_label(self):
@@ -1302,7 +1295,6 @@ class cellSegTrack(object):
             labels=labs,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
         self.nactions += 1
@@ -1310,20 +1302,18 @@ class cellSegTrack(object):
     def unblock_cells(self):
         del self.blocked_cells[:]
 
-    def append_cell_from_outlines_t(self, outlines, zs, t, sort=False):
+    def append_cell_from_outlines_t(self, outlines, zs, t):
         """
-        Append a new cell to self.jitcells based on outlines at a specific time and and a reange of slices.
+        Append a new cell from polygons drawn on slices at a specific time.
 
         Parameters
         ----------
         outlines : List
-            List of outlines representing the cell contours at different slices.
-        zs : int
+            List of ordered polygon vertices at different slices.
+        zs : List
             List of slices.
         t : int
             Time index.
-        sort : bool, optional
-            Whether to sort the points in the outlines, by default True.
 
         Returns
         -------
@@ -1331,34 +1321,8 @@ class cellSegTrack(object):
             The function appends a new cell to the list of cells in place.
         """
 
-        # sort if necessary the outlines
-        if sort:
-            new_outlines = []
-            for outline in outlines:
-                if hasattr(self, "PACP"):
-                    new_outline_sorted, _ = sort_point_sequence(
-                        outline, self._nearest_neighs, self.PACP.visualization
-                    )
-                else:
-                    new_outline_sorted, _ = sort_point_sequence(
-                        outline, self._nearest_neighs
-                    )
-                if new_outline_sorted is None:
-                    return
-                else:
-                    new_outlines.append(new_outline_sorted)
-        else:
-            new_outlines = outlines
-
-        # increase resolution and create masks
-        final_outlines = []
-        masks = []
-        for new_outline_sorted in new_outlines:
-            new_outline_sorted_highres = increase_point_resolution(
-                new_outline_sorted, self._min_outline_length
-            )
-            final_outlines.append(new_outline_sorted_highres)
-            masks.append(mask_from_outline(new_outline_sorted_highres))
+        masks = [mask_from_outline(outline, self.stack_dims) for outline in outlines]
+        final_outlines = [outline_from_mask_nb(mask) for mask in masks]
 
         new_label = _require_label_capacity(self._manual_max_label(), 1)
         self.update_label_attributes()
@@ -1370,13 +1334,6 @@ class cellSegTrack(object):
             [t],
             [final_outlines],
             [masks],
-            self.hyperstack[
-                :,
-                :,
-                self.channels_order[0],
-                :,
-                :,
-            ],
         )
         # update max label to new value
         self.max_label = new_label
@@ -1400,20 +1357,18 @@ class cellSegTrack(object):
         if jitcellslen == len(self.jitcells_selected):
             self.jitcells_selected.append(self.jitcells[-1])
 
-    def append_cell_from_outlines(self, outlines, zs, ts, sort=False):
+    def append_cell_from_outlines(self, outlines, zs, ts):
         """
-        Append a new cell to self.jitcells based on outlines at a range of times and slices.
+        Append a new cell from polygons drawn across times and slices.
 
         Parameters
         ----------
         outlines : List
-            List of Lists of outlines representing the cell contours.
+            List of lists of ordered polygon vertices.
         zs : List
             List of Lists of slices.
-        t : List
+        ts : List
             List of times.
-        sort : bool, optional
-            Whether to sort the points in the outlines, by default True.
 
         Returns
         -------
@@ -1421,34 +1376,11 @@ class cellSegTrack(object):
             The function appends a new cell to the list of cells in place.
         """
 
-        # sort if necessary the outlines
-        if sort:
-            new_outlines = []
-            for t in range(len(outlines)):
-                new_outlines.append([])
-                for outline in outlines[t]:
-                    new_outline_sorted, _ = sort_point_sequence(
-                        outline, self._nearest_neighs, self.PACP.visualization
-                    )
-                    if new_outline_sorted is None:
-                        return
-                    else:
-                        new_outlines[-1].append(new_outline_sorted)
-        else:
-            new_outlines = outlines
-
-        # increase resolution and create masks
-        final_outlines = []
-        masks = []
-        for t in range(len(new_outlines)):
-            final_outlines.append([])
-            masks.append([])
-            for new_outline_sorted in new_outlines[t]:
-                new_outline_sorted_highres = increase_point_resolution(
-                    new_outline_sorted, self._min_outline_length
-                )
-                final_outlines[-1].append(new_outline_sorted_highres)
-                masks[-1].append(mask_from_outline(new_outline_sorted_highres))
+        masks = [
+            [mask_from_outline(outline, self.stack_dims) for outline in frame]
+            for frame in outlines
+        ]
+        final_outlines = [[outline_from_mask_nb(mask) for mask in frame] for frame in masks]
 
         new_label = _require_label_capacity(self._manual_max_label(), 1)
         self._get_max_label()
@@ -1460,13 +1392,6 @@ class cellSegTrack(object):
             ts,
             final_outlines,
             masks,
-            self.hyperstack[
-                :,
-                :,
-                self.channels_order[0],
-                :,
-                :,
-            ],
         )
 
         # update max label to new value
@@ -1535,7 +1460,7 @@ class cellSegTrack(object):
             )
 
     def complete_add_cell(self, PACP):
-        new_outlines = []
+        polygons = []
 
         if self._err_corr_args["line_builder_mode"] == "points":
             zs = []
@@ -1565,32 +1490,29 @@ class cellSegTrack(object):
                 return
 
             for tid, t in enumerate(ts):
-                new_outlines.append([])
+                polygons.append([])
                 for zid, z in enumerate(zs[t]):
                     if len(PACP.linebuilder.xss[t][z]) < 3:
                         printfancy(
                             "ERROR: some of the drawn outlines have too few points (< 3)"
                         )
                         return
-                    new_outline = np.dstack(
+                    vertices = np.dstack(
                         (PACP.linebuilder.xss[t][z], PACP.linebuilder.yss[t][z])
                     )[0]
-                    new_outline = np.rint(
-                        new_outline / self._plot_args["dim_change"]
-                    ).astype("uint16")
-                    if np.max(new_outline) > self.stack_dims[0]:
-                        printfancy("ERROR: drawing out of image")
-                        return
+                    vertices = np.rint(
+                        vertices / self._plot_args["dim_change"]
+                    )
 
-                    new_outlines[-1].append(new_outline)
+                    polygons[-1].append(vertices)
 
-                if len(new_outlines[-1]) == 0:
-                    new_outlines.pop(-1)
+                if len(polygons[-1]) == 0:
+                    polygons.pop(-1)
 
         elif self._err_corr_args["line_builder_mode"] == "lasso":
             zs = []
             for t in range(self.times):
-                outlines_length = [len(out) for out in PACP.linebuilder.outlines[t]]
+                outlines_length = [len(out) for out in PACP.linebuilder.vertices[t]]
                 _zs = [z for z in range(self.slices) if outlines_length[z] != 0]
                 zs.append(_zs)
 
@@ -1614,25 +1536,28 @@ class cellSegTrack(object):
                 return
 
             for tid, t in enumerate(ts):
-                new_outlines.append([])
+                polygons.append([])
                 for zid, z in enumerate(zs[t]):
-                    if len(PACP.linebuilder.outlines[t][z]) < 3:
+                    if len(PACP.linebuilder.vertices[t][z]) < 3:
                         printfancy(
                             "ERROR: some of the drawn outlines have too few points (< 3)"
                         )
                         return
-                    new_outline = np.floor(
-                        PACP.linebuilder.outlines[t][z] / self._plot_args["dim_change"]
+                    vertices = np.floor(
+                        PACP.linebuilder.vertices[t][z] / self._plot_args["dim_change"]
                     )
-                    new_outline = new_outline.astype("uint16")
 
-                    new_outlines[-1].append(new_outline)
+                    polygons[-1].append(vertices)
 
-                if len(new_outlines[-1]) == 0:
-                    new_outlines.pop(-1)
+                if len(polygons[-1]) == 0:
+                    polygons.pop(-1)
 
         zs = [_zs for _zs in zs if len(_zs) != 0]
-        self.append_cell_from_outlines(new_outlines, zs, ts)
+        try:
+            self.append_cell_from_outlines(polygons, zs, ts)
+        except ValueError as error:
+            printfancy(f"ERROR: {error}")
+            return
         self.update_label_attributes()
 
         compute_point_stack(
@@ -1658,7 +1583,6 @@ class cellSegTrack(object):
             alpha=1,
             labels=[self.jitcells_selected[-1].label],
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
         self.nactions += 1
@@ -1747,7 +1671,6 @@ class cellSegTrack(object):
             labels=cells,
             mode="outlines",
             rem=True,
-            min_length=self._plot_args["min_outline_length"],
         )
 
         self.update_label_attributes()
@@ -1873,7 +1796,6 @@ class cellSegTrack(object):
             labels=new_labs,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
     def delete_cell_in_batch(self, PACP, count_action=True):
@@ -1915,7 +1837,6 @@ class cellSegTrack(object):
             labels=cells,
             mode="outlines",
             rem=True,
-            min_length=self._plot_args["min_outline_length"],
         )
 
         # Pre compute max label in the whole time-series
@@ -2028,7 +1949,6 @@ class cellSegTrack(object):
             blocked_cells=self.blocked_cells,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
     def combine_cells_z(self, PACP):
@@ -2132,7 +2052,6 @@ class cellSegTrack(object):
             blocked_cells=self.blocked_cells,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
     def combine_cells_t(self):
@@ -2185,8 +2104,7 @@ class cellSegTrack(object):
                     blocked_cells=self.blocked_cells,
                     alpha=1,
                     mode="outlines",
-                    min_length=self._plot_args["min_outline_length"],
-                )
+                        )
 
                 return
 
@@ -2221,8 +2139,7 @@ class cellSegTrack(object):
                     blocked_cells=self.blocked_cells,
                     alpha=1,
                     mode="outlines",
-                    min_length=self._plot_args["min_outline_length"],
-                )
+                        )
 
                 return
 
@@ -2284,7 +2201,6 @@ class cellSegTrack(object):
             blocked_cells=self.blocked_cells,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
         self.nactions += 1
@@ -2376,7 +2292,6 @@ class cellSegTrack(object):
             blocked_cells=self.blocked_cells,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
         self.nactions += 1
@@ -2476,7 +2391,6 @@ class cellSegTrack(object):
             blocked_cells=self.blocked_cells,
             alpha=1,
             mode="outlines",
-            min_length=self._plot_args["min_outline_length"],
         )
 
     def _get_cell(self, label):
