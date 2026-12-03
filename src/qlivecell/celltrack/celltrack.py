@@ -1103,9 +1103,8 @@ class cellSegTrack(object):
         )
         #####################
 
-        # Once unique labels are updated, we can safely run label ordering
-        # if there are cells, continue
-        if self.jitcells:
+        # Pending edits must reach future batches even after deleting the last live cell.
+        if self.jitcells or any(len(changes) for changes in self.label_correspondance_T):
             # Reorder labels on time
             old_labels, new_labels, correspondance = _order_labels_t(
                 self.unique_labels_T, self.max_label
@@ -1138,6 +1137,13 @@ class cellSegTrack(object):
                 self.new_label_correspondance_T, self.unique_labels_T, correspondance
             )
 
+            # Manual edits already put annotations in the logical label space.
+            _update_mito_apo_events(
+                self.apoptotic_events,
+                self.mitotic_events,
+                self.new_label_correspondance_T,
+            )
+
             # Update the previous values with the manual changes
             update_new_label_correspondance(
                 self.batch_times_list_global[0],
@@ -1150,13 +1156,6 @@ class cellSegTrack(object):
             # Remove labels that does not change
             self.new_label_correspondance_T = remove_static_labels_label_correspondance(
                 0, self.total_times, self.new_label_correspondance_T
-            )
-
-            ### UPDATE MITOTIC AND APOPTOTIC EVENTS ###
-            _update_mito_apo_events(
-                self.apoptotic_events,
-                self.mitotic_events,
-                self.new_label_correspondance_T,
             )
 
             ### UPDATE LABEL CORRESPONDANCE T SUBS FOR THE FUTURE TIMES ###
