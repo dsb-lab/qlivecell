@@ -1634,6 +1634,74 @@ class cellSegTrack(object):
         self.nactions += 1
         self._tz_actions.append([PACP.t, PACP.z])
 
+    def _plan_temporal_fragments(self, cell, remaining_times):
+        first_time = self.batch_times_list_global[0]
+        first_future_time = self.batch_times_list_global[-1] + 1
+        # A continuous track can only extend outside the batch through its edges.
+        leading = (
+            first_time > 0 and cell.times[0] == 0 and remaining_times[0] > 0
+            and LABEL_DTYPE(cell.label) in self.unique_labels_T[first_time - 1]
+        )
+        trailing = False
+        if (
+            first_future_time < self.total_times and cell.times[-1] == self.times - 1
+            and remaining_times[-1] < self.times - 1
+        ):
+            changes = _future_label_changes(
+                first_future_time, cell.label, self.label_correspondance_T,
+                self.unique_labels_T, end_time=first_future_time + 1,
+            )
+            trailing = next(changes, None) is not None
+        interior = sum(b - a > 1 for a, b in zip(remaining_times, remaining_times[1:]))
+        return interior + leading + trailing, leading, trailing
+
+    def _fragment_cell_t(self, cell, stack, leading, trailing):
+        original_label = cell.label
+        boundaries = []
+        if leading:
+            self.max_label = _require_label_capacity(self.max_label, 1)
+            cell.label = self.max_label
+            boundaries.append((self.batch_times_list_global[cell.times[0]], cell.label))
+
+        center_method = self._seg_args["compute_center_method"]
+        new_maxlabel, new_cells = find_t_discontinuities_jit(
+            cell, stack, self.max_label, center_method,
+        )
+        if new_maxlabel is not None:
+            self.max_label = new_maxlabel
+            update_jitcell(cell, stack, center_method)
+            for fragment in new_cells:
+                boundaries.append((self.batch_times_list_global[fragment.times[0]], fragment.label))
+                jitcellslen = len(self.jitcells_selected)
+                self.jitcells.append(fragment)
+                if jitcellslen == len(self.jitcells_selected):
+                    self.jitcells_selected.append(fragment)
+
+        first_future_time = self.batch_times_list_global[-1] + 1
+        if trailing:
+            self.max_label = _require_label_capacity(self.max_label, 1)
+            boundaries.append((first_future_time, self.max_label))
+
+        if boundaries:
+            # Apply successive time boundaries so events follow their fragment.
+            previous_label = original_label
+            for start_time, label in boundaries:
+                lab_change = _as_label_changes([[previous_label, label]])
+                update_apo_cells(self.apoptotic_events, start_time, lab_change)
+                update_mito_cells(self.mitotic_events, start_time, lab_change)
+                previous_label = label
+
+            # The last fragment can exist exclusively in future batches.
+            lab_change = _as_label_changes([[original_label, previous_label]])
+            update_blocked_cells(self.blocked_cells, lab_change)
+            add_lab_change(
+                first_future_time,
+                lab_change,
+                self.label_correspondance_T,
+                self.unique_labels_T,
+            )
+        return new_cells or ()
+
     def delete_cell(self, PACP, count_action=True, joining=False):
         cells = [x[0] for x in PACP.list_of_cells]
         cell_times = {}
@@ -1651,8 +1719,6 @@ class cellSegTrack(object):
         fragments = 0
         removed = []
         boundary_fragments = {}
-        first_time = self.batch_times_list_global[0]
-        first_future_time = self.batch_times_list_global[-1] + 1
         for cell in self.jitcells:
             lab = cell.label
             if lab not in cell_times:
@@ -1672,25 +1738,9 @@ class cellSegTrack(object):
                 continue
 
             remaining_times.sort()
-            fragments += sum(b - a > 1 for a, b in zip(remaining_times, remaining_times[1:]))
-
-            # A continuous track can only extend outside the batch through its edges.
-            leading = (
-                first_time > 0 and cell.times[0] == 0 and remaining_times[0] > 0
-                and LABEL_DTYPE(lab) in self.unique_labels_T[first_time - 1]
-            )
-            trailing = False
-            if (
-                first_future_time < self.total_times and cell.times[-1] == self.times - 1
-                and remaining_times[-1] < self.times - 1
-            ):
-                changes = _future_label_changes(
-                    first_future_time, lab, self.label_correspondance_T,
-                    self.unique_labels_T, end_time=first_future_time + 1,
-                )
-                trailing = next(changes, None) is not None
+            count, leading, trailing = self._plan_temporal_fragments(cell, remaining_times)
+            fragments += count
             if leading or trailing:
-                fragments += leading + trailing
                 boundary_fragments[lab] = leading, trailing
 
         max_label = self._manual_max_label()
@@ -1800,55 +1850,10 @@ class cellSegTrack(object):
                         if jitcellslen == len(self.jitcells_selected):
                             self.jitcells_selected.append(self.jitcells[-1])
 
-            boundaries = []
             leading, trailing = boundary_fragments.get(lab, (False, False))
-            if leading:
-                self.max_label = _require_label_capacity(self.max_label, 1)
-                cell.label = self.max_label
-                boundaries.append((first_time + cell.times[0], cell.label))
+            fragments = self._fragment_cell_t(cell, stack, leading, trailing)
             new_labs.append(cell.label)
-
-            new_maxlabel, new_cells = find_t_discontinuities_jit(
-                cell,
-                stack,
-                self.max_label,
-                self._seg_args["compute_center_method"],
-            )
-
-            update_jitcell(cell, stack, self._seg_args["compute_center_method"])
-            if new_maxlabel is not None:
-                self.max_label = new_maxlabel
-                for new_jitcell in new_cells:
-                    new_labs.append(new_jitcell.label)
-                    boundaries.append((first_time + new_jitcell.times[0], new_jitcell.label))
-
-                    jitcellslen = len(self.jitcells_selected)
-                    self.jitcells.append(new_jitcell)
-                    if jitcellslen == len(self.jitcells_selected):
-                        self.jitcells_selected.append(self.jitcells[-1])
-
-            if trailing:
-                self.max_label = _require_label_capacity(self.max_label, 1)
-                boundaries.append((first_future_time, self.max_label))
-
-            if boundaries:
-                # Apply successive time boundaries so events follow their fragment.
-                previous_label = lab
-                for start_time, label in boundaries:
-                    lab_change = _as_label_changes([[previous_label, label]])
-                    update_apo_cells(self.apoptotic_events, start_time, lab_change)
-                    update_mito_cells(self.mitotic_events, start_time, lab_change)
-                    previous_label = label
-
-                # The last fragment can exist exclusively in future batches.
-                lab_change = _as_label_changes([[lab, previous_label]])
-                update_blocked_cells(self.blocked_cells, lab_change)
-                add_lab_change(
-                    first_future_time,
-                    lab_change,
-                    self.label_correspondance_T,
-                    self.unique_labels_T,
-                )
+            new_labs.extend(fragment.label for fragment in fragments)
 
         self.update_label_attributes()
         compute_point_stack(
@@ -2035,27 +2040,30 @@ class cellSegTrack(object):
         cells.sort(key=lambda pair: pair[0].label)
         cell1, tid_cell1 = cells[0]
         donors = cells[1:]
-        removed = sum(not any(time != t and len(zs) for time, zs in zip(cell.times, cell.zs))
-                      for cell, _ in donors)
-        if removed:
+        new_labels = 0
+        donor_fragments = []
+        for cell, _ in donors:
+            remaining_times = [time for time, zs in zip(cell.times, cell.zs) if time != t and len(zs)]
+            if not remaining_times:
+                new_labels += 1
+                continue
+            count, leading, trailing = self._plan_temporal_fragments(cell, remaining_times)
+            new_labels += count
+            if count:
+                donor_fragments.append((cell, leading, trailing))
+        if new_labels:
             max_label = max(int(self.max_label), self._manual_max_label())
-            _require_label_capacity(max_label, removed)
+            _require_label_capacity(max_label, new_labels)
             self.max_label = max_label
 
         self.nactions += 1
+        stack = self.hyperstack[:, :, self.channels_order[0], :, :]
 
         for cell2, tid_cell2 in donors:
             zs_cell2 = cell2.zs[tid_cell2]
 
             outlines_cell2 = cell2.outlines[tid_cell2]
             masks_cell2 = cell2.masks[tid_cell2]
-            stack = self.hyperstack[
-                :,
-                :,
-                self.channels_order[0],
-                :,
-                :,
-            ]
             for zid, z in enumerate(zs_cell2):
                 cell1.zs[tid_cell1].append(z)
                 cell1.outlines[tid_cell1].append(outlines_cell2[zid])
@@ -2085,12 +2093,24 @@ class cellSegTrack(object):
             if cell2._rem:
                 self._del_cell(cell2.label, t=t_rem)
 
+        redraw_times = {t}
+        # Whole-donor retirements above retain their allocation order.
+        for donor, leading, trailing in donor_fragments:
+            original_label = donor.label
+            was_blocked = original_label in self.blocked_cells
+            fragments = self._fragment_cell_t(donor, stack, leading, trailing)
+            if donor.label != original_label or was_blocked:
+                redraw_times.update(donor.times)
+            for fragment in fragments:
+                redraw_times.update(fragment.times)
+
         self.update_label_attributes()
+        redraw_times = List(sorted(redraw_times))
 
         compute_point_stack(
             self._masks_stack,
             self.jitcells_selected,
-            List([t]),
+            redraw_times,
             self.unique_labels,
             self._plot_args["dim_change"],
             self._plot_args["labels_colors"],
@@ -2101,7 +2121,7 @@ class cellSegTrack(object):
         compute_point_stack(
             self._outlines_stack,
             self.jitcells_selected,
-            List([t]),
+            redraw_times,
             self.unique_labels,
             self._plot_args["dim_change"],
             self._plot_args["labels_colors"],

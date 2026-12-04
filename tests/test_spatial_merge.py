@@ -39,7 +39,8 @@ def verify_cells(obj, frames):
     for cell in obj.jitcells:
         for zs in cell.zs:
             assert len(zs) == len(set(zs))
-    check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+    check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]],
+                 obj._seg_args["compute_center_method"])
 
 
 def verify_reload(obj, frames):
