@@ -436,7 +436,6 @@ def update_unique_labels_T(
     label_correspondance_T : List[numpy.ndarray]
         Numba typed list storing the label changes for each time point.
         Each element of the list is a 2D ndarray that stores the label changes for that time.
-        Label_correspondance_T is updated in-place.
     unique_labels_T : List[List[T]]
         Numba typed list storing a typed list for each time.
         Each sublist stores the labels for each time.
@@ -451,15 +450,13 @@ def update_unique_labels_T(
     The `post_range_end` parameter specifies the ending index (exclusive) of the range of time points to update.
 
     The `label_correspondance_T` parameter is a Numba typed list storing the label changes for each time point.
-    Each element of the list is a 2D ndarray that stores the label changes for that time. Label_correspondance_T is updated in-place.
+    Each element of the list is a 2D ndarray that stores the label changes for that time.
 
     The `unique_labels_T` parameter is a Numba typed list storing a typed list for each time.
     Each sublist stores the labels for each time. T is the label type.
 
-    For each time point within the specified range, this function iterates over the label correspondences.
-    For each correspondence, it updates the unique labels list if the pre-label is found.
-
-    This function modifies the unique_labels_T list in place.
+    Each label is replaced at most once using its original value at that position.
+    This preserves encounter order and treats the changes as simultaneous.
 
     Example
     -------
@@ -474,12 +471,19 @@ def update_unique_labels_T(
         _check_label_changes(label_correspondance_T[postt])
 
     for postt in post_range:
-        for lab_change in label_correspondance_T[postt]:
-            pre_label = lab_change[0]
-            post_label = lab_change[1]
-            if pre_label in unique_labels_T[postt]:
-                id_change = unique_labels_T[postt].index(pre_label)
-                unique_labels_T[postt][id_change] = post_label
+        changes = label_correspondance_T[postt]
+        remaining = len(changes)
+        if not remaining:
+            continue
+        labels = unique_labels_T[postt]
+        for i, original_label in enumerate(labels):
+            for row in range(len(changes)):
+                if original_label == changes[row, 0]:
+                    labels[i] = changes[row, 1]
+                    remaining -= 1
+                    break
+            if not remaining:
+                break
 
 
 @njit(parallel=False)
@@ -516,10 +520,9 @@ def update_new_label_correspondance(
     The `new_label_correspondance_T` parameter is a Numba typed list storing the updated label changes for each time point.
     Each element of the list is a 2D ndarray that stores the updated label changes for that time.
 
-    For each time point within the specified range, this function iterates over the label correspondences.
-    For each correspondence, it updates the new label correspondences if the post-label is found.
-
-    This function modifies the new_label_correspondance_T list in place.
+    Each compaction row starts with a logical label. Replace it with the
+    corresponding pre-edit source when a manual change maps to that label.
+    Keep the row order and compacted destinations unchanged.
 
     Example
     -------
@@ -535,13 +538,20 @@ def update_new_label_correspondance(
         _check_label_changes(new_label_correspondance_T[postt])
 
     for postt in post_range:
-        lab_corr_range = range(len(label_correspondance_T[postt]))
-        for lcid in lab_corr_range:
-            lab_change = label_correspondance_T[postt][lcid]
-            pre_label = lab_change[0]
-            post_label = lab_change[1]
-            idx = np.where(new_label_correspondance_T[postt][:, 0] == post_label)
-            new_label_correspondance_T[postt][idx[0][0], 0] = pre_label
+        changes = label_correspondance_T[postt]
+        remaining = len(changes)
+        if not remaining:
+            continue
+        rows = new_label_correspondance_T[postt]
+        for i in range(len(rows)):
+            logical_label = rows[i, 0]
+            for row in range(len(changes)):
+                if logical_label == changes[row, 1]:
+                    rows[i, 0] = changes[row, 0]
+                    remaining -= 1
+                    break
+            if not remaining:
+                break
 
 
 def update_label_correspondance_subs(

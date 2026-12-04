@@ -60,6 +60,7 @@ def close_and_reopen(obj, expected, events):
     ]
     assert pending(reopened.label_correspondance_T) == {}
     assert pending(reopened.label_correspondance_T_subs) == {}
+    return reopened
 
 
 @pytest.mark.parametrize("navigate, unrelated", [
