@@ -752,15 +752,17 @@ def remove_static_labels_label_correspondance(
     return label_correspondance_T
 
 
-def _future_label_changes(first_future_time, label, label_correspondance_T, unique_labels_T):
+def _future_label_changes(
+    first_future_time, label, label_correspondance_T, unique_labels_T, end_time=None
+):
     label = LABEL_DTYPE(label)
-    for t in range(first_future_time, len(unique_labels_T)):
+    if end_time is None:
+        end_time = len(unique_labels_T)
+    for t in range(first_future_time, end_time):
         table = label_correspondance_T[t]
-        if label in table[:, 0]:
-            continue
         if label in table[:, 1]:
             yield t, np.where(table[:, 1] == label)[0][0]
-        elif label in unique_labels_T[t]:
+        elif label in unique_labels_T[t] and label not in table[:, 0]:
             yield t, None
 
 

@@ -22,7 +22,7 @@ from .core.analysis.quantification import (correct_drift, extract_fluoro,
                                            plot_channel_quantification_bar,
                                            plot_channel_quantification_hist,
                                            quantify_channels)
-from .core.dataclasses import (MAX_CELL_LABEL, _require_label_capacity,
+from .core.dataclasses import (LABEL_DTYPE, MAX_CELL_LABEL, _require_label_capacity,
                                backup_CellTrack, cellSegTrack_info,
                                construct_Cell_from_jitCell,
                                construct_jitCell_from_Cell, jitCell)
@@ -1650,6 +1650,9 @@ class cellSegTrack(object):
         # surviving time, so temporal splits are counted on those same times.
         fragments = 0
         removed = []
+        boundary_fragments = {}
+        first_time = self.batch_times_list_global[0]
+        first_future_time = self.batch_times_list_global[-1] + 1
         for cell in self.jitcells:
             lab = cell.label
             if lab not in cell_times:
@@ -1664,11 +1667,31 @@ class cellSegTrack(object):
                     fragments += sum(b - a > 1 for a, b in zip(zs, zs[1:]))
                 if len(zs):
                     remaining_times.append(t)
-            if remaining_times:
-                remaining_times.sort()
-                fragments += sum(b - a > 1 for a, b in zip(remaining_times, remaining_times[1:]))
-            else:
+            if not remaining_times:
                 removed.append(lab)
+                continue
+
+            remaining_times.sort()
+            fragments += sum(b - a > 1 for a, b in zip(remaining_times, remaining_times[1:]))
+
+            # A continuous track can only extend outside the batch through its edges.
+            leading = (
+                first_time > 0 and cell.times[0] == 0 and remaining_times[0] > 0
+                and LABEL_DTYPE(lab) in self.unique_labels_T[first_time - 1]
+            )
+            trailing = False
+            if (
+                first_future_time < self.total_times and cell.times[-1] == self.times - 1
+                and remaining_times[-1] < self.times - 1
+            ):
+                changes = _future_label_changes(
+                    first_future_time, lab, self.label_correspondance_T,
+                    self.unique_labels_T, end_time=first_future_time + 1,
+                )
+                trailing = next(changes, None) is not None
+            if leading or trailing:
+                fragments += leading + trailing
+                boundary_fragments[lab] = leading, trailing
 
         max_label = self._manual_max_label()
         last_label = _require_label_capacity(max_label, len(removed) + fragments)
@@ -1751,7 +1774,6 @@ class cellSegTrack(object):
         new_labs = []
         for lab in sorted(cell_times):
             cell = self._get_cell(lab)
-            new_labs.append(lab)
 
             for t in cell_times[lab]:
                 new_maxlabel, new_cells = find_z_discontinuities_jit(
@@ -1778,6 +1800,14 @@ class cellSegTrack(object):
                         if jitcellslen == len(self.jitcells_selected):
                             self.jitcells_selected.append(self.jitcells[-1])
 
+            boundaries = []
+            leading, trailing = boundary_fragments.get(lab, (False, False))
+            if leading:
+                self.max_label = _require_label_capacity(self.max_label, 1)
+                cell.label = self.max_label
+                boundaries.append((first_time + cell.times[0], cell.label))
+            new_labs.append(cell.label)
+
             new_maxlabel, new_cells = find_t_discontinuities_jit(
                 cell,
                 stack,
@@ -1788,29 +1818,31 @@ class cellSegTrack(object):
             update_jitcell(cell, stack, self._seg_args["compute_center_method"])
             if new_maxlabel is not None:
                 self.max_label = new_maxlabel
-                previous_label = cell.label
                 for new_jitcell in new_cells:
                     new_labs.append(new_jitcell.label)
-                    # Apply successive time boundaries so events follow their fragment.
-                    lab_change = _as_label_changes([[previous_label, new_jitcell.label]])
-                    first_time = self.batch_times_list_global[new_jitcell.times[0]]
-                    update_apo_cells(
-                        self.apoptotic_events, first_time, lab_change
-                    )
-                    update_mito_cells(
-                        self.mitotic_events, first_time, lab_change
-                    )
-                    previous_label = new_jitcell.label
+                    boundaries.append((first_time + new_jitcell.times[0], new_jitcell.label))
 
                     jitcellslen = len(self.jitcells_selected)
                     self.jitcells.append(new_jitcell)
                     if jitcellslen == len(self.jitcells_selected):
                         self.jitcells_selected.append(self.jitcells[-1])
 
-                # As with a single split, future batches and blocking follow the tail.
-                lab_change = _as_label_changes([[cell.label, new_cells[-1].label]])
+            if trailing:
+                self.max_label = _require_label_capacity(self.max_label, 1)
+                boundaries.append((first_future_time, self.max_label))
+
+            if boundaries:
+                # Apply successive time boundaries so events follow their fragment.
+                previous_label = lab
+                for start_time, label in boundaries:
+                    lab_change = _as_label_changes([[previous_label, label]])
+                    update_apo_cells(self.apoptotic_events, start_time, lab_change)
+                    update_mito_cells(self.mitotic_events, start_time, lab_change)
+                    previous_label = label
+
+                # The last fragment can exist exclusively in future batches.
+                lab_change = _as_label_changes([[lab, previous_label]])
                 update_blocked_cells(self.blocked_cells, lab_change)
-                first_future_time = self.batch_times_list_global[-1] + 1
                 add_lab_change(
                     first_future_time,
                     lab_change,
