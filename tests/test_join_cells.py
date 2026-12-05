@@ -42,10 +42,10 @@ def coordinates(mask):
 def tracker(tmp_path, request):
     request.addfinalizer(lambda: plt.close("all"))
 
-    def load(frames, **kwargs):
-        obj = make_tracker(tmp_path, total_times=len(frames), **kwargs)
+    def load(frames, directory=tmp_path, **kwargs):
+        obj = make_tracker(directory, total_times=len(frames), **kwargs)
         for t, frame in enumerate(frames):
-            np.save(tmp_path / "labels" / f"{t}.npy", frame)
+            np.save(directory / "labels" / f"{t}.npy", frame)
         obj.init_batch()
         obj.update_label_attributes()
         return obj

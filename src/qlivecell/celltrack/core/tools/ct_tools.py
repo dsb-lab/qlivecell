@@ -367,38 +367,3 @@ def check_and_override_args(args_preferred, args_unpreferred, raise_exception=Tr
             new_args[arg] = args_preferred[arg]
 
     return new_args
-
-
-@njit
-def _label_presence(unique_labels_T, max_lab):
-    labels_T = np.zeros((max_lab + 1, len(unique_labels_T)))
-    for _lab in range(max_lab + 1):
-        lab = np.uint16(_lab)
-        for _t in range(len(unique_labels_T)):
-            t = np.uint16(_t)
-            if lab in unique_labels_T[t]:
-                labels_T[lab, t] = 1
-    return labels_T
-
-
-@njit
-def _get_discontinuities(state_changes, max_lab):
-    disc_labs = []
-    for lab in range(max_lab + 1):
-        curr_change = 0
-        for ch in state_changes[lab]:
-            if ch != 0:
-                if curr_change == -1:
-                    if ch == 1:
-                        disc_labs.append(lab)
-                        break
-                curr_change = ch
-    return disc_labs
-
-
-def find_discontinuities_unique_labels_T(unique_labels_T, max_lab):
-    labels_T = _label_presence(unique_labels_T, max_lab)
-    state_changes = np.diff(labels_T, axis=1)
-    disc_labs = _get_discontinuities(state_changes, max_lab)
-
-    return disc_labs

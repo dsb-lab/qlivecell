@@ -175,7 +175,11 @@ def test_spatial_merge_saves_pending_donor_chain(tracker):
 def test_gui_permutation_saves_in_encounter_order(tracker, destinations):
     original = {geometry: geometry for geometry in range(len(destinations))}
     planes = ((2,),) * len(destinations)
-    obj = tracker(spatial_movie([original] * 8, planes), batch_size=4)
+    initial = spatial_movie([original] * 8, planes)
+    obj = tracker(initial, batch_size=4)
+    obj.PACP.batch_scroll(1)
+    mark_apoptosis(obj, 0, 5)
+    obj.PACP.batch_scroll(-1)
     for geometry in original:
         split_at_frame_two(obj, geometry, 2)
     for geometry, destination in enumerate(destinations):
@@ -187,11 +191,29 @@ def test_gui_permutation_saves_in_encounter_order(tracker, destinations):
     assert_effective_rasters(obj, expected)
 
     press(obj.PACP, "u")
-    deferred = pending(obj.label_correspondance_T_subs)
-    encounter_order = list(obj.unique_labels_T[4])
-    close_and_reopen(obj, expected, ([], []))
-    assert deferred == {t: rows for t in range(4, 8)}
-    assert encounter_order == list(destinations)
+    assert pending(obj.label_correspondance_T) == {}
+    assert pending(obj.label_correspondance_T_subs) == {t: rows for t in range(4, 8)}
+    assert list(obj.unique_labels_T[4]) == list(destinations)
+    assert_effective_rasters(obj, expected)
+    assert annotations(obj) == ([[destinations[0], 5]], [])
+
+    # Split each rotated track at the same boundary and put its original tail back.
+    for geometry, destination in enumerate(destinations):
+        press(obj.PACP, "S")
+        pick(obj, destination, 1, 2)
+        pick(obj, geometry, 2, 2)
+        press(obj.PACP, "enter")
+    for geometry in original:
+        merge_in_time(obj, (geometry, 1, 2), (geometry, 2, 2))
+
+    inverse = [[destination, source] for source, destination in rows]
+    assert pending(obj.label_correspondance_T) == {t: inverse for t in range(4, 8)}
+    assert_effective_rasters(obj, initial)
+    events = ([[0, 5]], [])
+    assert annotations(obj) == events
+    press(obj.PACP, "u")
+    assert_effective_rasters(obj, initial)
+    close_and_reopen(obj, initial, events)
 
 
 def test_merge_saves_future_mitosis_roles(tracker):

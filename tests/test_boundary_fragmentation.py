@@ -226,6 +226,40 @@ def test_boundaries_move_annotations_by_time_and_blocking_to_the_tail(tracker):
     assert list(obj.blocked_cells) == [2]
 
 
+def test_batch_and_full_movie_deletion_preserve_global_identities(tracker, tmp_path):
+    early = {0: 0, 1: 1, 2: 2}
+    late = {1: 1, 2: 2, 3: 3, 4: 4}
+    initial = movie([early] * 6 + [late] * 2)
+    expected = movie([{2: 2}] * 4 + [early] * 2 + [late] * 2)
+    for batch_size, labels in ((4, (6, 5, 2, 3, 4)), (8, (0, 1, 2, 3, 4))):
+        obj = tracker(initial, directory=tmp_path / str(batch_size), batch_size=batch_size)
+        if batch_size == 4:
+            obj.PACP.batch_scroll(1)
+        mark_mitosis(obj, [(0, 5), (3, 6), (4, 6)])
+        mark_apoptosis(obj, 1, 6)
+        press(obj.PACP, "b")
+        select(obj, 2, 6)
+        press(obj.PACP, "enter")
+        if batch_size == 4:
+            obj.PACP.batch_scroll(-1)
+
+        # Delete exactly the same observations. In the small batch both tracks retire.
+        delete_observations(obj, [(geometry, t) for geometry in (1, 0) for t in range(4)])
+
+        # One map reconciles all frames and the annotation and blocking identities.
+        label_map = dict(zip(labels, range(5)))
+        raster = np.zeros_like(expected)
+        for label, identity in label_map.items():
+            raster[expected == identity + 1] = label + 1
+        assert_effective_rasters(obj, raster)
+        apoptosis, mitoses = annotations(obj)
+        assert [[label_map[label], t] for label, t in apoptosis] == [[1, 6]]
+        assert [[[label_map[label], t] for label, t in event] for event in mitoses] == [
+            [[0, 5], [3, 6], [4, 6]],
+        ]
+        assert [label_map[label] for label in obj.blocked_cells] == [2]
+
+
 def test_trailing_fragment_follows_a_queued_incoming_label(merged_head_with_incoming_continuation):
     obj, _ = merged_head_with_incoming_continuation
 

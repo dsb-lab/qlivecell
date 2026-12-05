@@ -82,8 +82,7 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
                                     update_jitcell, update_jitcells)
 from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
                                   check_and_override_args,
-                                  compute_labels_stack, compute_point_stack,
-                                  find_discontinuities_unique_labels_T)
+                                  compute_labels_stack, compute_point_stack)
 from .core.tools.input_tools import (get_file_name, get_file_names,
                                      separate_times_hyperstack, tif_reader_5D)
 from .core.tools.save_tools import (extract_integer_from_filename,
@@ -1068,11 +1067,6 @@ class cellSegTrack(object):
         self._get_number_of_conflicts()
         self._get_cell_labels()
 
-        ### TO BE RMEOVED ###
-        discs = find_discontinuities_unique_labels_T(
-            self.unique_labels_T, self.max_label
-        )
-
     def update_labels(self, backup=True):
         if backup:
             copytree(self.path_to_save, self.path_to_backup, copy_dirs=False)
@@ -1096,12 +1090,6 @@ class cellSegTrack(object):
             self.label_correspondance_T,
             self.unique_labels_T,
         )
-
-        ### TO BE REMOVED ###
-        discs = find_discontinuities_unique_labels_T(
-            self.unique_labels_T, self.max_label
-        )
-        #####################
 
         # Pending edits must reach future batches even after deleting the last live cell.
         if self.jitcells or any(len(changes) for changes in self.label_correspondance_T):

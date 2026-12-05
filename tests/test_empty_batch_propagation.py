@@ -63,12 +63,12 @@ def close_and_reopen(obj, expected, events):
     return reopened
 
 
-@pytest.mark.parametrize("navigate, unrelated", [
-    pytest.param(True, False, id="empty-save-and-navigate"),
-    pytest.param(False, False, id="empty-close-directly"),
-    pytest.param(True, True, id="nonempty-control"),
+@pytest.mark.parametrize("navigate, unrelated, overlap", [
+    pytest.param(True, False, 2, id="empty-save-and-navigate"),
+    pytest.param(False, False, 1, id="empty-close-directly"),
+    pytest.param(True, True, 1, id="nonempty-control"),
 ])
-def test_delete_continuation_across_overlapping_batches(tracker, navigate, unrelated):
+def test_delete_continuation_across_overlapping_batches(tracker, navigate, unrelated, overlap):
     survivor = {1: 1} if unrelated else {}
     new_label = 2 if unrelated else 1
     original = {0: 0, **survivor}
@@ -76,12 +76,14 @@ def test_delete_continuation_across_overlapping_batches(tracker, navigate, unrel
     initial = movie([original] * 7)
     edited = movie([original] * 2 + [survivor] * 3 + [original] * 2)
     finalized = movie([original] * 2 + [survivor] * 3 + [continuation] * 2)
-    obj = tracker(initial, batch_size=3)
+    obj = tracker(initial, batch_size=3, batch_overlap=overlap)
+    # Batch number of the window starting at frame 2.
+    middle = 2 // (3 - overlap)
 
     mark_apoptosis(obj, 0, 1)
-    obj.PACP.batch_scroll(2)
+    obj.PACP.batch_scroll(2 * middle)
     mark_apoptosis(obj, 0, 6)
-    obj.PACP.batch_scroll(-1)
+    obj.PACP.batch_scroll(-middle)
     mark_apoptosis(obj, 0, 3)
     assert obj.batch_times_list_global == [2, 3, 4]
     assert_rasters(obj, initial)
@@ -105,14 +107,18 @@ def test_delete_continuation_across_overlapping_batches(tracker, navigate, unrel
             assert annotations(obj) == events
             assert pending(obj.label_correspondance_T) == {}
             assert pending(obj.label_correspondance_T_subs) == change
-        obj.PACP.batch_scroll(1)
+        obj.PACP.batch_scroll(middle)
         assert obj.batch_times_list_global == [4, 5, 6]
         assert_rasters(obj, finalized)
         assert pending(obj.label_correspondance_T_subs) == {}
-        obj.PACP.batch_scroll(-2)
+        obj.PACP.batch_scroll(-2 * middle)
         assert obj.batch_times_list_global == [0, 1, 2]
         assert_rasters(obj, finalized)
-        obj.PACP.batch_scroll(2)
+        obj.PACP.batch_scroll(middle)
+        assert obj.batch_times_list_global == [2, 3, 4]
+        assert list(obj._labels) == list(survivor)
+        assert annotations(obj) == events
+        obj.PACP.batch_scroll(middle)
         assert_rasters(obj, finalized)
 
     close_and_reopen(obj, finalized, events)
