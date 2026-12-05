@@ -111,8 +111,8 @@ The minimal workflow with **qlivecell** consists of:
 from qlivecell import cellSegTrack
 
 cST = cellSegTrack(
-    path_data="path/to/image_data",
-    path_save="path/to/output",
+    "path/to/image_data",
+    "path/to/output",
     channels=[0], 
     segmentation_args={...},
     concatenation3D_args={...},
@@ -133,6 +133,77 @@ cST.run()
 
 ```
 
+### TIFF input axes
+
+`cellSegTrack` accepts a single TIFF containing the experiment or a directory
+with one TIFF per time point. In a directory, the file sequence supplies the
+movie's time axis. Each TIFF must represent a single time point.
+
+`batch_args["axes"]` defaults to `None`. qlivecell uses reliable axis metadata
+or an unambiguous layout, such as a single grayscale plane, automatically.
+If the axes of a multidimensional TIFF are ambiguous, supply an axis string
+in the order of the decoded dimensions of **each individual TIFF**. Use
+`T` (time), `Z` (depth), `C` (channel), `Y` (row) and `X` (column). Each
+letter can appear once, and `Y` and `X` are required.
+
+| Input | Axis setting |
+| --- | --- |
+| Conventional 2D grayscale TIFF | Default (`None`) |
+| Single volume with declared `ZYX` axes | Default (`None`) |
+| Single 2D time-lapse TIFF with an unidentified frame axis | `batch_args={"axes": "TYX"}` |
+| Multichannel OME-TIFF with reliable axis metadata | Default (`None`) |
+| Directory of unlabeled grayscale volumes stored as `ZYX` | `batch_args={"axes": "ZYX"}` |
+| Directory of unlabeled multichannel volumes stored as `ZCYX` | `batch_args={"axes": "ZCYX"}` |
+
+Set `axes` when constructing `cellSegTrack`. qlivecell transposes the decoded
+array to `TZCYX` and inserts length-one axes for missing dimensions, preserving
+pixel values and dtype. It rejects unresolved ambiguity, declarations that
+conflict with known axes, unsupported axes such as RGB samples (`S`), and
+files with multiple image series.
+
+### Optional uint8 input
+
+`convert_to_8bit` defaults to `False` and `intensity_range` to `None`.
+These defaults preserve original TIFF pixels and dtype. For a fixed, lossy
+conversion that reduces image memory, set bounds appropriate to the
+acquisition when constructing the tracker.
+
+```python
+# 12-bit data stored as uint16, using the full detector range
+batch_args = {"convert_to_8bit": True, "intensity_range": (0, 4095)}
+
+# 16-bit data using the full detector range
+batch_args = {"convert_to_8bit": True, "intensity_range": (0, 65535)}
+```
+
+Conversion supports integer dtypes up to 32 bits, `float32` and `float64`.
+Non-uint8 conversion requires two finite, increasing bounds. Supplying
+`intensity_range` also requires `convert_to_8bit=True`. The same range applies
+to all channels, time points and batches. Supply the same settings when
+reopening the original source in a new tracker. For each pixel `v`, qlivecell
+clips to `[low, high]` and
+rounds `255 * (clip(v, low, high) - low) / (high - low)` to the nearest
+integer using float64 arithmetic, with ties rounded to even. Non-finite pixels
+raise an error during conversion. A uint8 TIFF passes through when conversion is enabled
+with no range. Giving a range explicitly requests that mapping even for uint8
+input.
+
+The same options are available on `separate_times_hyperstack()`. It writes
+separate output TIFFs and preserves the source. Open preconverted TIFFs
+using the lossless default. uint8 uses one byte per sample, reducing resident
+hyperstack memory and uncompressed split TIFF storage. Converting one frame
+at a time while loading a directory can also reduce peak memory. A single
+movie TIFF still decodes in full at its original dtype when loading selected
+frames or splitting, so its decoded array can dominate peak memory.
+Clipping and rounding can affect segmentation and tracking and move
+intensity-weighted centers. Display contrast changes only the rendered image.
+
+The splitter uses ImageJ TIFF where the writer can preserve the pixels and
+page dimensions, and shaped TIFF otherwise. The current reader defaults
+Z spacing to 1 for shaped TIFF, including singleton-width splits from
+calibrated ImageJ inputs. Calibration and metadata preservation are tracked
+in M2.5 and M2.6.
+
 ## Examples
 
 The scripts under [examples/artifitial_data](examples/artifitial_data) generate
@@ -150,3 +221,17 @@ In the meantime, users are encouraged to refer to the `examples/` folder, which 
 fully working and well-annotated scripts illustrating all major workflows
 (segmentation, tracking, curation, and embryo segmentation).
 These examples should be considered the primary usage guide for the current release.
+
+### Future configuration
+
+Python parameter dictionaries, JSON files and the napari interface will feed
+one internal configuration dictionary with logical parameter groups,
+centralized defaults and shared validation. The effective serializable
+configuration will be saved alongside experiment results. Runtime objects
+such as initialized segmentation models will be kept separate. Configuration
+dataclasses are currently unnecessary.
+
+`axes`, `convert_to_8bit`, and `intensity_range` belong to input configuration
+and are exposed through `batch_args` until the M10 public configuration
+redesign. The effective conversion settings should be saved alongside results
+so reopening the original TIFFs reproduces the same analysis input.

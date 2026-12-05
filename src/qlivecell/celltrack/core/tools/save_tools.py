@@ -11,7 +11,8 @@ from .cell_tools import create_cell, outline_from_mask_nb
 from .ct_tools import (_apply_label_changes, _as_label_changes, _as_label_raster,
                        _check_label_changes, _check_label_destination, _check_label_raster,
                        compute_labels_stack)
-from .input_tools import tif_reader_5D
+from .input_tools import (_check_uint8_args, _uint8_input_range,
+                          _write_uint8_frame, tif_reader_5D)
 from .tools import correct_path
 from skimage.exposure import rescale_intensity
 
@@ -401,38 +402,70 @@ def save_2Dtiff(path, filename, image, voxel_size, imagejformat="CYX"):
 
 
 def read_split_times(
-    path_data, times, name_format="{}", extension=".tif", channels=None
+    path_data, times, name_format="{}", extension=".tif", channels=None, axes=None,
+    convert_to_8bit=False, intensity_range=None,
 ):
-    IMGS = []
+    """Read selected times from one TIFF or a directory with one TIFF per time.
 
+    axes describes each decoded TIFF. By default, use identified TIFF axes
+    and preserve native pixels. Set convert_to_8bit=True to use a fixed
+    intensity_range for the selected pixels. Non-uint8 input requires bounds.
+    For a directory, the file sequence provides the time axis.
+    """
+    intensity_range = _check_uint8_args(convert_to_8bit, intensity_range)
+    if convert_to_8bit and extension == ".npy":
+        raise ValueError("uint8 conversion is only available for TIFF images.")
+
+    IMGS = []
     if extension in path_data:
-        path_to_file = path_data
-        IMGS, metadata = tif_reader_5D(path_to_file)
-        IMGS = IMGS[list(times)]
+        IMGS, metadata = tif_reader_5D(path_data, axes=axes)
         if channels is None:
-            channels = [i for i in range(IMGS.shape[2])]
+            channels = list(range(IMGS.shape[2]))
+        times = list(times)
+        if convert_to_8bit:
+            # Resolve selections without gathering a native-dtype image array.
+            times = np.arange(IMGS.shape[0])[times]
+            channels = np.arange(IMGS.shape[2])[channels,]
+            bounds = _uint8_input_range(IMGS.dtype, intensity_range)
+            shape = (len(times), IMGS.shape[1], len(channels), *IMGS.shape[3:])
+            converted = np.empty(shape, dtype=np.uint8)
+            for i, t in enumerate(times):
+                _write_uint8_frame(IMGS[t], converted[i], channels, bounds)
+            return converted, metadata
+        IMGS = IMGS[times]
         IMGS = IMGS[:, :, channels, :, :]
-        # times_ids = np.array(times)
-        # IMGS = IMGS[times_ids].astype("uint8")
-        # IMGS = rescale_intensity(IMGS[times_ids], out_range='uint8')
-    else:
-        for t in times:
-            path_to_file = correct_path(path_data) + name_format.format(t) + extension
-            if extension == ".tif":
-                IMG, metadata = tif_reader_5D(path_to_file)
-                if channels is None:
-                    channels = [i for i in range(IMG.shape[2])]
+        return np.array(IMGS), metadata
+
+    if convert_to_8bit:
+        times = list(times)
+    for i, t in enumerate(times):
+        path_to_file = correct_path(path_data) + name_format.format(t) + extension
+        if extension == ".tif":
+            IMG, metadata = tif_reader_5D(path_to_file, axes=axes)
+            if channels is None:
+                channels = list(range(IMG.shape[2]))
+            if convert_to_8bit:
+                if i == 0:
+                    channels = np.arange(IMG.shape[2])[channels,]
+                shape = (IMG.shape[1], len(channels), *IMG.shape[3:])
+                if i == 0:
+                    IMGS = np.empty((len(times), *shape), dtype=np.uint8)
+                if IMGS.shape[1:] != shape:
+                    raise ValueError("TIFF frames must have the same spatial dimensions.")
+                bounds = _uint8_input_range(IMG.dtype, intensity_range)
+                _write_uint8_frame(IMG[0], IMGS[i], channels, bounds)
+            else:
                 IMG = IMG[:, :, channels, :, :]
                 IMGS.append(IMG[0])
-                # IMGS.append(rescale_intensity(IMG[0], out_range='uint8'))
-                del IMG
-            elif extension == ".npy":
-                IMG = np.load(path_to_file)
-                IMGS.append(_as_label_raster(IMG))
+            del IMG
+        elif extension == ".npy":
+            IMG = np.load(path_to_file)
+            IMGS.append(_as_label_raster(IMG))
     if extension == ".npy":
         return np.array(IMGS)
-    else:
-        return np.array(IMGS), metadata
+    if convert_to_8bit:
+        return IMGS, metadata
+    return np.array(IMGS), metadata
 
 
 def read_split_vectors(

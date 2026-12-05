@@ -232,7 +232,12 @@ class cellSegTrack(object):
 
         # In batch mode, stacks are read during initialization
         # First and last time of the first batch
-        self.total_times = extract_total_times_from_files(self.path_to_data, self._batch_args["name_format"], self._batch_args["extension"])
+        self.total_times = extract_total_times_from_files(
+            self.path_to_data,
+            self._batch_args["name_format"],
+            self._batch_args["extension"],
+            axes=self._batch_args["axes"],
+        )
         
         if self._batch_args["extension"] in self.path_to_data:
             if self.total_times <= self._batch_args["batch_size"]:
@@ -249,6 +254,9 @@ class cellSegTrack(object):
             name_format=self._batch_args["name_format"],
             extension=self._batch_args["extension"],
             channels=self.channels,
+            axes=self._batch_args["axes"],
+            convert_to_8bit=self._batch_args["convert_to_8bit"],
+            intensity_range=self._batch_args["intensity_range"],
         )
         
         self.slices = self.hyperstack.shape[1]
@@ -517,7 +525,10 @@ class cellSegTrack(object):
             name_format=self._batch_args["name_format"],
             extension=self._batch_args["extension"],
             # channels=self.channels,
-            channels=None
+            channels=None,
+            axes=self._batch_args["axes"],
+            convert_to_8bit=self._batch_args["convert_to_8bit"],
+            intensity_range=self._batch_args["intensity_range"],
         )
 
         # If the stack is RGB, pick the channel to segment
@@ -597,6 +608,13 @@ class cellSegTrack(object):
         self.load(load_ct_info=False)
 
     def load(self, load_ct_info=True, batch_args=None):
+        if batch_args is not None:
+            batch_args = dict(batch_args)
+            for key in ("axes", "convert_to_8bit", "intensity_range"):
+                value = self._batch_args[key]
+                if key in batch_args and not np.array_equal(batch_args[key], value):
+                    raise ValueError(f"Set TIFF {key} when constructing cellSegTrack.")
+                batch_args[key] = value
         print("###############        LOADING AND INITIALIZING       ################")
         printfancy()
 
@@ -675,6 +693,9 @@ class cellSegTrack(object):
                 extension=self._batch_args["extension"],
                 # channels=self.channels,
                 channels=None,
+                axes=self._batch_args["axes"],
+                convert_to_8bit=self._batch_args["convert_to_8bit"],
+                intensity_range=self._batch_args["intensity_range"],
             )
 
             pre_stack_seg = self.hyperstack[0]
@@ -853,6 +874,9 @@ class cellSegTrack(object):
                 times,
                 name_format=self._batch_args["name_format"],
                 extension=self._batch_args["extension"],
+                axes=self._batch_args["axes"],
+                convert_to_8bit=self._batch_args["convert_to_8bit"],
+                intensity_range=self._batch_args["intensity_range"],
             )
 
             Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)

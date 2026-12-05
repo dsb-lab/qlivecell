@@ -5,7 +5,7 @@ from numba.typed import List
 
 from ..dataclasses import LABEL_DTYPE, _check_cell_label_value
 from .ct_tools import _as_label_changes, _check_label_changes, nb_unique, numba_delete
-from .input_tools import get_file_names, tif_reader_5D
+from .input_tools import _check_uint8_args, get_file_names, tif_reader_5D
 
 
 def compute_batch_times(round, batch_size, batch_overlap, totalsize):
@@ -67,7 +67,7 @@ def extract_numbers(files, name_format):
         if (match := pattern.fullmatch(file))
     ]
 
-def extract_total_times_from_files(path, name_format=None, extension=".tif"):
+def extract_total_times_from_files(path, name_format=None, extension=".tif", axes=None):
     """
     Extract the total number of time points from files in the specified path.
 
@@ -81,6 +81,8 @@ def extract_total_times_from_files(path, name_format=None, extension=".tif"):
         containing the extension.
     extension : str
         Image extension, including the leading dot. Defaults to ".tif".
+    axes : str or None
+        Axis declaration for an individual decoded TIFF. Defaults to None.
 
     Returns
     -------
@@ -94,7 +96,7 @@ def extract_total_times_from_files(path, name_format=None, extension=".tif"):
     of their starting number. Path-only calls retain the existing extension count.
     """
     if extension in path:
-        stack, metadata = tif_reader_5D(path)
+        stack, metadata = tif_reader_5D(path, axes=axes)
         return stack.shape[0]
     else:
         files = get_file_names(path)
@@ -137,6 +139,11 @@ def check_and_fill_batch_args(batch_args):
         - name_format: "{}"
         - name_format_save: None
         - extension: ".tif"
+        - axes: None (use identified TIFF axes). An explicit declaration
+          describes the dimensions of each decoded TIFF.
+        - convert_to_8bit: False (keep the original dtype)
+        - intensity_range: None (finite increasing bounds required for
+          converting non-uint8 data)
 
     If a batch argument is provided in the input dictionary, it will override the corresponding default value.
 
@@ -156,6 +163,9 @@ def check_and_fill_batch_args(batch_args):
         "name_format": "{}",
         "name_format_save": "{}",
         "extension": ".tif",
+        "axes": None,
+        "convert_to_8bit": False,
+        "intensity_range": None,
     }
     for sarg in batch_args.keys():
         try:
@@ -167,6 +177,9 @@ def check_and_fill_batch_args(batch_args):
         if "name_format" in batch_args.keys():
             new_batch_args["name_format_save"] = batch_args["name_format"]
 
+    new_batch_args["intensity_range"] = _check_uint8_args(
+        new_batch_args["convert_to_8bit"], new_batch_args["intensity_range"]
+    )
     if new_batch_args["batch_size"] <= new_batch_args["batch_overlap"]:
         raise Exception("batch size has to be bigger than batch overlap")
 
