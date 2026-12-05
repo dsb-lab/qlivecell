@@ -924,19 +924,21 @@ class cellSegTrack(object):
             )
 
             jitcell = construct_jitCell_from_Cell(cell)
-            stack = self.hyperstack[
-                :,
-                :,
-                self.channels_order[0],
-                :,
-                :,
-            ]
-            update_jitcells(
-                self.jitcells,
-                stack,
-                self._seg_args["compute_center_method"],
-            )
             self.jitcells.append(jitcell)
+            
+        stack = self.hyperstack[
+                        :,
+                        :,
+                        self.channels_order[0],
+                        :,
+                        :,
+                    ]
+        
+        update_jitcells(
+                        self.jitcells,
+                        stack,
+                        self._seg_args["compute_center_method"],
+                    )
         self.jitcells_selected = self.jitcells
 
     def _get_hints(self):
