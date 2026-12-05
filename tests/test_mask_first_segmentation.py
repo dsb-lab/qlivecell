@@ -189,6 +189,51 @@ def make_tracker(tmp_path, images, method, model, **kwargs):
     )
 
 
+@pytest.mark.parametrize("center_method", ["centroid", "weighted_centroid"])
+@pytest.mark.parametrize("case", ["empty", "single", "mixed"])
+def test_segmentation_initializes_cell_caches_before_save(tmp_path, case, center_method):
+    raster = np.zeros((3, 7, 9), dtype=np.uint16)
+    images = np.zeros((1, *raster.shape), dtype=np.uint16)
+    if case != "empty":
+        raster[1, 2, 2:4] = 1
+        images[0, 1, 2, 2:4] = [3, 9]
+    if case == "mixed":
+        # Equal weighted sums at z1 and z2, and equal areas at z0 and z2.
+        raster[0, 1, 1:4] = raster[2, 3, 3:6] = 1
+        images[0, 2, 3, 3:6] = [2, 3, 7]
+        # A separate, dark cell with a tie in both methods.
+        raster[0, 4, 6:8] = raster[1, 5, 5:7] = 4
+
+    model, _ = fixed_model(raster, "cellpose3D")
+    tracker = make_tracker(tmp_path, images, "cellpose3D", model)
+    tracker._seg_args["compute_center_method"] = center_method
+    labels = [int(value) - 1 for value in np.unique(raster) if value]
+
+    def check_before_save(cells, *args, **kwargs):
+        assert [cell.label for cell in cells] == labels
+        assert tracker.max_label == max(labels, default=-1)
+        for cell in cells:
+            assert list(cell.times) == [0]
+            assert not cell._rem
+            pixels = raster == cell.label + 1
+            assert list(cell.zs[0]) == list(np.flatnonzero(pixels.any(axis=(1, 2))))
+            for z, mask, outline in zip(cell.zs[0], cell.masks[0], cell.outlines[0]):
+                np.testing.assert_array_equal(mask, np.argwhere(pixels[z])[:, ::-1])
+                np.testing.assert_array_equal(outline, outline_from_mask_nb(mask))
+        check_caches(cells, images, center_method)
+        if cells:
+            update.assert_called_once()
+            assert update.call_args.args[0] is cells
+
+    target = "qlivecell.celltrack.celltrack."
+    with (
+        patch(target + "update_jitcells", wraps=update_jitcells) as update,
+        patch(target + "save_cells_to_labels_stack", side_effect=check_before_save) as save,
+    ):
+        tracker.cell_segmentation()
+    save.assert_called_once()
+
+
 @pytest.mark.parametrize("count", [MAX_CELL_LABEL + 1, MAX_CELL_LABEL + 2])
 def test_allocated_2d_labels_are_checked_before_correspondence(tmp_path, count):
     # Exercise the actual allocator at the ingestion boundary without quadratic

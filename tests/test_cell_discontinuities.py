@@ -72,10 +72,14 @@ def check_caches(cells, stacks, method):
                 intensity = np.ones(len(mask), dtype="float32")
                 if method == "weighted_centroid":
                     intensity = stacks[t, z, mask[:, 1], mask[:, 0]]
-                ci = np.average(mask[:, 1], weights=intensity)
-                cj = np.average(mask[:, 0], weights=intensity)
-                center = np.array([z, cj, ci], dtype="float32")
                 weight = np.sum(intensity)
+                if weight == 0:
+                    ci = np.mean(mask[:, 1])
+                    cj = np.mean(mask[:, 0])
+                else:
+                    ci = np.average(mask[:, 1], weights=intensity)
+                    cj = np.average(mask[:, 0], weights=intensity)
+                center = np.array([z, cj, ci], dtype="float32")
                 np.testing.assert_allclose(cell.centersi[tid][zid], ci, rtol=1e-6)
                 np.testing.assert_allclose(cell.centersj[tid][zid], cj, rtol=1e-6)
                 np.testing.assert_allclose(cell.centers_all[tid][zid], center, rtol=1e-6)
