@@ -131,7 +131,7 @@ class TestLabelSubstitutions(unittest.TestCase):
         np.testing.assert_array_equal(result, np.stack([expected, self.frame]))
         with tempfile.TemporaryDirectory() as directory:
             save_labels_stack(frames, directory, range(2), split_times=True)
-            substitute_labels(0, 2, directory + "/", tables, {"name_format_save": "{}"})
+            substitute_labels(0, 2, directory + "/", tables)
             np.testing.assert_array_equal(read_split_times(directory, range(2), extension=".npy"), result)
 
     def test_rejected_substitution_preserves_arrays_and_files(self):
@@ -158,15 +158,14 @@ class TestLabelSubstitutions(unittest.TestCase):
                         replace_labels_in_place(frames, tables)
                     np.testing.assert_array_equal(frames, np.stack([original, original]))
                     with self.assertRaises(error):
-                        substitute_labels(0, 2, directory + "/", tables, {"name_format_save": "{}"})
+                        substitute_labels(0, 2, directory + "/", tables)
                     self.assertEqual([file.read_bytes() for file in files], saved)
 
             invalid_raster = np.array([[[MAX_CELL_LABEL + 2]]], dtype=np.uint32)
             np.save(files[1], invalid_raster)
             saved[1] = files[1].read_bytes()
             with self.assertRaisesRegex(OverflowError, CAPACITY_ERROR):
-                substitute_labels(0, 2, directory + "/", List([self.valid, self.valid]),
-                                  {"name_format_save": "{}"})
+                substitute_labels(0, 2, directory + "/", List([self.valid, self.valid]))
             self.assertEqual([file.read_bytes() for file in files], saved)
 
     def test_batch_correspondences_are_checked_before_narrowing(self):

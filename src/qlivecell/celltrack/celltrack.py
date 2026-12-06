@@ -1,3 +1,4 @@
+import os
 import time
 import warnings
 from collections import deque
@@ -59,7 +60,6 @@ from .core.tools.batch_tools import (_future_label_changes, _init_hints,
                                      check_and_remove_if_cell_apoptotic,
                                      check_and_remove_if_cell_mitotic,
                                      combine_lists, compute_batch_times,
-                                     extract_total_times_from_files,
                                      extract_unique_labels_T,
                                      fill_label_correspondance_T,
                                      fill_label_correspondance_T_subs,
@@ -84,9 +84,9 @@ from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
                                   check_and_override_args,
                                   compute_labels_stack, compute_point_stack)
 from .core.tools.input_tools import (get_file_name, get_file_names,
-                                     separate_times_hyperstack, tif_reader_5D)
-from .core.tools.save_tools import (extract_integer_from_filename,
-                                    load_CT_info, read_split_times,
+                                     resolve_image_files, separate_times_hyperstack,
+                                     tif_reader_5D, validate_tiff_sequence)
+from .core.tools.save_tools import (load_CT_info, read_split_times,
                                     save_3Dstack, save_4Dstack,
                                     save_4Dstack_labels,read_split_vectors,
                                     save_cells_to_labels_stack, save_CT_info,
@@ -160,13 +160,11 @@ class cellSegTrack(object):
         self.save_cells = True
         self.channels = np.sort(channels)
         self.channels_order = np.array(channels)
-        # Directory containing stakcs
-        self.path_to_data = pthtodata
+        self.path_to_data = os.path.abspath(pthtodata)
 
         # Directory in which to save results. If folder does not exist, it will be created on pthtosave
         self.path_to_save = pthtosave
 
-        check_or_create_dir(self.path_to_data)
         check_or_create_dir(self.path_to_save)
 
         self.path_to_save = correct_path(self.path_to_save)
@@ -230,33 +228,31 @@ class cellSegTrack(object):
 
         self._batch_args = check_and_fill_batch_args(batch_args)
 
-        # In batch mode, stacks are read during initialization
-        # First and last time of the first batch
-        self.total_times = extract_total_times_from_files(
-            self.path_to_data,
-            self._batch_args["name_format"],
-            self._batch_args["extension"],
-            axes=self._batch_args["axes"],
+        self.image_files, self.source_indices = resolve_image_files(
+            self.path_to_data, self._batch_args["name_format"],
         )
-        
-        if self._batch_args["extension"] in self.path_to_data:
-            if self.total_times <= self._batch_args["batch_size"]:
-                self.batch = False
-            else:
-                self.batch = True
+        if self.image_files is None:
+            self.total_times = tif_reader_5D(
+                self.path_to_data, axes=self._batch_args["axes"]
+            )[0].shape[0]
+            self.source_indices = range(self.total_times)
         else:
-            self.batch = True
+            validate_tiff_sequence(
+                self.image_files, self._batch_args["axes"],
+                self._batch_args["dtype"], self._batch_args["intensity_range"],
+            )
+            self.total_times = len(self.image_files)
+        self.batch = self.image_files is not None or self.total_times > self._batch_args["batch_size"]
 
         # Read the stacks
         self.hyperstack, self.metadata = read_split_times(
             self.path_to_data,
             range(0, 1),
-            name_format=self._batch_args["name_format"],
-            extension=self._batch_args["extension"],
             channels=self.channels,
             axes=self._batch_args["axes"],
-            convert_to_8bit=self._batch_args["convert_to_8bit"],
+            dtype=self._batch_args["dtype"],
             intensity_range=self._batch_args["intensity_range"],
+            image_files=self.image_files,
         )
         
         self.slices = self.hyperstack.shape[1]
@@ -351,37 +347,18 @@ class cellSegTrack(object):
         self.CT_info.nactions = self.nactions
 
     def init_batch(self):
-        files = get_file_names(self.path_to_save)
-        files_to_remove = []
-        for file in files:
-            if ".npy" not in file:
-                files_to_remove.append(file)
-            else:
-                if self._batch_args["name_format_save"].format("") not in file:
-                    if file in files:
-                        files_to_remove.append(file)
-
-        for file in files_to_remove:
-            files.remove(file)
-
-        file_sort_idxs = []
-        for file in files:
-            file_code = file.split(".")[0]
-            number_code = extract_integer_from_filename(
-                file_code, self._batch_args["name_format_save"]
-            )
-            file_sort_idxs.append(int(number_code))
-        file_sort_idxs = np.argsort(file_sort_idxs)
-        files = [files[i] for i in file_sort_idxs]
-
-        self.batch_files = files
         self.batch_size = self._batch_args["batch_size"]
         self.batch_overlap = self._batch_args["batch_overlap"]
 
         self.batch_rounds = np.int32(
             np.ceil((self.total_times) / (self.batch_size - self.batch_overlap))
         )
-        if self.batch_size - self.batch_overlap == 1:
+        # Skip the last round only if the previous round already covers it.
+        if (
+            self.batch_size - self.batch_overlap == 1
+            and self.batch_overlap > 0
+            and self.batch_rounds > 1
+        ):
             self.batch_rounds -= 1
         self.batch_max = self.batch_rounds - 1
 
@@ -419,7 +396,6 @@ class cellSegTrack(object):
             labels = read_split_times(
                 self.path_to_save,
                 self.batch_times_list_global,
-                name_format=self._batch_args["name_format_save"],
                 extension=".npy",
             )
 
@@ -510,7 +486,6 @@ class cellSegTrack(object):
                 self.batch_times_list_global[-1] + 1,
                 self.path_to_save,
                 self.label_correspondance_T_subs,
-                self._batch_args,
             )
 
         # Reset label substitution for current batch
@@ -522,13 +497,12 @@ class cellSegTrack(object):
         self.hyperstack, self.metadata = read_split_times(
             self.path_to_data,
             self.batch_times_list_global,
-            name_format=self._batch_args["name_format"],
-            extension=self._batch_args["extension"],
             # channels=self.channels,
             channels=None,
             axes=self._batch_args["axes"],
-            convert_to_8bit=self._batch_args["convert_to_8bit"],
+            dtype=self._batch_args["dtype"],
             intensity_range=self._batch_args["intensity_range"],
+            image_files=self.image_files,
         )
 
         # If the stack is RGB, pick the channel to segment
@@ -573,7 +547,6 @@ class cellSegTrack(object):
         labels = read_split_times(
             self.path_to_save,
             self.batch_times_list_global,
-            name_format=self._batch_args["name_format_save"],
             extension=".npy",
         )
 
@@ -609,12 +582,10 @@ class cellSegTrack(object):
 
     def load(self, load_ct_info=True, batch_args=None):
         if batch_args is not None:
-            batch_args = dict(batch_args)
-            for key in ("axes", "convert_to_8bit", "intensity_range"):
-                value = self._batch_args[key]
-                if key in batch_args and not np.array_equal(batch_args[key], value):
+            for key in ("name_format", "axes", "dtype", "intensity_range"):
+                if key in batch_args and not np.array_equal(batch_args[key], self._batch_args[key]):
                     raise ValueError(f"Set TIFF {key} when constructing cellSegTrack.")
-                batch_args[key] = value
+            batch_args = dict(self._batch_args, **batch_args)
         print("###############        LOADING AND INITIALIZING       ################")
         printfancy()
 
@@ -689,13 +660,12 @@ class cellSegTrack(object):
             self.hyperstack, self.metadata = read_split_times(
                 self.path_to_data,
                 range(t, t + 1),
-                name_format=self._batch_args["name_format"],
-                extension=self._batch_args["extension"],
                 # channels=self.channels,
                 channels=None,
                 axes=self._batch_args["axes"],
-                convert_to_8bit=self._batch_args["convert_to_8bit"],
+                dtype=self._batch_args["dtype"],
                 intensity_range=self._batch_args["intensity_range"],
+                image_files=self.image_files,
             )
 
             pre_stack_seg = self.hyperstack[0]
@@ -791,7 +761,6 @@ class cellSegTrack(object):
                 List([t]),
                 path=self.path_to_save,
                 filename=t,
-                name_format=self._batch_args["name_format_save"],
                 split_times=False,
                 save_info=False,
             )
@@ -808,30 +777,7 @@ class cellSegTrack(object):
 
     def cell_tracking(self):
         printfancy("computing tracking...")
-        files = get_file_names(self.path_to_save)
-        files_to_remove = []
-        for file in files:
-            if ".npy" not in file:
-                files_to_remove.append(file)
-            else:
-                if self._batch_args["name_format_save"].format("") not in file:
-                    if file in files:
-                        files_to_remove.append(file)
-
-        for file in files_to_remove:
-            files.remove(file)
-
-        file_sort_idxs = []
-        for file in files:
-            file_code = file.split(".")[0]
-            number_code = extract_integer_from_filename(
-                file_code, self._batch_args["name_format_save"]
-            )
-            file_sort_idxs.append(int(number_code))
-        file_sort_idxs = np.argsort(file_sort_idxs)
-        files = [files[i] for i in file_sort_idxs]
-
-        totalsize = len(files)
+        totalsize = self.total_times
         bsize = 2
         boverlap = 1
         rounds = np.int32(np.ceil((totalsize) / (bsize - boverlap)))
@@ -855,7 +801,6 @@ class cellSegTrack(object):
                 labels = read_split_times(
                     self.path_to_save,
                     times,
-                    name_format=self._batch_args["name_format_save"],
                     extension=".npy",
                 )
                 label_correspondance_T.append(_as_label_changes([]))
@@ -865,18 +810,16 @@ class cellSegTrack(object):
                 labels[1] = read_split_times(
                     self.path_to_save,
                     times[-1:],
-                    name_format=self._batch_args["name_format_save"],
                     extension=".npy",
                 )[0]
 
             IMGS, metadata = read_split_times(
                 self.path_to_data,
                 times,
-                name_format=self._batch_args["name_format"],
-                extension=self._batch_args["extension"],
                 axes=self._batch_args["axes"],
-                convert_to_8bit=self._batch_args["convert_to_8bit"],
+                dtype=self._batch_args["dtype"],
                 intensity_range=self._batch_args["intensity_range"],
+                image_files=self.image_files,
             )
 
             Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)
@@ -916,7 +859,6 @@ class cellSegTrack(object):
 
         substitute_labels(
             0, len(label_correspondance_T), self.path_to_save, label_correspondance_T,
-            self._batch_args,
         )
 
     def init_cells_segmentation(
@@ -1198,7 +1140,6 @@ class cellSegTrack(object):
                 path=self.path_to_save,
                 filename=None,
                 split_times=True,
-                name_format=self._batch_args["name_format_save"],
                 save_info=False,
             )
 
@@ -2901,7 +2842,6 @@ class cellSegTrack(object):
                 self.total_times,
                 self.path_to_save,
                 self.label_correspondance_T_subs,
-                self._batch_args,
             )
             self.label_correspondance_T_subs = List(
                 [np.empty((0, 2), dtype="uint16") for t in range(self.total_times)]

@@ -222,8 +222,11 @@ def test_boundaries_move_annotations_by_time_and_blocking_to_the_tail(tracker):
     assert list(obj.blocked_cells) == [4]
     assert_effective_rasters(obj, movie([{0: 0}] * 2 + [{}, {0: 3}, {}, {0: 4}] + [{1: 1, 2: 2}] * 3))
     expected = movie([{0: 0}] * 2 + [{}, {0: 1}, {}, {0: 2}] + [{1: 3, 2: 4}] * 3)
-    close_and_reopen(obj, expected, ([[0, 1], [1, 3], [2, 5]], [[[2, 5], [3, 6], [4, 6]]]))
-    assert list(obj.blocked_cells) == [2]
+    reopened = close_and_reopen(obj, expected, ([[0, 1], [1, 3], [2, 5]], [[[2, 5], [3, 6], [4, 6]]]))
+    assert list(reopened.blocked_cells) == [2]
+    names = {f"{t}.npy" for t in range(len(expected))}
+    assert {file.name for file in Path(obj.path_to_save).glob("*.npy")} == names
+    assert {file.name for file in Path(obj.path_to_backup).glob("*.npy")} == names
 
 
 def test_batch_and_full_movie_deletion_preserve_global_identities(tracker, tmp_path):

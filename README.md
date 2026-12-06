@@ -133,11 +133,54 @@ cST.run()
 
 ```
 
-### TIFF input axes
+### TIFF filenames and time indices
 
 `cellSegTrack` accepts a single TIFF containing the experiment or a directory
 with one TIFF per time point. In a directory, the file sequence supplies the
 movie's time axis. Each TIFF must represent a single time point.
+
+The input path determines whether qlivecell opens a single file or discovers
+files in a directory. Both `.tif` and `.tiff` are recognized regardless of case.
+For a directory, set `batch_args["name_format"]` to identify one numerical
+field in the filename stem. For example, `{}` matches numerical stems,
+`t{:04d}` matches names such as `t0010.tif`, and `well7_t{}_ch2` identifies
+the time field between fixed literals. The field matches digits, and qlivecell
+opens the actual filenames with their original padding. Subdirectories and
+filenames outside the pattern are skipped.
+
+The original filename IDs must be unique and consecutive. They can start
+at any nonnegative integer. qlivecell sorts the paths numerically, so
+`t0010.tif` through `t0012.tif` correspond to global internal indices 0 through
+2. At each position, `image_files[t]` holds the resolved path and
+`source_indices[t]` its original filename ID. The filename ID alone gives no
+physical acquisition time. Batch-local indices are positions within the loaded
+batch. A single TIFF uses positions along its normalized T axis as source
+indices.
+
+Changing batch size or overlap reuses the same source order. The lower-level
+reader selects positions in this order, including repeated or reordered
+positions. Set `batch_args={"name_format": "t{:04d}"}` to read names such as
+`t0010.tif`.
+
+### Internal raster filenames
+
+Choose the results directory when constructing `cellSegTrack`. qlivecell
+writes one internal label raster per dense global time index, starting at
+`0.npy`, alongside `info.json`. For example, `t0010.tif` through `t0012.tif`
+map to `0.npy` through `2.npy`, respectively. Source naming, padding, batch
+size and overlap have no effect on the internal filenames. `name_format`
+selects input TIFFs. The former `name_format_save` batch argument has been
+removed. Exported TIFFs, including TIFFs written by `separate_times_hyperstack()`,
+retain their own filename controls.
+
+Segmentation can start in an empty results directory. Tracking and reopening
+read the expected rasters by global index and report the path of any missing
+raster. Files outside the expected set are ignored. Older results already
+using canonical filenames can be opened as before. Results saved with custom
+raster names require the software version that wrote those names. Use a
+separate results directory when generating a new canonical result set.
+
+### TIFF input axes
 
 `batch_args["axes"]` defaults to `None`. qlivecell uses reliable axis metadata
 or an unambiguous layout, such as a single grayscale plane, automatically.
@@ -161,42 +204,66 @@ pixel values and dtype. It rejects unresolved ambiguity, declarations that
 conflict with known axes, unsupported axes such as RGB samples (`S`), and
 files with multiple image series.
 
-### Optional uint8 input
+### TIFF directory compatibility
 
-`convert_to_8bit` defaults to `False` and `intensity_range` to `None`.
-These defaults preserve original TIFF pixels and dtype. For a fixed, lossy
-conversion that reduces image memory, set bounds appropriate to the
-acquisition when constructing the tracker.
+Each TIFF must contain exactly one time point after axis normalization. All
+files must have the same normalized Z, C, Y, and X dimensions. Different
+declared axis orders and omitted singleton axes are accepted when those
+dimensions match. Native loading and automatic full-range scaling require a
+common source dtype. Explicit intensity bounds allow mixed source dtypes
+when each file supports rescaling.
+
+The tracker checks all resolved TIFF headers once at initialization, before
+decoding images or writing segmentation rasters. The reader also checks
+decoded arrays before selecting channels or stacking them. Rescaling rejects
+non-finite values in the selected pixels.
+
+### Input dtype and intensity range
+
+Supply these settings in `batch_args` when constructing a tracker. The same
+keyword arguments apply to `read_split_times()` and
+`separate_times_hyperstack()`. Reuse the same settings when reopening the
+original TIFFs. Use the defaults to open TIFFs that were already converted.
 
 ```python
-# 12-bit data stored as uint16, using the full detector range
-batch_args = {"convert_to_8bit": True, "intensity_range": (0, 4095)}
+# Preserve original pixels and dtype (the default)
+batch_args = {"dtype": None, "intensity_range": None}
 
-# 16-bit data using the full detector range
-batch_args = {"convert_to_8bit": True, "intensity_range": (0, 65535)}
+# Map the full uint16 range (0–65535) to uint8
+batch_args = {"dtype": "uint8"}
+
+# Map a 12-bit acquisition stored as uint16 to uint8
+batch_args = {"dtype": "uint8", "intensity_range": (0, 4095)}
+
+# Map floating-point images with known bounds to uint16
+batch_args = {"dtype": "uint16", "intensity_range": (-0.5, 1.5)}
 ```
 
-Conversion supports integer dtypes up to 32 bits, `float32` and `float64`.
-Non-uint8 conversion requires two finite, increasing bounds. Supplying
-`intensity_range` also requires `convert_to_8bit=True`. The same range applies
-to all channels, time points and batches. Supply the same settings when
-reopening the original source in a new tracker. For each pixel `v`, qlivecell
-clips to `[low, high]` and
-rounds `255 * (clip(v, low, high) - low) / (high - low)` to the nearest
-integer using float64 arithmetic, with ties rounded to even. Non-finite pixels
-raise an error during conversion. A uint8 TIFF passes through when conversion is enabled
-with no range. Giving a range explicitly requests that mapping even for uint8
-input.
+Conversion targets are `uint8` and `uint16`. A target dtype alone uses the
+full source dtype range, from zero to `np.iinfo(source_dtype).max`. This
+works with `uint8`, `uint16` and `uint32` sources. If the source and target
+dtypes match, this setting preserves the original pixels. Automatic scaling
+uses the storage dtype even when the observed image occupies only a small
+part of its range.
 
-The same options are available on `separate_times_hyperstack()`. It writes
-separate output TIFFs and preserves the source. Open preconverted TIFFs
-using the lossless default. uint8 uses one byte per sample, reducing resident
-hyperstack memory and uncompressed split TIFF storage. Converting one frame
-at a time while loading a directory can also reduce peak memory. A single
-movie TIFF still decodes in full at its original dtype when loading selected
-frames or splitting, so its decoded array can dominate peak memory.
-Clipping and rounding can affect segmentation and tracking and move
+A finite, increasing `intensity_range` overrides the source range, including
+when the source and target have the same dtype. Signed integers up to 32 bits
+and `float32` and `float64` sources require explicit bounds. Unsigned integers
+up to 32 bits also support explicit bounds. The transformation clips to the
+specified interval, scales to the full target range using float64 arithmetic,
+and rounds to the nearest integer with ties to even. Values extremely close
+to a rounding boundary can be affected by float64 arithmetic. The same
+transformation applies across channels, time points, batches and input layouts.
+
+Clipping and rounding can lose information when the target range or resolution
+cannot represent the source intensities. Increasing bit depth cannot recover
+information already lost. Conversion can affect segmentation, tracking and
 intensity-weighted centers. Display contrast changes only the rendered image.
+
+A smaller target reduces resident hyperstack memory and uncompressed split
+TIFF storage. A single movie TIFF still decodes in full at its original dtype.
+Directory loading converts selected frames into the destination hyperstack,
+and splitting reuses an output frame buffer.
 
 The splitter uses ImageJ TIFF where the writer can preserve the pixels and
 page dimensions, and shaped TIFF otherwise. The current reader defaults
@@ -231,7 +298,41 @@ configuration will be saved alongside experiment results. Runtime objects
 such as initialized segmentation models will be kept separate. Configuration
 dataclasses are currently unnecessary.
 
-`axes`, `convert_to_8bit`, and `intensity_range` belong to input configuration
-and are exposed through `batch_args` until the M10 public configuration
-redesign. The effective conversion settings should be saved alongside results
-so reopening the original TIFFs reproduces the same analysis input.
+`axes`, `dtype` (`None`, `"uint8"` or `"uint16"`) and `intensity_range`
+(`None` or `(low, high)`) belong to input configuration and are exposed
+through `batch_args` until the M10 public configuration redesign. Save the
+effective conversion settings alongside results so reopening the original TIFFs
+reproduces the same analysis input.
+
+### Temporal input roadmap
+
+- **M2.4** establishes ordered source paths and original observation mapping,
+  validates source compatibility, decouples result filenames from input names,
+  and verifies source association across saving and reopening.
+- **M2.5** investigates actual acquisition times, separates elapsed time from
+  internal frame positions, and prepares calibration for nonconsecutive
+  observations.
+- **M4** investigates tracking across missing acquisitions, including
+  elapsed-time displacement constraints, permitted gap lengths, and uncertainty.
+  Missing acquisitions differ from valid frames with missing detections.
+  Segmentation masks and biological observations must come from real observations.
+- **M5** preserves and validates the effective source mapping on reopening and
+  considers how recovery fits the future workflow for explicitly excluding
+  corrupted or unusable observations, including files with incompatible headers
+  or unreadable pixel payloads.
+- **M7** will review overlap-only terminal batches, observed in 7,110 of the
+  13,950 configurations tested for M2.4.3.1. For nonempty experiments, evaluate
+  `max(1, 1 + ceil((total_times - batch_size) / stride))`, where
+  `stride = batch_size - batch_overlap`. Verify navigation, overlap handling,
+  cache management, manual corrections, deferred propagation and persistence
+  before changing established batch schedules.
+- **M8 and M11** provide visualization of acquisition gaps and allow users to
+  identify and explicitly exclude unusable observations.
+- **M10** defines explicit temporal selection, subsampling, and exclusion in
+  the public API and integrates temporal input settings into the universal
+  configuration dictionary.
+
+Dense internal indices cover processed observations only. For example, valid
+acquisition indices 0, 1, 3, 4 and 6 could map to internal positions 0 through
+4 while retaining the original association. Future options such as
+`exclude_times` and `allow_missing_times` are illustrative.

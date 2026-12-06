@@ -1,8 +1,66 @@
 import os
+import re
+from string import Formatter
 
 import numpy as np
 from numba import njit
-from tifffile import TiffFile
+from tifffile import TiffFile, TiffFileError
+
+
+_TIFF_SUFFIXES = (".tif", ".tiff")
+_TIFF_AXES = "TZCYX"
+
+
+def resolve_image_files(path_data, name_format="{}"):
+    """Return directory TIFF paths and their numerical IDs in source order.
+
+    Paths and IDs share the same dense index. A single TIFF returns
+    (None, None), since its time points are positions within the file.
+    """
+    path_data = os.path.abspath(path_data)
+    if os.path.isfile(path_data):
+        if os.path.splitext(path_data)[1].lower() not in _TIFF_SUFFIXES:
+            raise ValueError(f"{path_data}: expected a .tif or .tiff input file.")
+        return None, None
+
+    pattern = ""
+    number_fields = 0
+    for literal, field, _, conversion in Formatter().parse(name_format):
+        pattern += re.escape(literal)
+        if field is not None:
+            if field not in ("", "0") or conversion is not None:
+                raise ValueError("name_format must contain one positional time-point field.")
+            pattern += r"([0-9]+)"
+            number_fields += 1
+    if number_fields != 1:
+        raise ValueError("name_format must contain one positional time-point field.")
+    pattern = re.compile(pattern)
+
+    entries = []
+    with os.scandir(path_data) as files:
+        for file in files:
+            stem, suffix = os.path.splitext(file.name)
+            if suffix.lower() not in _TIFF_SUFFIXES:
+                continue
+            match = pattern.fullmatch(stem)
+            if match is not None and file.is_file():
+                entries.append((int(match.group(1)), file.path))
+
+    if not entries:
+        raise ValueError(f"{path_data}: no TIFF files match name_format {name_format!r}.")
+    entries.sort()
+    for i in range(1, len(entries)):
+        previous, previous_path = entries[i - 1]
+        current, current_path = entries[i]
+        if current == previous:
+            raise ValueError(f"Duplicate TIFF identifier {current}: {previous_path} and {current_path}.")
+        if current != previous + 1:
+            raise ValueError(
+                f"{path_data}: TIFF identifiers must be consecutive. "
+                f"Found {previous} followed by {current}."
+            )
+
+    return [path for _, path in entries], [index for index, _ in entries]
 
 
 def get_file_names(path_data):
@@ -173,6 +231,42 @@ def read_img_with_resolution(path_to_file, channel=None, stack=True):
     return IMGS, xyres, zres
 
 
+def _resolve_tiff_series(tif, path_to_file, axes):
+    if len(tif.series) != 1:
+        raise ValueError(f"{path_to_file}: expected one TIFF image series.")
+    series = tif.series[0]
+    series_axes = series.axes
+
+    if series.kind in ("generic", "uniform") and (tif.is_imagej or tif.is_ome or tif.is_shaped):
+        raise ValueError(f"{path_to_file}: could not decode TIFF axis metadata.")
+    if series.kind == "shaped":
+        declared_axes = tif.shaped_metadata[0].get("axes")
+        if declared_axes is not None and declared_axes != series_axes:
+            raise ValueError(f"{path_to_file}: declared axes do not match the TIFF series.")
+    if series.kind == "imagej":
+        order = tif.imagej_metadata.get("order", "czt").lower()
+        if order != "default" and sorted(order) != ["c", "t", "z"]:
+            raise ValueError(f"{path_to_file}: unsupported ImageJ axis order {order!r}.")
+
+    # Tifffile uses I and Q for dimensions without an identified axis.
+    if any(axis not in _TIFF_AXES + "IQ" for axis in series_axes):
+        raise ValueError(f"{path_to_file}: unsupported TIFF axes {series_axes!r}.")
+    if axes is None:
+        if "I" in series_axes or "Q" in series_axes:
+            raise ValueError(
+                f"{path_to_file}: ambiguous TIFF axes {series_axes!r}. "
+                "Specify axes for the decoded series, such as 'ZYX' or 'TYX'."
+            )
+        axes = series_axes
+    if (not isinstance(axes, str) or len(axes) != len(series.shape)
+            or len(set(axes)) != len(axes) or "Y" not in axes or "X" not in axes
+            or any(axis not in _TIFF_AXES for axis in axes)):
+        raise ValueError(f"{path_to_file}: invalid axes {axes!r} for shape {series.shape}.")
+    if any(old not in "IQ" and old != new for old, new in zip(series_axes, axes)):
+        raise ValueError(f"{path_to_file}: axes {axes!r} conflict with TIFF axes {series_axes!r}.")
+    return series, axes
+
+
 def tif_reader_5D(path_to_file, axes=None):
     """
     Parameters
@@ -194,48 +288,16 @@ def tif_reader_5D(path_to_file, axes=None):
         Dict containing imagej metadata and xy and z spacings (inverse of resolution)
 
     """
-    internal_axes = "TZCYX"
     with TiffFile(path_to_file) as tif:
-        if len(tif.series) != 1:
-            raise ValueError(f"{path_to_file}: expected one TIFF image series.")
-        series = tif.series[0]
-        series_axes = series.axes
+        series, axes = _resolve_tiff_series(tif, path_to_file, axes)
         imagej_metadata = tif.imagej_metadata
         tags = tif.pages[0].tags
-
-        if series.kind in ("generic", "uniform") and (tif.is_imagej or tif.is_ome or tif.is_shaped):
-            raise ValueError(f"{path_to_file}: could not decode TIFF axis metadata.")
-        if series.kind == "shaped":
-            declared_axes = tif.shaped_metadata[0].get("axes")
-            if declared_axes is not None and declared_axes != series_axes:
-                raise ValueError(f"{path_to_file}: declared axes do not match the TIFF series.")
-        if series.kind == "imagej":
-            order = imagej_metadata.get("order", "czt").lower()
-            if order != "default" and sorted(order) != ["c", "t", "z"]:
-                raise ValueError(f"{path_to_file}: unsupported ImageJ axis order {order!r}.")
-
-        # Tifffile uses I and Q for dimensions without an identified axis.
-        if any(axis not in internal_axes + "IQ" for axis in series_axes):
-            raise ValueError(f"{path_to_file}: unsupported TIFF axes {series_axes!r}.")
-        if axes is None:
-            if "I" in series_axes or "Q" in series_axes:
-                raise ValueError(
-                    f"{path_to_file}: ambiguous TIFF axes {series_axes!r}. "
-                    "Specify axes for the decoded series, such as 'ZYX' or 'TYX'."
-                )
-            axes = series_axes
-        if (not isinstance(axes, str) or len(axes) != len(series.shape)
-                or len(set(axes)) != len(axes) or "Y" not in axes or "X" not in axes
-                or any(axis not in internal_axes for axis in axes)):
-            raise ValueError(f"{path_to_file}: invalid axes {axes!r} for shape {series.shape}.")
-        if any(old not in "IQ" and old != new for old, new in zip(series_axes, axes)):
-            raise ValueError(f"{path_to_file}: axes {axes!r} conflict with TIFF axes {series_axes!r}.")
 
         hyperstack = tif.asarray(series=series)
         if hyperstack.shape != series.shape:
             raise ValueError(f"{path_to_file}: decoded pixels do not match the TIFF series shape.")
-        order = [axes.index(axis) for axis in internal_axes if axis in axes]
-        missing = tuple(i for i, axis in enumerate(internal_axes) if axis not in axes)
+        order = [axes.index(axis) for axis in _TIFF_AXES if axis in axes]
+        missing = tuple(i for i, axis in enumerate(_TIFF_AXES) if axis not in axes)
         hyperstack = np.expand_dims(hyperstack.transpose(order), axis=missing)
 
         # parse X, Y resolution
@@ -276,13 +338,21 @@ def tif_reader_5D(path_to_file, axes=None):
 import tifffile
 
 
-def _check_uint8_args(convert_to_8bit, intensity_range):
-    if not isinstance(convert_to_8bit, (bool, np.bool_)):
-        raise ValueError("convert_to_8bit must be True or False.")
+_TARGET_DTYPES = (np.uint8, np.uint16)
+
+
+def _check_dtype_args(dtype, intensity_range):
+    if dtype is not None:
+        try:
+            dtype = np.dtype(dtype)
+        except (TypeError, ValueError):
+            raise ValueError(f"Unsupported image dtype {dtype!r}.") from None
+        if dtype not in _TARGET_DTYPES:
+            raise ValueError(f"Unsupported image dtype {dtype}.")
     if intensity_range is None:
-        return None
-    if not convert_to_8bit:
-        raise ValueError("intensity_range requires convert_to_8bit=True.")
+        return dtype, None
+    if dtype is None:
+        raise ValueError("intensity_range requires a target dtype.")
     try:
         if not isinstance(intensity_range, (tuple, list)):
             raise ValueError
@@ -291,69 +361,111 @@ def _check_uint8_args(convert_to_8bit, intensity_range):
         raise ValueError("intensity_range must contain two finite increasing bounds.") from None
     if not low < high or not np.isfinite(high - low):
         raise ValueError("intensity_range must contain two finite increasing bounds.")
-    return low, high
+    return dtype, (low, high)
 
 
-def _uint8_input_range(dtype, bounds):
-    if dtype == np.uint8 and bounds in (None, (0, 255)):
+def _rescale_bounds(path, source_dtype, dtype, intensity_range):
+    if dtype is None or (intensity_range is None and source_dtype == dtype):
         return None
-    if bounds is None:
-        raise ValueError("Set intensity_range to convert non-uint8 TIFF pixels to uint8.")
-    if dtype not in (np.float32, np.float64) and (dtype.kind not in "ui" or dtype.itemsize > 4):
-        raise ValueError(f"Cannot convert TIFF pixels of dtype {dtype} to uint8. "
+    if source_dtype not in (np.float32, np.float64) and (
+        source_dtype.kind not in "ui" or source_dtype.itemsize > 4
+    ):
+        raise ValueError(f"{path}: cannot rescale TIFF pixels of dtype {source_dtype}. "
                          "Use integers up to 32 bits, float32 or float64.")
-    return bounds
+    if intensity_range is None:
+        if source_dtype.kind != "u":
+            raise ValueError(f"{path}: set intensity_range to rescale TIFF pixels of dtype {source_dtype}.")
+        return 0., float(np.iinfo(source_dtype).max)
+    return intensity_range
+
+
+def _check_directory_frame(path, shape, source_dtype, reference, dtype, intensity_range):
+    if shape[0] != 1:
+        raise ValueError(f"{path}: expected one time point per TIFF, found {shape[0]}.")
+
+    if reference is None:
+        reference = (shape, source_dtype)
+    else:
+        expected_shape, expected_dtype = reference
+        if shape != expected_shape:
+            for axis, expected, actual in zip(_TIFF_AXES, expected_shape, shape):
+                if actual != expected:
+                    raise ValueError(f"{path}: expected {axis}={expected}, found {axis}={actual}.")
+        if intensity_range is None and source_dtype != expected_dtype:
+            raise ValueError(f"{path}: expected dtype {expected_dtype}, found {source_dtype}.")
+
+    bounds = _rescale_bounds(path, source_dtype, dtype, intensity_range)
+    return reference, bounds
+
+
+def validate_tiff_sequence(image_files, axes, dtype, intensity_range):
+    """Check normalized shapes and dtypes from headers without decoding pixels."""
+    reference = None
+    for path in image_files:
+        try:
+            with TiffFile(path) as tif:
+                series, file_axes = _resolve_tiff_series(tif, path, axes)
+                shape = tuple(series.shape[file_axes.index(axis)] if axis in file_axes else 1
+                              for axis in _TIFF_AXES)
+                source_dtype = series.dtype
+        except TiffFileError as exc:
+            raise ValueError(f"{path}: could not read TIFF header: {exc}") from exc
+        if source_dtype is None:
+            raise ValueError(f"{path}: could not determine dtype from the TIFF header.")
+        reference, _ = _check_directory_frame(
+            path, shape, source_dtype, reference, dtype, intensity_range,
+        )
 
 
 @njit
-def _rescale_to_uint8(image, output, low, high):
+def _rescale_image(image, output, low, high, maximum):
     width = high - low
     for index in np.ndindex(image.shape):
         value = np.float64(image[index])
         if not np.isfinite(value):
-            raise ValueError("Cannot convert non-finite TIFF pixels to uint8.")
+            raise ValueError("Cannot rescale non-finite TIFF pixels.")
         if value <= low:
             output[index] = 0
         elif value >= high:
-            output[index] = 255
+            output[index] = maximum
         else:
-            output[index] = np.rint(((value - low) / width) * 255)
+            output[index] = np.rint(((value - low) / width) * maximum)
 
 
-def _write_uint8_frame(frame, output, channels, bounds):
-    for i, channel in enumerate(channels):
-        if bounds is None:
+def _write_dtype_frame(frame, output, channels, bounds):
+    if bounds is None:
+        for i, channel in enumerate(channels):
             output[:, i] = frame[:, channel]
-        else:
-            _rescale_to_uint8(frame[:, channel], output[:, i], *bounds)
+    else:
+        maximum = float(np.iinfo(output.dtype).max)
+        for i, channel in enumerate(channels):
+            _rescale_image(frame[:, channel], output[:, i], *bounds, maximum)
 
 
 def separate_times_hyperstack(
     path_data, file, name_format="{}", folder_name=None, axes=None,
-    convert_to_8bit=False, intensity_range=None,
+    dtype=None, intensity_range=None,
 ):
     """Write one TIFF per time point, preserving dtype and pixels by default.
 
-    axes describes the decoded input TIFF, as in tif_reader_5D. Set
-    convert_to_8bit=True to clip to intensity_range, scale to 0–255 and
-    round to nearest with ties to even. Non-uint8 input requires bounds.
+    axes describes the decoded input TIFF, as in tif_reader_5D. Set dtype to
+    rescale from the full unsigned source range or from explicit intensity_range.
     """
-    intensity_range = _check_uint8_args(convert_to_8bit, intensity_range)
+    dtype, intensity_range = _check_dtype_args(dtype, intensity_range)
     source = path_data + file
     hyperstack, metadata = tif_reader_5D(source, axes=axes)
-    imagej = hyperstack.dtype in (np.uint8, np.uint16, np.int16, np.float32)
-    bounds = None
-    if convert_to_8bit:
-        bounds = _uint8_input_range(hyperstack.dtype, intensity_range)
-        if bounds is not None:
-            # Reject non-finite float input before creating any split TIFFs.
-            if hyperstack.dtype.kind == "f" and (
-                not np.isfinite(hyperstack.min()) or not np.isfinite(hyperstack.max())
-            ):
-                raise ValueError("Cannot convert non-finite TIFF pixels to uint8.")
-            converted = np.empty(hyperstack.shape[1:], dtype=np.uint8)
-            channels = range(hyperstack.shape[2])
-        imagej = True
+    bounds = _rescale_bounds(source, hyperstack.dtype, dtype, intensity_range)
+    output_dtype = hyperstack.dtype if dtype is None else dtype
+    imagej = output_dtype in (np.uint8, np.uint16, np.int16, np.float32)
+    if bounds is not None:
+        # Preserve early rejection of non-finite float pixels for rescaling.
+        if hyperstack.dtype.kind == "f" and (
+            not np.isfinite(hyperstack.min()) or not np.isfinite(hyperstack.max())
+        ):
+            raise ValueError("Cannot rescale non-finite TIFF pixels.")
+        converted = np.empty(hyperstack.shape[1:], dtype=output_dtype)
+        channels = range(hyperstack.shape[2])
+
     # The ImageJ writer can misinterpret a singleton X as a samples axis.
     if hyperstack.shape[-1] == 1 and hyperstack.shape[1:] != (1, 1, 1, 1):
         imagej = False
@@ -373,7 +485,7 @@ def separate_times_hyperstack(
             raise ValueError(f"{destination}: split output would overwrite the source TIFF.")
         stack = hyperstack[t]
         if bounds is not None:
-            _write_uint8_frame(stack, converted, channels, bounds)
+            _write_dtype_frame(stack, converted, channels, bounds)
             stack = converted
         tifffile.imwrite(
             destination,

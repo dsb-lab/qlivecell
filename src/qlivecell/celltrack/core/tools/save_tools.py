@@ -1,7 +1,6 @@
 import dataclasses
 import json
 import os
-import re
 
 import numpy as np
 from numba import njit
@@ -11,54 +10,11 @@ from .cell_tools import create_cell, outline_from_mask_nb
 from .ct_tools import (_apply_label_changes, _as_label_changes, _as_label_raster,
                        _check_label_changes, _check_label_destination, _check_label_raster,
                        compute_labels_stack)
-from .input_tools import (_check_uint8_args, _uint8_input_range,
-                          _write_uint8_frame, tif_reader_5D)
+from .input_tools import (_check_directory_frame, _check_dtype_args, _rescale_bounds,
+                          _write_dtype_frame, resolve_image_files, tif_reader_5D,
+                          validate_tiff_sequence)
 from .tools import correct_path
 from skimage.exposure import rescale_intensity
-
-
-def extract_integer_from_filename(file_name, file_format):
-    """
-    Extract an integer from a filename based on a given format string.
-
-    The format string should use `{}` to denote the position where the integer
-    appears in the filename. The function will replace `{}` with a regex pattern
-    to capture an integer and match the filename.
-
-    Args:
-        file_name (str): The name of the file from which to extract the integer.
-        file_format (str): The format string that specifies the position of the integer.
-                           It should contain `{}` where the integer appears in the filename.
-
-    Returns:
-        int or None: The extracted integer if found, otherwise None.
-
-    Examples:
-        >>> extract_integer_from_filename("123_no_tracking", "{}_no_tracking")
-        123
-
-        >>> extract_integer_from_filename("file_456_data", "file_{}_data")
-        456
-
-        >>> extract_integer_from_filename("version_789_release", "version_{}_release")
-        789
-
-        >>> extract_integer_from_filename("data_abc.csv", "data_{}_abc.csv")
-        None  # No integer to match
-
-        >>> extract_integer_from_filename("no_tracking_123", "{}_no_tracking")
-        None  # Format does not match the position of the integer
-    """
-    # Escape special regex characters in the format, except for {}
-    escaped_format = re.escape(file_format).replace(r"\{\}", r"(\d+)")
-    # Compile the regex
-    pattern = re.compile(escaped_format)
-    # Search for the pattern in the file name
-    match = pattern.search(file_name)
-    if match:
-        return int(match.group(1))  # Extract the captured integer
-    else:
-        return None
 
 
 class EnhancedJSONEncoder(json.JSONEncoder):
@@ -160,16 +116,17 @@ def save_cells_to_json(cells, CT_info, path=None):
 
 
 def save_labels_stack(
-    labels_stack, pthsave, times, filename=None, split_times=False, name_format="{}"
+    labels_stack, pthsave, times, filename=None, split_times=False
 ):
     labels_stack = _as_label_raster(labels_stack)
     if split_times:
         if not os.path.isdir(pthsave):
             os.mkdir(pthsave)
 
+        pthsave = correct_path(pthsave)
         for tid, t in enumerate(times):
             np.save(
-                correct_path(pthsave) + name_format.format(str(t)),
+                pthsave + f"{t}.npy",
                 labels_stack[tid],
                 allow_pickle=False,
             )
@@ -177,7 +134,7 @@ def save_labels_stack(
         if filename is None:
             filename = "labels"
         if not isinstance(filename, str):
-            filename = name_format.format(str(filename))
+            filename = str(filename)
 
         if len(labels_stack.shape) == 4:
             if labels_stack.shape[0] == 1:
@@ -196,13 +153,12 @@ def save_cells_to_labels_stack(
     path=None,
     filename=None,
     split_times=False,
-    name_format="{}",
     save_info=False,
 ):
     """save cell objects obtained with celltrack.py
 
-    Saves cells as `path`/cells.npy
-    Saves cell tracking info as `path`/info.json
+    Split rasters are written as `path/{t}.npy` for global time indices t.
+    The optional cell tracking information is written as `path/info.json`.
 
     Parameters
     ----------
@@ -225,7 +181,6 @@ def save_cells_to_labels_stack(
         times,
         filename=filename,
         split_times=split_times,
-        name_format=name_format,
     )
 
     if save_info:
@@ -403,67 +358,78 @@ def save_2Dtiff(path, filename, image, voxel_size, imagejformat="CYX"):
 
 def read_split_times(
     path_data, times, name_format="{}", extension=".tif", channels=None, axes=None,
-    convert_to_8bit=False, intensity_range=None,
+    dtype=None, intensity_range=None, image_files=None,
 ):
     """Read selected times from one TIFF or a directory with one TIFF per time.
 
     axes describes each decoded TIFF. By default, use identified TIFF axes
-    and preserve native pixels. Set convert_to_8bit=True to use a fixed
-    intensity_range for the selected pixels. Non-uint8 input requires bounds.
-    For a directory, the file sequence provides the time axis.
+    and preserve native pixels and dtype. Set dtype to rescale from the full
+    unsigned source range or from explicit intensity_range.
+    For a TIFF directory, times are positions in the numerically ordered
+    image_files list. If omitted, resolve that list from path_data.
+    Check selected frames before channel selection and stacking.
+    For label rasters, read {t}.npy for each global time index t.
     """
-    intensity_range = _check_uint8_args(convert_to_8bit, intensity_range)
-    if convert_to_8bit and extension == ".npy":
-        raise ValueError("uint8 conversion is only available for TIFF images.")
+    dtype, intensity_range = _check_dtype_args(dtype, intensity_range)
+    if extension == ".npy":
+        if dtype is not None:
+            raise ValueError("Image dtype conversion is only available for TIFF inputs.")
+        IMGS = []
+        path_data = correct_path(path_data)
+        for t in times:
+            path_to_file = path_data + f"{t}.npy"
+            IMG = np.load(path_to_file)
+            IMGS.append(_as_label_raster(IMG))
+        return np.array(IMGS)
 
-    IMGS = []
-    if extension in path_data:
+    if image_files is None:
+        image_files, _ = resolve_image_files(path_data, name_format)
+        if image_files is not None and dtype is not None and intensity_range is None:
+            validate_tiff_sequence(image_files, axes, dtype, intensity_range)
+    if image_files is None:
         IMGS, metadata = tif_reader_5D(path_data, axes=axes)
         if channels is None:
             channels = list(range(IMGS.shape[2]))
         times = list(times)
-        if convert_to_8bit:
+        bounds = _rescale_bounds(path_data, IMGS.dtype, dtype, intensity_range)
+        if bounds is not None:
             # Resolve selections without gathering a native-dtype image array.
             times = np.arange(IMGS.shape[0])[times]
             channels = np.arange(IMGS.shape[2])[channels,]
-            bounds = _uint8_input_range(IMGS.dtype, intensity_range)
             shape = (len(times), IMGS.shape[1], len(channels), *IMGS.shape[3:])
-            converted = np.empty(shape, dtype=np.uint8)
+            converted = np.empty(shape, dtype=dtype)
             for i, t in enumerate(times):
-                _write_uint8_frame(IMGS[t], converted[i], channels, bounds)
+                _write_dtype_frame(IMGS[t], converted[i], channels, bounds)
             return converted, metadata
         IMGS = IMGS[times]
         IMGS = IMGS[:, :, channels, :, :]
         return np.array(IMGS), metadata
 
-    if convert_to_8bit:
+    IMGS = []
+    reference = None
+    if dtype is not None:
         times = list(times)
     for i, t in enumerate(times):
-        path_to_file = correct_path(path_data) + name_format.format(t) + extension
-        if extension == ".tif":
-            IMG, metadata = tif_reader_5D(path_to_file, axes=axes)
-            if channels is None:
-                channels = list(range(IMG.shape[2]))
-            if convert_to_8bit:
-                if i == 0:
-                    channels = np.arange(IMG.shape[2])[channels,]
-                shape = (IMG.shape[1], len(channels), *IMG.shape[3:])
-                if i == 0:
-                    IMGS = np.empty((len(times), *shape), dtype=np.uint8)
-                if IMGS.shape[1:] != shape:
-                    raise ValueError("TIFF frames must have the same spatial dimensions.")
-                bounds = _uint8_input_range(IMG.dtype, intensity_range)
-                _write_uint8_frame(IMG[0], IMGS[i], channels, bounds)
-            else:
-                IMG = IMG[:, :, channels, :, :]
-                IMGS.append(IMG[0])
-            del IMG
-        elif extension == ".npy":
-            IMG = np.load(path_to_file)
-            IMGS.append(_as_label_raster(IMG))
-    if extension == ".npy":
-        return np.array(IMGS)
-    if convert_to_8bit:
+        if t < 0:
+            raise IndexError("Directory time indices must be nonnegative positions.")
+        path = image_files[t]
+        IMG, metadata = tif_reader_5D(path, axes=axes)
+        reference, bounds = _check_directory_frame(
+            path, IMG.shape, IMG.dtype, reference, dtype, intensity_range,
+        )
+        if channels is None:
+            channels = list(range(IMG.shape[2]))
+        if dtype is not None:
+            if i == 0:
+                channels = np.arange(IMG.shape[2])[channels,]
+                shape = (len(times), IMG.shape[1], len(channels), *IMG.shape[3:])
+                IMGS = np.empty(shape, dtype=dtype)
+            _write_dtype_frame(IMG[0], IMGS[i], channels, bounds)
+        else:
+            IMG = IMG[:, :, channels, :, :]
+            IMGS.append(IMG[0])
+        del IMG
+    if dtype is not None:
         return IMGS, metadata
     return np.array(IMGS), metadata
 
@@ -502,15 +468,14 @@ def read_split_vectors(
     return np.array(np.vstack(Vectors))
 
 
-def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, batch_args):
-    name_format = batch_args["name_format_save"]
+def substitute_labels(post_range_start, post_range_end, path_to_save, lcT):
     # Validate the full range before rewriting any files. Native rasters need only a header read.
     substitutions = []
     for postt in range(post_range_start, post_range_end):
         if not len(lcT[postt]):
             continue
         changes = _as_label_changes(lcT[postt])
-        path = path_to_save + name_format.format(postt) + ".npy"
+        path = path_to_save + f"{postt}.npy"
         _check_label_raster(np.load(path, mmap_mode="r"))
         substitutions.append((postt, path, changes))
 
@@ -523,7 +488,6 @@ def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, batch
             [postt],
             filename=postt,
             split_times=False,
-            name_format=name_format,
         )
 
 

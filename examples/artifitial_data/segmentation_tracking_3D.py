@@ -58,7 +58,6 @@ error_correction_args = {
 batch_args = {
     'batch_size':6,
     'name_format':"t{:04d}",
-    'name_format_save':"{}",
     'extension':".tif",
 }
 

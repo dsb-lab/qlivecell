@@ -112,7 +112,7 @@ def test_split_rejects_output_that_aliases_source(tmp_path, folder):
         (tmp_path / folder / movie.name).hardlink_to(movie)
     with pytest.raises(ValueError, match="overwrite the source"):
         separate_times_hyperstack(str(tmp_path) + "/", movie.name, folder_name=folder,
-                                  convert_to_8bit=True, intensity_range=(0, 1020))
+                                  dtype="uint8", intensity_range=(0, 1020))
     assert movie.read_bytes() == original
 
 

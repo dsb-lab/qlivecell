@@ -5,7 +5,7 @@ from numba.typed import List
 
 from ..dataclasses import LABEL_DTYPE, _check_cell_label_value
 from .ct_tools import _as_label_changes, _check_label_changes, nb_unique, numba_delete
-from .input_tools import _check_uint8_args, get_file_names, tif_reader_5D
+from .input_tools import _check_dtype_args
 
 
 def compute_batch_times(round, batch_size, batch_overlap, totalsize):
@@ -46,70 +46,6 @@ def compute_batch_times(round, batch_size, batch_overlap, totalsize):
     last = min(last, totalsize)
     return first, last
 
-import re
-from string import Formatter
-
-def extract_numbers(files, name_format):
-    pattern = ""
-    number_fields = 0
-    for literal, field, format_spec, conversion in Formatter().parse(name_format):
-        pattern += re.escape(literal)
-        if field is not None:
-            pattern += r"(\d+)"
-            number_fields += 1
-    if number_fields != 1:
-        raise ValueError("name_format must contain one time-point field")
-    pattern = re.compile(pattern)
-
-    return [
-        int(match.group(1))
-        for file in files
-        if (match := pattern.fullmatch(file))
-    ]
-
-def extract_total_times_from_files(path, name_format=None, extension=".tif", axes=None):
-    """
-    Extract the total number of time points from files in the specified path.
-
-    Parameters
-    ----------
-    path : str
-        The path to the directory containing the files or directly to a single tif file.
-    name_format : str or None
-        Filename pattern containing a numeric field, such as {} or t{:04d}.
-        If None, retain the existing path-only behavior and count files
-        containing the extension.
-    extension : str
-        Image extension, including the leading dot. Defaults to ".tif".
-    axes : str or None
-        Axis declaration for an individual decoded TIFF. Defaults to None.
-
-    Returns
-    -------
-    int
-        The total number of time points extracted from the files.
-
-    Notes
-    -----
-    A single image file is read using `tif_reader_5D` to determine its frame count.
-    For a directory, an explicit filename pattern counts matching files regardless
-    of their starting number. Path-only calls retain the existing extension count.
-    """
-    if extension in path:
-        stack, metadata = tif_reader_5D(path, axes=axes)
-        return stack.shape[0]
-    else:
-        files = get_file_names(path)
-        if name_format is None:
-            total_times = 0
-            for file in files:
-                if extension in file:
-                    total_times += 1
-        else:
-            numbers = extract_numbers(files, name_format+extension)
-            total_times = len(numbers)
-    return total_times
-
 
 def check_and_fill_batch_args(batch_args):
     """
@@ -137,13 +73,11 @@ def check_and_fill_batch_args(batch_args):
         - batch_size: 5
         - batch_overlap: 1
         - name_format: "{}"
-        - name_format_save: None
-        - extension: ".tif"
+        - extension: ".tif" (TIFF discovery recognizes .tif and .tiff)
         - axes: None (use identified TIFF axes). An explicit declaration
           describes the dimensions of each decoded TIFF.
-        - convert_to_8bit: False (keep the original dtype)
-        - intensity_range: None (finite increasing bounds required for
-          converting non-uint8 data)
+        - dtype: None (keep the original dtype)
+        - intensity_range: None (use the full unsigned source range if converting)
 
     If a batch argument is provided in the input dictionary, it will override the corresponding default value.
 
@@ -161,24 +95,18 @@ def check_and_fill_batch_args(batch_args):
         "batch_size": 5,
         "batch_overlap": 1,
         "name_format": "{}",
-        "name_format_save": "{}",
         "extension": ".tif",
         "axes": None,
-        "convert_to_8bit": False,
+        "dtype": None,
         "intensity_range": None,
     }
-    for sarg in batch_args.keys():
-        try:
-            new_batch_args[sarg] = batch_args[sarg]
-        except KeyError:
-            raise Exception("key %s is not a correct batch argument" % sarg)
+    for sarg in batch_args:
+        if sarg not in new_batch_args:
+            raise ValueError(f"Unknown batch argument {sarg!r}.")
+        new_batch_args[sarg] = batch_args[sarg]
 
-    if "name_format_save" not in batch_args.keys():
-        if "name_format" in batch_args.keys():
-            new_batch_args["name_format_save"] = batch_args["name_format"]
-
-    new_batch_args["intensity_range"] = _check_uint8_args(
-        new_batch_args["convert_to_8bit"], new_batch_args["intensity_range"]
+    new_batch_args["dtype"], new_batch_args["intensity_range"] = _check_dtype_args(
+        new_batch_args["dtype"], new_batch_args["intensity_range"]
     )
     if new_batch_args["batch_size"] <= new_batch_args["batch_overlap"]:
         raise Exception("batch size has to be bigger than batch overlap")

@@ -218,7 +218,7 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
         str(images), str(labels), channels=[0],
         segmentation_args={"compute_center_method": method},
         batch_args={"batch_size": batch_size, "batch_overlap": batch_overlap,
-                    "name_format": "t{:04d}", "name_format_save": "{}", "extension": ".tif"},
+                    "name_format": "t{:04d}", "extension": ".tif"},
         plot_args={"channels": [0], "plot_centers": [False, False],
                    "plot_stack_dims": (16, 16), "plot_layout": plot_layout, "wheel_motor": wheel_motor},
     )
