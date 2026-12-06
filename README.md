@@ -251,6 +251,66 @@ decoding images or writing segmentation rasters. The reader also checks
 decoded arrays before selecting channels or stacking them. Rescaling rejects
 non-finite values in the selected pixels.
 
+### Experiment calibration
+
+The tracker resolves one calibration from the TIFF headers when it is
+constructed. Read it in `cST.calibration`. It stays the same when the batch
+size, overlap, or loaded observations change.
+
+Supply a `calibration` dictionary when you know values that are missing from the
+TIFFs. Spatial sizes are in micrometres in `(Z, Y, X)` order. Time is in seconds.
+
+```python
+calibration = {"voxel_size_um": (1.5, None, None), "frame_interval_s": 300}
+cST = cellSegTrack("path/to/image_data", "path/to/output", calibration=calibration)
+
+# Use one elapsed time per observation, in dense source order, for irregular timing.
+calibration = {"elapsed_times_s": [0, 300, 610, 920]}
+```
+
+`None` leaves a value unspecified. Supply either `frame_interval_s` or
+`elapsed_times_s`. Sizes and intervals must be finite and positive. Elapsed
+times must be finite, nonnegative and strictly increasing. Manual values
+agreeing with TIFF metadata are accepted. Set `override_metadata=True` with
+the replacement value to override a disagreement and receive a warning.
+This override applies to valid values compared during experiment calibration.
+An individual TIFF with malformed calibration can still be rejected during
+metadata extraction.
+
+Directory TIFFs must agree on each known spatial dimension after unit
+conversion. A consistently declared value can supply that dimension for
+other files, with a warning. qlivecell combines complementary declarations
+before making any assumption. If exactly one lateral size is still missing,
+qlivecell warns and assumes it equals the known lateral size. Independently
+known X and Y sizes are preserved. Unknown Z or entirely unknown XY sizes
+stay unspecified.
+
+Reliable recorded observation times take precedence over nominal intervals.
+A single OME-TIFF can provide recorded plane times for each observation.
+For a directory, qlivecell uses a complete sequence of strictly increasing,
+timezone-qualified OME acquisition timestamps. With incomplete timestamps,
+a consistent declared interval can be used if the known timestamp gaps
+agree. Filenames, filesystem times and per-file relative plane offsets
+supply no elapsed timeline. ImageJ `finterval` describes the acquisition
+interval. ImageJ `fps` controls playback.
+
+`cST.calibration["elapsed_times_s"]` is relative to the first processed
+observation for both recorded and manual times. For example, observation
+times `[5, 35, 95, 125]` produce `[0, 30, 90, 120]` seconds. Changing the
+origin preserves the gaps. The calibration retains one effective frame
+interval or elapsed-time vector. Both are `None` when timing is unknown.
+
+At this stage, `cST.calibration` describes the experiment in memory.
+Segmentation, tracking, visualization and reopening still use the existing
+calibration settings and persistence. M2.5.3 will consolidate these paths
+and standardize terminology. Use `voxel_size` for the one authoritative ZYX
+representation in 2D and 3D, with `None` for unknown or inapplicable Z. Use
+`pixel_size` when referring specifically to the lateral dimensions derived
+from `voxel_size`. Prefer `frame_interval` and `elapsed_times` for temporal
+calibration and keep explicit unit suffixes in public parameters. The
+removal of obsolete names such as `xyresolution`, `zresolution` and
+`time_step` is part of M2.5.3. TIFF fields retain their format-specific names.
+
 ### Input dtype and intensity range
 
 Supply these settings in `batch_args` when constructing a tracker. The same
@@ -380,10 +440,12 @@ for persisting the selected operations, parameters, and execution order.
   cache management, manual corrections, deferred propagation and persistence
   before changing established batch schedules.
 - **M8 and M11** provide visualization of acquisition gaps and allow users to
-  identify and explicitly exclude unusable observations.
+  identify and explicitly exclude unusable observations. M8 also reviews
+  `printfancy`, logging, warnings and progress reporting.
 - **M10** defines explicit temporal selection, subsampling, and exclusion in
   the public API and integrates temporal input settings into the universal
-  configuration dictionary.
+  configuration dictionary. It will also incorporate the `calibration`
+  dictionary.
 
 Dense internal indices cover processed observations only. For example, valid
 acquisition indices 0, 1, 3, 4 and 6 could map to internal positions 0 through

@@ -6,6 +6,8 @@ import numpy as np
 from numba import njit
 from tifffile import TiffFile, TiffFileError
 
+from .tiff_calibration import extract_tiff_calibration
+
 
 _TIFF_SUFFIXES = (".tif", ".tiff")
 _TIFF_AXES = "TZCYX"
@@ -267,7 +269,7 @@ def _resolve_tiff_series(tif, path_to_file, axes):
     return series, axes
 
 
-def tif_reader_5D(path_to_file, axes=None):
+def tif_reader_5D(path_to_file, axes=None, *, read_calibration=False):
     """
     Parameters
     ----------
@@ -278,6 +280,8 @@ def tif_reader_5D(path_to_file, axes=None):
         which uses identified axes and rejects ambiguous dimensions.
         Use unique letters from "TZCYX", including Y and X. An explicit
         declaration must agree with the axes already identified by the file.
+    read_calibration : bool
+        Add normalized source calibration under metadata["calibration"].
 
     Returns
     -------
@@ -292,6 +296,9 @@ def tif_reader_5D(path_to_file, axes=None):
         series, axes = _resolve_tiff_series(tif, path_to_file, axes)
         imagej_metadata = tif.imagej_metadata
         tags = tif.pages[0].tags
+        if read_calibration:
+            shape = _normalized_tiff_shape(series.shape, axes)
+            calibration = _read_tiff_calibration(tif, series.kind, shape, path_to_file)
 
         hyperstack = tif.asarray(series=series)
         if hyperstack.shape != series.shape:
@@ -332,6 +339,8 @@ def tif_reader_5D(path_to_file, axes=None):
         imagej_metadata = {}
     imagej_metadata["voxel_size"] = [zres, xyres, xyres]
     imagej_metadata["ResolutionUnit"] = res_unit
+    if read_calibration:
+        imagej_metadata["calibration"] = calibration
     return hyperstack, imagej_metadata
 
 
@@ -398,33 +407,52 @@ def _check_directory_frame(path, shape, source_dtype, reference, dtype, intensit
     return reference, bounds
 
 
-def inspect_tiff_source(path, axes):
-    """Return the normalized shape, native dtype and effective decoded axis order."""
+def _normalized_tiff_shape(shape, axes):
+    return tuple(shape[axes.index(axis)] if axis in axes else 1 for axis in _TIFF_AXES)
+
+
+def _read_tiff_calibration(tif, kind, shape, path):
+    try:
+        return extract_tiff_calibration(tif, kind, shape)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+
+
+def inspect_tiff_source(path, axes, *, read_calibration=False):
+    """Return shape, native dtype and decoded axes, optionally followed by calibration."""
     try:
         with TiffFile(path) as tif:
             series, file_axes = _resolve_tiff_series(tif, path, axes)
-            shape = tuple(series.shape[file_axes.index(axis)] if axis in file_axes else 1
-                          for axis in _TIFF_AXES)
+            shape = _normalized_tiff_shape(series.shape, file_axes)
             source_dtype = series.dtype
             layout = "".join(axis for axis, length in zip(file_axes, series.shape) if length > 1)
+            if read_calibration:
+                calibration = _read_tiff_calibration(tif, series.kind, shape, path)
     except TiffFileError as exc:
         raise ValueError(f"{path}: could not read TIFF header: {exc}") from exc
     if source_dtype is None:
         raise ValueError(f"{path}: could not determine dtype from the TIFF header.")
+    if read_calibration:
+        return shape, source_dtype, layout, calibration
     return shape, source_dtype, layout
 
 
-def validate_tiff_sequence(image_files, axes, dtype, intensity_range):
+def validate_tiff_sequence(image_files, axes, dtype, intensity_range, *, read_calibration=False):
     """Check normalized shapes and dtypes from headers without decoding pixels."""
     reference = None
-    layouts, dtypes = [], []
+    layouts, dtypes, calibrations = [], [], []
     for path in image_files:
-        shape, source_dtype, layout = inspect_tiff_source(path, axes)
+        header = inspect_tiff_source(path, axes, read_calibration=read_calibration)
+        shape, source_dtype, layout = header[:3]
+        if read_calibration:
+            calibrations.append(header[3])
         reference, _ = _check_directory_frame(
             path, shape, source_dtype, reference, dtype, intensity_range,
         )
         layouts.append(layout)
         dtypes.append(source_dtype)
+    if read_calibration:
+        return reference[0], layouts, dtypes, calibrations
     return reference[0], layouts, dtypes
 
 

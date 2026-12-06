@@ -83,6 +83,7 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
 from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
                                   check_and_override_args,
                                   compute_labels_stack, compute_point_stack)
+from .core.tools.experiment_calibration import resolve_experiment_calibration
 from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_names,
                                      inspect_tiff_source, resolve_image_files,
                                      separate_times_hyperstack, tif_reader_5D,
@@ -144,6 +145,8 @@ class cellSegTrack(object):
         batch_args=None,
         channels=None,
         save_cells=True,
+        *,
+        calibration=None,
     ):
         segmentation_args = segmentation_args or {}
         concatenation3D_args = concatenation3D_args or {}
@@ -189,6 +192,7 @@ class cellSegTrack(object):
             error_correction_args,
             plot_args,
             batch_args,
+            calibration,
         )
         
         # list of cells used by the pickers
@@ -203,6 +207,7 @@ class cellSegTrack(object):
         error_correction_args,
         plot_args,
         batch_args,
+        calibration,
     ):
         # check and fill segmentation arguments
         check_segmentation_args(
@@ -236,19 +241,28 @@ class cellSegTrack(object):
         dtype = self._batch_args["dtype"]
         intensity_range = self._batch_args["intensity_range"]
         if self.image_files is None:
-            shape, source_dtype, layout = inspect_tiff_source(self.path_to_data, axes)
+            shape, source_dtype, layout, source_calibration = inspect_tiff_source(
+                self.path_to_data, axes, read_calibration=True,
+            )
+            source_calibrations = [source_calibration]
+            paths = [self.path_to_data]
             self.total_times = shape[0]
             self.source_indices = range(self.total_times)
             filenames = [os.path.basename(self.path_to_data)]
             source_indices = None
             layouts, dtypes = [layout], [source_dtype]
         else:
-            shape, layouts, dtypes = validate_tiff_sequence(
-                self.image_files, axes, dtype, intensity_range,
+            paths = self.image_files
+            shape, layouts, dtypes, source_calibrations = validate_tiff_sequence(
+                paths, axes, dtype, intensity_range, read_calibration=True,
             )
             self.total_times = len(self.image_files)
             filenames = [os.path.basename(path) for path in self.image_files]
             source_indices = self.source_indices
+
+        self.calibration = resolve_experiment_calibration(
+            paths, source_calibrations, calibration, self.total_times,
+        )
 
         bounds = _rescale_bounds(self.path_to_data, dtypes[0], dtype, intensity_range)
         rescale = None
