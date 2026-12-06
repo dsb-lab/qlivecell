@@ -84,6 +84,7 @@ class CTinfoJSONDecoder(json.JSONDecoder):
                 blocked_cells,
                 nactions,
                 args,
+                d.get("source"),
             )
         else:
             return d
@@ -116,7 +117,7 @@ def save_cells_to_json(cells, CT_info, path=None):
 
 
 def save_labels_stack(
-    labels_stack, pthsave, times, filename=None, split_times=False
+    labels_stack, pthsave, source_indices, filename=None, split_times=False
 ):
     labels_stack = _as_label_raster(labels_stack)
     if split_times:
@@ -124,9 +125,9 @@ def save_labels_stack(
             os.mkdir(pthsave)
 
         pthsave = correct_path(pthsave)
-        for tid, t in enumerate(times):
+        for tid, source_index in enumerate(source_indices):
             np.save(
-                pthsave + f"{t}.npy",
+                pthsave + f"{source_index}.npy",
                 labels_stack[tid],
                 allow_pickle=False,
             )
@@ -149,7 +150,7 @@ def save_labels_stack(
 def save_cells_to_labels_stack(
     cells,
     CT_info,
-    times,
+    source_indices,
     path=None,
     filename=None,
     split_times=False,
@@ -157,7 +158,7 @@ def save_cells_to_labels_stack(
 ):
     """save cell objects obtained with celltrack.py
 
-    Split rasters are written as `path/{t}.npy` for global time indices t.
+    Split rasters are named by source index in raster order.
     The optional cell tracking information is written as `path/info.json`.
 
     Parameters
@@ -171,14 +172,14 @@ def save_cells_to_labels_stack(
     pthsave = correct_path(path)
 
     labels_stack = np.zeros(
-        (len(times), CT_info.slices, CT_info.stack_dims[0], CT_info.stack_dims[1]),
+        (len(source_indices), CT_info.slices, CT_info.stack_dims[0], CT_info.stack_dims[1]),
         dtype=LABEL_DTYPE,
     )
     labels_stack = compute_labels_stack(labels_stack, cells)
     save_labels_stack(
         labels_stack,
         pthsave,
-        times,
+        source_indices,
         filename=filename,
         split_times=split_times,
     )
@@ -368,7 +369,7 @@ def read_split_times(
     For a TIFF directory, times are positions in the numerically ordered
     image_files list. If omitted, resolve that list from path_data.
     Check selected frames before channel selection and stacking.
-    For label rasters, read {t}.npy for each global time index t.
+    For label rasters, times supplies the source indices used in the .npy filenames.
     """
     dtype, intensity_range = _check_dtype_args(dtype, intensity_range)
     if extension == ".npy":
@@ -376,8 +377,8 @@ def read_split_times(
             raise ValueError("Image dtype conversion is only available for TIFF inputs.")
         IMGS = []
         path_data = correct_path(path_data)
-        for t in times:
-            path_to_file = path_data + f"{t}.npy"
+        for source_index in times:
+            path_to_file = path_data + f"{source_index}.npy"
             IMG = np.load(path_to_file)
             IMGS.append(_as_label_raster(IMG))
         return np.array(IMGS)
@@ -468,25 +469,26 @@ def read_split_vectors(
     return np.array(np.vstack(Vectors))
 
 
-def substitute_labels(post_range_start, post_range_end, path_to_save, lcT):
+def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, source_indices):
     # Validate the full range before rewriting any files. Native rasters need only a header read.
     substitutions = []
     for postt in range(post_range_start, post_range_end):
         if not len(lcT[postt]):
             continue
         changes = _as_label_changes(lcT[postt])
-        path = path_to_save + f"{postt}.npy"
+        source_index = source_indices[postt]
+        path = path_to_save + f"{source_index}.npy"
         _check_label_raster(np.load(path, mmap_mode="r"))
-        substitutions.append((postt, path, changes))
+        substitutions.append((source_index, path, changes))
 
-    for postt, path, changes in substitutions:
+    for source_index, path, changes in substitutions:
         labs_stack = np.load(path).astype(LABEL_DTYPE, copy=False)
         new_labs_stack = _apply_label_changes(labs_stack, labs_stack.copy(), changes)
         save_labels_stack(
             new_labs_stack,
             path_to_save,
-            [postt],
-            filename=postt,
+            [source_index],
+            filename=source_index,
             split_times=False,
         )
 

@@ -135,8 +135,8 @@ def test_resolved_paths_used_through_tracking_and_reopen(tmp_path, convert):
         assert tracker.batch_all_rounds_times == [[0, 1, 2], [2, 3, 4], [4]]
         assert list(tracker.source_indices) == [10, 11, 12, 13, 14]
         assert tracker.image_files == [str(source / name) for name in filenames]
-        for t, raster in enumerate(labels):
-            np.testing.assert_array_equal(np.load(results / f"{t}.npy"), raster)
+        for index, raster in zip(range(10, 15), labels):
+            np.testing.assert_array_equal(np.load(results / f"{index}.npy"), raster)
 
         tracker.load(batch_args={"batch_size": 4, "batch_overlap": 2})
         assert tracker.batch_all_rounds_times == [[0, 1, 2, 3], [2, 3, 4], [4]]

@@ -4,6 +4,7 @@ import pytest
 import tifffile
 
 from qlivecell import cellSegTrack
+from qlivecell.celltrack.core.tools.save_tools import save_CT_info
 from qlivecell.celltrack.core.tracking.tracking_tools import (
     _order_labels_t,
     replace_labels_in_place,
@@ -77,6 +78,7 @@ def test_load_preserves_masks_when_compacting_high_label(tmp_path):
         np.save(results / f"{t}.npy", np.array([0, 65535, 6], dtype=np.uint16)[frame])
 
     tracker = cellSegTrack(str(movie), str(results))
+    save_CT_info(tracker.CT_info, tracker.path_to_save)
     tracker.load(load_ct_info=False)
     assert sorted((cell.label, list(cell.times)) for cell in tracker.jitcells) == [
         (0, [0, 1, 2]), (1, [1, 2]),

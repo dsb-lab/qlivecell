@@ -11,6 +11,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 import qlivecell.config as cfg
+from qlivecell.celltrack.core.tools.save_tools import save_CT_info
 from qlivecell.celltrack.core.dataclasses import MAX_CELL_LABEL, construct_jitCell_from_Cell
 from qlivecell.celltrack.core.tools.cell_tools import (
     create_cell,
@@ -195,7 +196,7 @@ class TestCellDiscontinuities(unittest.TestCase):
 
 def make_tracker(work, method="weighted_centroid", present_times=None,
                  missing_plane=None, two_cells=False, total_times=5, batch_size=10,
-                 plot_layout=(1, 1), wheel_motor="regular", batch_overlap=1):
+                 plot_layout=(1, 1), wheel_motor="regular", batch_overlap=1, start_source=0):
     images = work / "images"
     labels = work / "labels"
     images.mkdir(parents=True)
@@ -211,9 +212,9 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
             segmentation[missing_plane[1], 3:7, 3:7] = 0
         if two_cells:
             segmentation[:, 9:13, 9:13] = 2
-        tifffile.imwrite(str(images / ("t{:04d}.tif".format(t))), raw, imagej=True,
+        tifffile.imwrite(str(images / ("t{:04d}.tif".format(start_source + t))), raw, imagej=True,
                          metadata={"axes": "ZCYX", "spacing": 2}, resolution=(2, 2))
-        np.save(labels / (str(t) + ".npy"), segmentation)
+        np.save(labels / f"{start_source + t}.npy", segmentation)
     obj = cellSegTrack(
         str(images), str(labels), channels=[0],
         segmentation_args={"compute_center_method": method},
@@ -222,6 +223,7 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
         plot_args={"channels": [0], "plot_centers": [False, False],
                    "plot_stack_dims": (16, 16), "plot_layout": plot_layout, "wheel_motor": wheel_motor},
     )
+    save_CT_info(obj.CT_info, obj.path_to_save)
     obj.load(load_ct_info=False)
     obj.plot(update_labels=False, block_plot=False)
     NavigationToolbar2(obj.PACP.fig.canvas)

@@ -24,7 +24,7 @@ def movie(frames):
 
 def assert_rasters(obj, expected):
     for t, raster in enumerate(expected):
-        actual = np.load(Path(obj.path_to_save) / f"{t}.npy")
+        actual = np.load(Path(obj.path_to_save) / f"{obj.source_indices[t]}.npy")
         assert actual.dtype == raster.dtype
         np.testing.assert_array_equal(actual, raster, err_msg=f"global time {t}")
 

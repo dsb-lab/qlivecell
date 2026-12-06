@@ -179,8 +179,8 @@ def test_compatible_headers_through_tracking_and_reopen(tmp_path, mode):
         assert opens - decodes == Counter(filenames)
         tracker.run()
         assert len(evaluated) == len(expected)
-        for t, raster in enumerate(labels):
-            np.testing.assert_array_equal(np.load(results / f"{t}.npy"), raster)
+        for index, raster in zip(range(10, 15), labels):
+            np.testing.assert_array_equal(np.load(results / f"{index}.npy"), raster)
 
         tracker.load(batch_args={"batch_size": 4, "batch_overlap": 2})
         for batch, times in ((1, [2, 3, 4]), (0, [0, 1, 2, 3]), (1, [2, 3, 4])):
@@ -199,7 +199,7 @@ def test_compatible_headers_through_tracking_and_reopen(tmp_path, mode):
     np.testing.assert_array_equal(reopened.hyperstack, expected[2:])
 
 
-def test_single_movie_uses_existing_decode_path(tmp_path):
+def test_single_movie_inspects_header_and_decodes_once(tmp_path):
     path = tmp_path / "movie.tiff"
     image = np.arange(480, dtype=np.uint16).reshape(5, 2, 1, 6, 8)
     tifffile.imwrite(path, image, photometric="minisblack", metadata={"axes": "TZCYX"})
@@ -218,10 +218,12 @@ def test_single_movie_uses_existing_decode_path(tmp_path):
     with patch.object(tifffile.TiffFile, "__init__", record_open), \
             patch.object(tifffile.TiffFile, "asarray", record_decode):
         tracker = cellSegTrack(str(path), str(tmp_path / "results"))
-        assert len(opens) == len(decodes) == 2
+        assert len(opens) == 2
+        assert len(decodes) == 1
         assert list(tracker.source_indices) == list(range(5))
         np.testing.assert_array_equal(tracker.hyperstack, image[:1])
         selected, _ = read_split_times(str(path), [4, 0, 4])
-        assert len(opens) == len(decodes) == 3
+        assert len(opens) == 3
+        assert len(decodes) == 2
     assert selected.dtype == image.dtype
     np.testing.assert_array_equal(selected, image[[4, 0, 4]])

@@ -44,8 +44,8 @@ def tracker(tmp_path, request):
 
     def load(frames, directory=tmp_path, **kwargs):
         obj = make_tracker(directory, total_times=len(frames), **kwargs)
-        for t, frame in enumerate(frames):
-            np.save(directory / "labels" / f"{t}.npy", frame)
+        for index, frame in zip(obj.source_indices, frames):
+            np.save(directory / "labels" / f"{index}.npy", frame)
         obj.init_batch()
         obj.update_label_attributes()
         return obj

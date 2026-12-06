@@ -1,4 +1,5 @@
 from pathlib import Path
+from shutil import copyfile
 import tempfile
 import unittest
 
@@ -7,6 +8,7 @@ from matplotlib.backend_bases import MouseEvent
 import tifffile
 
 from qlivecell import cellSegTrack
+from qlivecell.celltrack.core.tools.save_tools import save_CT_info
 from test_cell_discontinuities import make_tracker, observations, press
 
 
@@ -33,8 +35,12 @@ class TestTimeNavigation(unittest.TestCase):
                 movie = Path(directory) / "movie.tif"
                 tifffile.imwrite(str(movie), obj.hyperstack, imagej=True,
                                  metadata={"axes": "TZCYX", "spacing": 2}, resolution=(2, 2))
-                single = cellSegTrack(str(movie), obj.path_to_save, channels=[0],
+                results = Path(directory) / "single-labels"
+                single = cellSegTrack(str(movie), str(results), channels=[0],
                                       batch_args=obj._batch_args, plot_args=obj._plot_args)
+                for raster in Path(obj.path_to_save).glob("*.npy"):
+                    copyfile(raster, results / raster.name)
+                save_CT_info(single.CT_info, single.path_to_save)
                 single.load()
                 single.plot(update_labels=False, block_plot=False)
                 self.assertFalse(single.batch)

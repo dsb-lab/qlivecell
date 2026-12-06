@@ -3,7 +3,7 @@ import pytest
 import tifffile
 
 from qlivecell import cellSegTrack, separate_times_hyperstack
-from qlivecell.celltrack.core.tools.save_tools import read_split_times
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
 
 
 PIXELS = {
@@ -140,6 +140,7 @@ def test_split_movie_reloads_in_batches(tmp_path, dtype):
         assert tracker.total_times == 4
         np.testing.assert_array_equal(tracker.hyperstack, image[:1, :, 1:2])
         assert tracker.hyperstack.dtype == image.dtype
+        save_CT_info(tracker.CT_info, tracker.path_to_save)
         tracker.load(load_ct_info=False)
         tracker.set_batch(batch_number=1, plotting=False)
         assert tracker.batch_times_list_global == [2, 3]

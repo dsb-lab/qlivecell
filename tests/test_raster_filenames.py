@@ -11,17 +11,18 @@ from qlivecell.celltrack import celltrack
 from qlivecell.celltrack.core.tools.save_tools import save_CT_info, substitute_labels
 
 
-@pytest.mark.parametrize("name_format,start", [
-    ("{}", 0), ("{:04d}", 0), ("experiment_t{:04d}", 10), ("well7_t{}_ch2", 10), (None, 0),
+@pytest.mark.parametrize("name_format,start,total", [
+    ("{}", 0, 4), ("{:04d}", 0, 4), ("experiment_t{:04d}", 10, 3),
+    ("well7_t{}_ch2", 10, 4), ("{:04d}", 100, 4), ("{}_slice", 1037, 4), (None, 0, 4),
 ])
-def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start):
-    tracked = np.zeros((4, 1, 10, 21), dtype=np.uint16)
+def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start, total):
+    tracked = np.zeros((total, 1, 10, 21), dtype=np.uint16)
     for t in range(len(tracked)):
         tracked[t, :, 2:5, 2 + t:5 + t] = 1
         tracked[t, :, 5:8, 12 + t:15 + t] = 2
     images = (4 + 40 * tracked).astype(np.uint16)
     segmented = tracked.copy()
-    for t in (1, 3):
+    for t in range(1, total, 2):
         segmented[t][tracked[t] == 1] = 2
         segmented[t][tracked[t] == 2] = 1
     source_indices = list(range(start, start + len(tracked)))
@@ -53,7 +54,7 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
                                               "model": SimpleNamespace(eval=evaluate)})
     assert list(tracker.source_indices) == source_indices
     assert tracker.image_files == (None if name_format is None else [str(p) for p in inputs])
-    paths = [results / f"{t}.npy" for t in range(len(tracked))]
+    paths = [results / f"{index}.npy" for index in source_indices]
     with patch.object(os, "listdir", wraps=os.listdir) as listings, \
             patch.object(os, "scandir", wraps=os.scandir) as scans:
         tracker.cell_segmentation()
@@ -62,15 +63,18 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
         with patch.object(celltrack, "substitute_labels", wraps=celltrack.substitute_labels) as substitute:
             tracker.cell_tracking()
         changes = substitute.call_args.args[3]
-        assert [sorted(table.tolist()) for table in changes] == [[], [[0, 1], [1, 0]], [], [[0, 1], [1, 0]]]
+        expected_changes = [[[0, 1], [1, 0]] if t % 2 else [] for t in range(total)]
+        assert [sorted(table.tolist()) for table in changes] == expected_changes
         np.testing.assert_array_equal([np.load(path) for path in paths], tracked)
 
         tracker.load(load_ct_info=False, batch_args={"batch_size": 3, "batch_overlap": 2})
-        for batch, times in ((1, [1, 2, 3]), (0, [0, 1, 2]), (1, [1, 2, 3])):
+        next_times = list(range(1, total))
+        for batch, times in ((1, next_times), (0, [0, 1, 2]), (1, next_times)):
             tracker.set_batch(batch_number=batch, plotting=False)
             assert tracker.batch_times_list_global == times
+            local_times = list(range(len(times)))
             assert sorted((cell.label, list(cell.times)) for cell in tracker.jitcells) == [
-                (0, [0, 1, 2]), (1, [0, 1, 2]),
+                (0, local_times), (1, local_times),
             ]
             for cell in tracker.jitcells:
                 for t, masks in enumerate(cell.masks):
@@ -79,7 +83,7 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
         for listing in (listings, scans):
             assert all(str(call.args[0]).rstrip("/") != str(results)
                        for call in listing.call_args_list if call.args)
-    assert sorted(results.glob("*.npy")) == paths
+    assert set(results.glob("*.npy")) == set(paths)
     np.testing.assert_array_equal([np.load(path) for path in paths], tracked)
     assert [file.read_bytes() for file in inputs] == original_bytes
     reopened = cellSegTrack(str(source), str(results), batch_args=args)
@@ -89,8 +93,9 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
     ]
 
 
+@pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("missing", [None, 1, 3])
-def test_complete_raster_operations_use_only_expected_global_times(tmp_path, missing):
+def test_complete_raster_operations_use_only_expected_source_indices(tmp_path, missing, directory):
     source = tmp_path / "movie.tif"
     frames = np.zeros((4, 1, 8, 12), dtype=np.uint16)
     frames[:, :, 2:5, 2:5] = 1
@@ -98,15 +103,27 @@ def test_complete_raster_operations_use_only_expected_global_times(tmp_path, mis
     if missing == 3:
         frames[1, :, 2:5, 2:5] = 2
         frames[1, :, 2:5, 7:10] = 1
-    tifffile.imwrite(source, frames, photometric="minisblack", metadata={"axes": "TZYX"})
+    source_indices = list(range(10, 14)) if directory else list(range(4))
+    if directory:
+        source = tmp_path / "images"
+        source.mkdir()
+        for index, frame in zip(source_indices, frames):
+            tifffile.imwrite(source / f"{index:04d}.tif", frame, photometric="minisblack",
+                             metadata={"axes": "ZYX"})
+    else:
+        tifffile.imwrite(source, frames, photometric="minisblack", metadata={"axes": "TZYX"})
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results), batch_args={"batch_size": 3})
     for t, frame in enumerate(frames):
         if t != missing:
-            np.save(results / f"{t}.npy", frame)
+            np.save(results / f"{source_indices[t]}.npy", frame)
+    if directory:
+        for t in range(len(frames)):
+            (results / f"{t}.npy").write_bytes(b"not a raster for this source index")
     for name in ("notes.txt", "preview.tif", "0001.npy", "experiment_t0003.npy", "20.npy"):
         (results / name).write_bytes(b"not a raster for this movie")
     (results / "cache.npy").mkdir()
+    save_CT_info(tracker.CT_info, tracker.path_to_save)
     saved = {file: file.read_bytes() for file in results.iterdir() if file.is_file()}
 
     for action in (tracker.cell_tracking, lambda: tracker.load(load_ct_info=False)):
@@ -115,7 +132,7 @@ def test_complete_raster_operations_use_only_expected_global_times(tmp_path, mis
         else:
             with pytest.raises(FileNotFoundError) as error:
                 action()
-            assert error.value.filename == str(results / f"{missing}.npy")
+            assert error.value.filename == str(results / f"{source_indices[missing]}.npy")
         assert {file: file.read_bytes() for file in saved} == saved
     assert {file for file in results.iterdir() if file.suffix == ".npy" and file.is_file()} == {
         file for file in saved if file.suffix == ".npy"
@@ -123,16 +140,17 @@ def test_complete_raster_operations_use_only_expected_global_times(tmp_path, mis
 
 
 def test_deferred_substitution_requires_only_affected_rasters(tmp_path):
-    path = tmp_path / "2.npy"
+    path = tmp_path / "101.npy"
     np.save(path, np.array([[[0, 1, 2]]], dtype=np.uint16))
+    source_indices = [10, 22, 101]
     changes = [[], [[0, 1]], [[0, 1], [1, 0]]]
     saved = path.read_bytes()
     with pytest.raises(FileNotFoundError) as error:
-        substitute_labels(0, 3, str(tmp_path) + "/", changes)
-    assert error.value.filename == str(tmp_path / "1.npy")
+        substitute_labels(0, 3, str(tmp_path) + "/", changes, source_indices)
+    assert error.value.filename == str(tmp_path / "22.npy")
     assert path.read_bytes() == saved
     changes[1] = []
-    substitute_labels(0, 3, str(tmp_path) + "/", changes)
+    substitute_labels(0, 3, str(tmp_path) + "/", changes, source_indices)
     np.testing.assert_array_equal(np.load(path), [[[0, 2, 1]]])
     assert list(tmp_path.iterdir()) == [path]
 

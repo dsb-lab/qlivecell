@@ -83,9 +83,10 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
 from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
                                   check_and_override_args,
                                   compute_labels_stack, compute_point_stack)
-from .core.tools.input_tools import (get_file_name, get_file_names,
-                                     resolve_image_files, separate_times_hyperstack,
-                                     tif_reader_5D, validate_tiff_sequence)
+from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_names,
+                                     inspect_tiff_source, resolve_image_files,
+                                     separate_times_hyperstack, tif_reader_5D,
+                                     validate_tiff_sequence)
 from .core.tools.save_tools import (load_CT_info, read_split_times,
                                     save_3Dstack, save_4Dstack,
                                     save_4Dstack_labels,read_split_vectors,
@@ -231,17 +232,40 @@ class cellSegTrack(object):
         self.image_files, self.source_indices = resolve_image_files(
             self.path_to_data, self._batch_args["name_format"],
         )
+        axes = self._batch_args["axes"]
+        dtype = self._batch_args["dtype"]
+        intensity_range = self._batch_args["intensity_range"]
         if self.image_files is None:
-            self.total_times = tif_reader_5D(
-                self.path_to_data, axes=self._batch_args["axes"]
-            )[0].shape[0]
+            shape, source_dtype, layout = inspect_tiff_source(self.path_to_data, axes)
+            self.total_times = shape[0]
             self.source_indices = range(self.total_times)
+            filenames = [os.path.basename(self.path_to_data)]
+            source_indices = None
+            layouts, dtypes = [layout], [source_dtype]
         else:
-            validate_tiff_sequence(
-                self.image_files, self._batch_args["axes"],
-                self._batch_args["dtype"], self._batch_args["intensity_range"],
+            shape, layouts, dtypes = validate_tiff_sequence(
+                self.image_files, axes, dtype, intensity_range,
             )
             self.total_times = len(self.image_files)
+            filenames = [os.path.basename(path) for path in self.image_files]
+            source_indices = self.source_indices
+
+        bounds = _rescale_bounds(self.path_to_data, dtypes[0], dtype, intensity_range)
+        rescale = None
+        if bounds is not None:
+            # A full-range transform within the same unsigned dtype preserves every value.
+            if bounds != (0, np.iinfo(dtype).max) or any(native != dtype for native in dtypes):
+                rescale = {"dtype": dtype.name, "bounds": list(bounds)}
+        self._source = {
+            "files": filenames,
+            "source_indices": source_indices,
+            "channels": shape[2],
+            "axes": layouts[:1] if all(layout == layouts[0] for layout in layouts) else layouts,
+            "native_dtypes": [dtypes[0].name] if all(native == dtypes[0] for native in dtypes)
+                             else [native.name for native in dtypes],
+            "analysis_channel": int(self.channels_order[0]),
+            "rescale": rescale,
+        }
         self.batch = self.image_files is not None or self.total_times > self._batch_args["batch_size"]
 
         # Read the stacks
@@ -328,6 +352,7 @@ class cellSegTrack(object):
             list(self.blocked_cells),
             self.nactions,
             args,
+            self._source,
         )
         return CT_info
 
@@ -395,7 +420,7 @@ class cellSegTrack(object):
             # Load label array to extract unique labels
             labels = read_split_times(
                 self.path_to_save,
-                self.batch_times_list_global,
+                (self.source_indices[t] for t in self.batch_times_list_global),
                 extension=".npy",
             )
 
@@ -486,6 +511,7 @@ class cellSegTrack(object):
                 self.batch_times_list_global[-1] + 1,
                 self.path_to_save,
                 self.label_correspondance_T_subs,
+                self.source_indices,
             )
 
         # Reset label substitution for current batch
@@ -546,7 +572,7 @@ class cellSegTrack(object):
     def init_batch_cells(self):
         labels = read_split_times(
             self.path_to_save,
-            self.batch_times_list_global,
+            (self.source_indices[t] for t in self.batch_times_list_global),
             extension=".npy",
         )
 
@@ -589,8 +615,18 @@ class cellSegTrack(object):
         print("###############        LOADING AND INITIALIZING       ################")
         printfancy()
 
+        saved_info = load_CT_info(self.path_to_save)
+        if not isinstance(saved_info.source, dict):
+            raise ValueError("Saved results have no source association in info.json.")
+        if (saved_info.times != self.total_times or saved_info.slices != self.slices
+                or tuple(saved_info.stack_dims) != self.stack_dims):
+            raise ValueError("Source image dimensions do not match the saved results.")
+        for key, value in self._source.items():
+            if key not in saved_info.source or saved_info.source[key] != value:
+                raise ValueError(f"Source association mismatch for {key} in info.json.")
+
         if load_ct_info:
-            self.CT_info = load_CT_info(self.path_to_save)
+            self.CT_info = saved_info
             if len(self.CT_info.mito_cells) == 0:
                 mito_evs = List([List([List([0, 0]), List([0, 0]), List([0, 0])])])
                 _ = mito_evs.pop(0)
@@ -755,12 +791,13 @@ class cellSegTrack(object):
                 TLabels, Labels, Outlines, Masks, label_correspondance
             )
 
+            source_index = self.source_indices[t]
             save_cells_to_labels_stack(
                 self.jitcells,
                 self.CT_info,
-                List([t]),
+                [source_index],
                 path=self.path_to_save,
-                filename=t,
+                filename=source_index,
                 split_times=False,
                 save_info=False,
             )
@@ -772,6 +809,7 @@ class cellSegTrack(object):
         if not self.segment3D:
             printclear(n=1)
         
+        save_CT_info(self.CT_info, self.path_to_save)
         print("###############      ALL SEGMENTATIONS COMPLEATED     ################")
         printfancy("")
 
@@ -800,7 +838,7 @@ class cellSegTrack(object):
             if bnumber == 0:
                 labels = read_split_times(
                     self.path_to_save,
-                    times,
+                    (self.source_indices[t] for t in times),
                     extension=".npy",
                 )
                 label_correspondance_T.append(_as_label_changes([]))
@@ -809,7 +847,7 @@ class cellSegTrack(object):
                 labels[0] = labels[1]
                 labels[1] = read_split_times(
                     self.path_to_save,
-                    times[-1:],
+                    [self.source_indices[times[-1]]],
                     extension=".npy",
                 )[0]
 
@@ -859,6 +897,7 @@ class cellSegTrack(object):
 
         substitute_labels(
             0, len(label_correspondance_T), self.path_to_save, label_correspondance_T,
+            self.source_indices,
         )
 
     def init_cells_segmentation(
@@ -1136,7 +1175,7 @@ class cellSegTrack(object):
             save_cells_to_labels_stack(
                 self.jitcells,
                 self.CT_info,
-                self.batch_times_list_global,
+                [self.source_indices[t] for t in self.batch_times_list_global],
                 path=self.path_to_save,
                 filename=None,
                 split_times=True,
@@ -2842,6 +2881,7 @@ class cellSegTrack(object):
                 self.total_times,
                 self.path_to_save,
                 self.label_correspondance_T_subs,
+                self.source_indices,
             )
             self.label_correspondance_T_subs = List(
                 [np.empty((0, 2), dtype="uint16") for t in range(self.total_times)]

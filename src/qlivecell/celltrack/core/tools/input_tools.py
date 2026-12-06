@@ -398,23 +398,34 @@ def _check_directory_frame(path, shape, source_dtype, reference, dtype, intensit
     return reference, bounds
 
 
+def inspect_tiff_source(path, axes):
+    """Return the normalized shape, native dtype and effective decoded axis order."""
+    try:
+        with TiffFile(path) as tif:
+            series, file_axes = _resolve_tiff_series(tif, path, axes)
+            shape = tuple(series.shape[file_axes.index(axis)] if axis in file_axes else 1
+                          for axis in _TIFF_AXES)
+            source_dtype = series.dtype
+            layout = "".join(axis for axis, length in zip(file_axes, series.shape) if length > 1)
+    except TiffFileError as exc:
+        raise ValueError(f"{path}: could not read TIFF header: {exc}") from exc
+    if source_dtype is None:
+        raise ValueError(f"{path}: could not determine dtype from the TIFF header.")
+    return shape, source_dtype, layout
+
+
 def validate_tiff_sequence(image_files, axes, dtype, intensity_range):
     """Check normalized shapes and dtypes from headers without decoding pixels."""
     reference = None
+    layouts, dtypes = [], []
     for path in image_files:
-        try:
-            with TiffFile(path) as tif:
-                series, file_axes = _resolve_tiff_series(tif, path, axes)
-                shape = tuple(series.shape[file_axes.index(axis)] if axis in file_axes else 1
-                              for axis in _TIFF_AXES)
-                source_dtype = series.dtype
-        except TiffFileError as exc:
-            raise ValueError(f"{path}: could not read TIFF header: {exc}") from exc
-        if source_dtype is None:
-            raise ValueError(f"{path}: could not determine dtype from the TIFF header.")
+        shape, source_dtype, layout = inspect_tiff_source(path, axes)
         reference, _ = _check_directory_frame(
             path, shape, source_dtype, reference, dtype, intensity_range,
         )
+        layouts.append(layout)
+        dtypes.append(source_dtype)
+    return reference[0], layouts, dtypes
 
 
 @njit

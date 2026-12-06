@@ -36,7 +36,7 @@ def assert_effective_rasters(obj, expected):
     for time, frame in enumerate(expected):
         if time in obj.batch_times_list_global:
             continue
-        stored = np.load(Path(obj.path_to_save) / f"{time}.npy")
+        stored = np.load(Path(obj.path_to_save) / f"{obj.source_indices[time]}.npy")
         deferred = dict(obj.label_correspondance_T_subs[time].tolist())
         manual = dict(obj.label_correspondance_T[time].tolist())
         actual = stored.copy()
@@ -200,7 +200,7 @@ def test_leading_fragment_updates_a_filtered_selection(tracker):
 
 
 def test_boundaries_move_annotations_by_time_and_blocking_to_the_tail(tracker):
-    obj = tracker(movie([{0: 0}] * 6 + [{1: 1, 2: 2}] * 3), batch_size=3)
+    obj = tracker(movie([{0: 0}] * 6 + [{1: 1, 2: 2}] * 3), batch_size=3, start_source=100)
     mark_apoptosis(obj, 0, 1)
     obj.PACP.batch_scroll(1)
     mark_apoptosis(obj, 0, 3)
@@ -224,7 +224,7 @@ def test_boundaries_move_annotations_by_time_and_blocking_to_the_tail(tracker):
     expected = movie([{0: 0}] * 2 + [{}, {0: 1}, {}, {0: 2}] + [{1: 3, 2: 4}] * 3)
     reopened = close_and_reopen(obj, expected, ([[0, 1], [1, 3], [2, 5]], [[[2, 5], [3, 6], [4, 6]]]))
     assert list(reopened.blocked_cells) == [2]
-    names = {f"{t}.npy" for t in range(len(expected))}
+    names = {f"{index}.npy" for index in range(100, 109)}
     assert {file.name for file in Path(obj.path_to_save).glob("*.npy")} == names
     assert {file.name for file in Path(obj.path_to_backup).glob("*.npy")} == names
 

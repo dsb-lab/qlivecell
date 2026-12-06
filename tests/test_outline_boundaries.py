@@ -6,7 +6,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.tools.cell_tools import outline_from_mask_nb
-from qlivecell.celltrack.core.tools.save_tools import read_split_times
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
 from qlivecell.celltrack.core.tracking.tracking_tools import prepare_labels_stack_for_tracking
 from test_cell_discontinuities import press
 from test_join_cells import right_click
@@ -116,6 +116,7 @@ def test_reload_renders_full_boundary_with_identical_rasters_and_tracking_hulls(
     labels_before, hulls_before, _ = prepare_labels_stack_for_tracking(raster)
 
     tracker = cellSegTrack(str(movie), str(results))
+    save_CT_info(tracker.CT_info, tracker.path_to_save)
     tracker.load(load_ct_info=False)
     tracker.plot(block_plot=False)
     actions = tracker.PACP

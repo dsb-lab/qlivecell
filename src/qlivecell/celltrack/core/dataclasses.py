@@ -45,6 +45,7 @@ class cellSegTrack_info:
     blocked_cells: list
     nactions: int
     args: dict
+    source: dict = None
 
 
 @dataclass

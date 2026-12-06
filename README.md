@@ -164,21 +164,54 @@ positions. Set `batch_args={"name_format": "t{:04d}"}` to read names such as
 
 ### Internal raster filenames
 
-Choose the results directory when constructing `cellSegTrack`. qlivecell
-writes one internal label raster per dense global time index, starting at
-`0.npy`, alongside `info.json`. For example, `t0010.tif` through `t0012.tif`
-map to `0.npy` through `2.npy`, respectively. Source naming, padding, batch
-size and overlap have no effect on the internal filenames. `name_format`
-selects input TIFFs. The former `name_format_save` batch argument has been
-removed. Exported TIFFs, including TIFFs written by `separate_times_hyperstack()`,
-retain their own filename controls.
+Choose the results directory when constructing `cellSegTrack`. Each internal
+label raster is named `{source_index}.npy`, using the unpadded acquisition
+index. For example, `t0010.tif`, `t0011.tif`, and `t0012.tif` produce
+`10.npy`, `11.npy`, and `12.npy`. Tracking and annotations still use global
+positions 0, 1, and 2. A loaded batch uses its own positions starting at zero.
+For a single TIFF the source indices are positions on the normalized T axis,
+so its raster filenames start with `0.npy`.
 
 Segmentation can start in an empty results directory. Tracking and reopening
-read the expected rasters by global index and report the path of any missing
-raster. Files outside the expected set are ignored. Older results already
-using canonical filenames can be opened as before. Results saved with custom
-raster names require the software version that wrote those names. Use a
-separate results directory when generating a new canonical result set.
+access the expected rasters directly by source index. Missing raster errors
+include the source-index filename. Files outside the expected set are ignored.
+`name_format` selects input TIFFs. Exported TIFFs, including TIFFs written
+by `separate_times_hyperstack()`, retain their own filename controls.
+
+Use a separate results directory for each independently tracked experiment
+or temporal section. Each session has its own metadata and cell labels.
+
+### Source association on reopening
+
+Finishing segmentation stores a `source` record in `info.json`. For a
+TIFF directory, it records the ordered relative filenames and the acquisition
+index of each observation. For a single TIFF, it records the filename and
+uses positions on the normalized time axis. The saved frame count and Z, Y,
+and X dimensions are reused. The source record adds the channel count,
+resolved non-singleton axis order, native dtype, analysis channel, and
+any effective intensity scaling. A common axis order or dtype is stored once.
+
+When reopening, qlivecell compares the source record with the experiment
+supplied to the new tracker before reading or rewriting label rasters.
+`load(load_ct_info=False)` performs the same comparison and keeps the
+tracker's in-memory annotations. Batch size, overlap, and display settings
+can change. Moving intact inputs is supported when their relative filenames
+and interpretation are preserved. Equivalent filename patterns and axis
+or conversion settings are accepted when they resolve to the same association
+and effective interpretation. Supply input settings when constructing the
+tracker. Header information is captured at construction, so use stable input
+files for the duration of a tracker session.
+
+Original microscopy files are immutable inputs. qlivecell must never
+overwrite or modify them. Source association validation checks filenames,
+acquisition indices, structural compatibility, and effective image
+interpretation. Pixel content identity remains unverified. Researchers must
+preserve the original microscopy images and use them when reopening results.
+
+If `info.json` lacks a source record, `load()` rejects the result set.
+Use the earlier version to inspect those results, or rerun segmentation
+in a separate results directory. This keeps the original unverified association
+separate from newly produced results.
 
 ### TIFF input axes
 
@@ -300,15 +333,36 @@ dataclasses are currently unnecessary.
 
 `axes`, `dtype` (`None`, `"uint8"` or `"uint16"`) and `intensity_range`
 (`None` or `(low, high)`) belong to input configuration and are exposed
-through `batch_args` until the M10 public configuration redesign. Save the
-effective conversion settings alongside results so reopening the original TIFFs
-reproduces the same analysis input.
+through `batch_args` until the M10 public configuration redesign. The source
+record stores the effective image interpretation used for reopening checks.
+M10 will handle saving and restoring the complete analysis configuration.
+
+### M3 segmentation roadmap
+
+#### Image preprocessing
+
+Preprocessing is optional and applies only to segmentation. Users explicitly
+request it. Original microscopy files and the loaded reference hyperstack are
+read-only inputs to preprocessing. Process the smallest image volume required
+by the operation and segmentation model, then discard the preprocessed images
+after segmentation. When preprocessing is disabled, use the reference images
+directly wherever possible to avoid unnecessary copies.
+
+Reconstruct segmentation masks in native spatial geometry. Tracking,
+intensity-weighted centers, visualization, and manual corrections use the
+reference hyperstack. Reopening uses the saved masks and reference images
+without regenerating preprocessed images.
+
+M3 will investigate filtering, normalization, background subtraction,
+isotropization, and other relevant preprocessing operations. M10 will provide
+for persisting the selected operations, parameters, and execution order.
 
 ### Temporal input roadmap
 
 - **M2.4** establishes ordered source paths and original observation mapping,
   validates source compatibility, decouples result filenames from input names,
-  and verifies source association across saving and reopening.
+  and checks the recorded source association on reopening. Future temporal
+  selection can extend the ordered association to record selected observations.
 - **M2.5** investigates actual acquisition times, separates elapsed time from
   internal frame positions, and prepares calibration for nonconsecutive
   observations.
@@ -316,10 +370,9 @@ reproduces the same analysis input.
   elapsed-time displacement constraints, permitted gap lengths, and uncertainty.
   Missing acquisitions differ from valid frames with missing detections.
   Segmentation masks and biological observations must come from real observations.
-- **M5** preserves and validates the effective source mapping on reopening and
-  considers how recovery fits the future workflow for explicitly excluding
-  corrupted or unusable observations, including files with incompatible headers
-  or unreadable pixel payloads.
+- **M5** considers recovery and workflows for excluding corrupted or unusable
+  observations, including files with incompatible headers or unreadable pixel
+  payloads.
 - **M7** will review overlap-only terminal batches, observed in 7,110 of the
   13,950 configurations tested for M2.4.3.1. For nonempty experiments, evaluate
   `max(1, 1 + ceil((total_times - batch_size) / stride))`, where
