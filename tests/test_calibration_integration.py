@@ -3,6 +3,7 @@ import json
 import sys
 from types import SimpleNamespace
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -161,16 +162,44 @@ def test_isotropization_rejects_unsafe_sampling(shape, voxel_size, error):
     np.testing.assert_array_equal(stack.ravel(), np.arange(stack.size))
 
 
-def test_split_keeps_representable_spacing(tmp_path):
+@pytest.mark.parametrize("slices, voxel_size", [
+    (2, [1.50, .30, .20]),
+    (2, [1.50, .30, None]),
+    (2, [1.50, None, .20]),
+    (2, [None, .30, .20]),
+    (2, [None, None, None]),
+    (1, [1.50, .30, .20]),
+    (1, [None, .30, .20]),
+])
+def test_split_keeps_representable_spacing(tmp_path, slices, voxel_size):
     source = tmp_path / "source.ome.tif"
-    image = np.arange(2*2*6*8, dtype=np.uint16).reshape(2, 2, 6, 8)
+    image = np.arange(2*slices*6*8, dtype=np.uint16).reshape(2, slices, 6, 8)
+    fields = {}
+    for axis, size in zip("ZYX", voxel_size):
+        if size is not None:
+            fields[f"PhysicalSize{axis}"] = size * 1000
+            fields[f"PhysicalSize{axis}Unit"] = "nm"
     tifffile.imwrite(source, image, ome=True, photometric="minisblack",
-                     metadata={"axes": "TZYX", "PhysicalSizeZ": 1.5,
-                               "PhysicalSizeY": .30, "PhysicalSizeX": .20})
+                     metadata={"axes": "TZYX", **fields})
+    before = source.read_bytes()
     separate_times_hyperstack(str(tmp_path) + "/", source.name)
-    split, calibration = tif_reader_5D(tmp_path / "source.ome" / "1.tif")
+    output = tmp_path / "source.ome" / "1.ome.tif"
+    split, calibration = tif_reader_5D(output)
     np.testing.assert_array_equal(split, image[1:2, :, None])
-    assert calibration["voxel_size"] == pytest.approx([1.5, .30, .20])
+    assert split.dtype == image.dtype
+    expected = voxel_size if slices > 1 else [None, *voxel_size[1:]]
+    assert calibration["voxel_size"] == expected
+    with tifffile.TiffFile(output) as tif:
+        pixels = ElementTree.fromstring(tif.ome_metadata).find(".//{*}Pixels")
+        for axis, size in zip("ZYX", voxel_size):
+            field = f"PhysicalSize{axis}"
+            if size is None:
+                assert field not in pixels.attrib and f"{field}Unit" not in pixels.attrib
+            else:
+                assert float(pixels.attrib[field]) == size
+                assert pixels.attrib[f"{field}Unit"] == "µm"
+        assert not any(channel.get("Name") for channel in pixels.findall("{*}Channel"))
+    assert source.read_bytes() == before
 
 
 def test_training_export_preserves_selected_channel(tmp_path):

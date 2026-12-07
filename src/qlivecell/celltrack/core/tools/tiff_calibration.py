@@ -121,7 +121,14 @@ def _lateral_spacing(tags, kind, description, ome_pixels):
     return lateral
 
 
-def _ome_elapsed_times(pixels, shape):
+def _ome_time_fields(field, raw_value, unit, value_s):
+    # Older input files can use aliases outside the OME unit vocabulary.
+    if unit in ("µs", "ms", "s", "min", "h", "d"):
+        return {field: raw_value, f"{field}Unit": unit}
+    return {field: value_s, f"{field}Unit": "s"}
+
+
+def _ome_elapsed_times(pixels, shape, planes_by_time=None):
     times, slices, channels = shape[:3]
     elapsed = {}
     references = {}
@@ -130,7 +137,8 @@ def _ome_elapsed_times(pixels, shape):
         fields = plane.attrib
         if "DeltaT" not in fields:
             continue
-        scale = _unit_scale(fields.get("DeltaTUnit", "s"), _TIME_TO_S, "DeltaT")
+        unit = fields.get("DeltaTUnit", "s")
+        scale = _unit_scale(unit, _TIME_TO_S, "DeltaT")
         value = _physical_value(fields["DeltaT"], scale, "DeltaT", allow_zero=True)
         if value is None:
             continue
@@ -144,6 +152,10 @@ def _ome_elapsed_times(pixels, shape):
         if (z, c) in planes:
             raise ValueError("OME DeltaT has duplicate plane indices.")
         planes.add((z, c))
+        if planes_by_time is not None:
+            planes_by_time.setdefault(t, {})[z * channels + c] = _ome_time_fields(
+                "DeltaT", fields["DeltaT"], unit, value,
+            )
         if t not in elapsed:
             elapsed[t] = value
         elif not isclose(elapsed[t], value, rel_tol=0., abs_tol=1e-9):
@@ -163,26 +175,38 @@ def _ome_elapsed_times(pixels, shape):
     return elapsed
 
 
-def _acquisition_datetime(image):
+def _acquisition_datetime(image, preserve_precision=False):
     date = image.findtext("{*}AcquisitionDate")
     if date is None:
         return None
     date = date.strip()
     if date.endswith("Z"):
         date = date[:-1] + "+00:00"
+    # Parse arbitrary OME fractional precision even on older datetime versions.
+    fraction = re.search(r"\.([0-9]+)(?=[+-][0-9]{2}:[0-9]{2}$|$)", date)
+    if fraction is not None:
+        microseconds = fraction[1][:6].ljust(6, "0")
+        date = date[:fraction.start(1)] + microseconds + date[fraction.end(1):]
     try:
         value = datetime.fromisoformat(date)
     except ValueError:
         raise ValueError("Invalid OME AcquisitionDate.") from None
     if value.tzinfo is None:
         return None
-    return value.astimezone(timezone.utc).isoformat()
+    utc = value.astimezone(timezone.utc)
+    if preserve_precision and fraction is not None and fraction[1][6:].strip("0"):
+        seconds = utc.isoformat(timespec="seconds").removesuffix("+00:00")
+        return f"{seconds}.{fraction[1]}+00:00"
+    return utc.isoformat()
 
 
-def extract_tiff_calibration(tif, kind, shape):
-    """Read ZYX µm and timing in seconds from an already open TIFF."""
+def extract_tiff_calibration(tif, kind, shape, *, source_metadata=False):
+    """Read calibration, including singleton Z and OME channels for source export."""
     description = {}
     ome_pixels = {}
+    channel_names = []
+    planes_by_time = {} if source_metadata else None
+    interval_metadata = {}
     elapsed = date = interval = None
     if kind == "ome":
         images = ElementTree.fromstring(tif.ome_metadata).findall("{*}Image")
@@ -191,23 +215,35 @@ def extract_tiff_calibration(tif, kind, shape):
         image = images[0]
         pixels = image.find("{*}Pixels")
         ome_pixels = pixels.attrib
+        if source_metadata:
+            channel_names = [channel.get("Name") for channel in pixels.findall("{*}Channel")]
+            if not any(name is not None for name in channel_names):
+                channel_names = []
+            elif len(channel_names) != shape[2]:
+                raise ValueError("OME channel names do not match the number of decoded channels.")
         if "TimeIncrement" in ome_pixels:
-            scale = _unit_scale(ome_pixels.get("TimeIncrementUnit", "s"), _TIME_TO_S,
-                                "TimeIncrement")
+            unit = ome_pixels.get("TimeIncrementUnit", "s")
+            scale = _unit_scale(unit, _TIME_TO_S, "TimeIncrement")
             interval = _physical_value(ome_pixels["TimeIncrement"], scale, "TimeIncrement")
+            if source_metadata and interval is not None:
+                interval_metadata = _ome_time_fields(
+                    "TimeIncrement", ome_pixels["TimeIncrement"], unit, interval,
+                )
         # The experiment resolver decides between nominal and recorded times.
-        elapsed = _ome_elapsed_times(pixels, shape)
-        date = _acquisition_datetime(image)
+        elapsed = _ome_elapsed_times(pixels, shape, planes_by_time)
+        date = _acquisition_datetime(image, preserve_precision=source_metadata)
     elif kind == "imagej":
         description = tif.imagej_metadata
         if "finterval" in description:
             scale = _unit_scale(description.get("tunit", "sec"), _TIME_TO_S, "finterval")
             interval = _physical_value(description["finterval"], scale, "finterval")
+            if source_metadata and interval is not None:
+                interval_metadata = {"TimeIncrement": interval, "TimeIncrementUnit": "s"}
     elif kind == "shaped":
         description = tif.shaped_metadata[0]
 
     z_size = None
-    if shape[1] > 1:
+    if shape[1] > 1 or source_metadata:
         if "PhysicalSizeZ" in ome_pixels:
             scale = _unit_scale(ome_pixels.get("PhysicalSizeZUnit", "µm"),
                                 _LENGTH_TO_UM, "PhysicalSizeZ")
@@ -218,8 +254,21 @@ def extract_tiff_calibration(tif, kind, shape):
             z_size = _physical_value(description["spacing"], scale, "spacing")
 
     lateral = _lateral_spacing(tif.pages[0].tags, kind, description, ome_pixels)
-    return {"voxel_size": [z_size, *lateral], "time_interval_s": interval,
-            "elapsed_times_s": elapsed, "acquisition_datetime": date}
+    calibration = {"voxel_size": [z_size, *lateral], "time_interval_s": interval,
+                   "elapsed_times_s": elapsed, "acquisition_datetime": date}
+    if source_metadata:
+        calibration.update(channel_names=channel_names, planes_by_time=planes_by_time,
+                           interval_metadata=interval_metadata)
+    return calibration
+
+
+def _ome_spatial_metadata(voxel_size):
+    metadata = {}
+    for axis, size in zip("ZYX", voxel_size):
+        if size is not None:
+            metadata[f"PhysicalSize{axis}"] = size
+            metadata[f"PhysicalSize{axis}Unit"] = "µm"
+    return metadata
 
 
 def tiff_spatial_tags(voxel_size):

@@ -2,6 +2,14 @@ import numpy as np
 from qlivecell import agentsim2D, scale_cell_centers2D, create_sheet, check_or_create_dir
 import os
 from tifffile import imwrite
+from qlivecell.celltrack.core.tools.tiff_calibration import _ome_spatial_metadata
+
+path_cwd = os.path.dirname(os.path.abspath(__file__))
+path_to_save = path_cwd + "/data/AGM_2Dexample/"
+name_format = "t{:04d}.ome.tif"
+check_or_create_dir(path_to_save)
+if any(name.lower().endswith((".tif", ".tiff")) for name in os.listdir(path_to_save)):
+    raise FileExistsError(f"Choose an output directory without TIFFs. {path_to_save} already contains TIFFs.")
 
 model = dict(
     Nmax=50,
@@ -15,7 +23,7 @@ sel_frames = out["frames"][::500]      # list[dict], one per recorded step
 
 xdim = 400
 ydim = 400
-voxel_size=[1,1]
+voxel_size=[1,1] # [y, x]
 corrected_frames = scale_cell_centers2D(sel_frames, xdim=xdim, ydim=ydim, xborder_margin=0.1, yborder_margin=0.1)
 
 sheet=create_sheet(
@@ -26,21 +34,10 @@ sheet=create_sheet(
     voxel_size=voxel_size,
     radii_scale=15,
     blur_sigma=5)
-    
-path_cwd = os.path.dirname(os.path.abspath(__file__))
-path_to_save = path_cwd + "/data/AGM_2Dexample/"
-name_format = "t{:04d}.tif"
-check_or_create_dir(path_to_save)
 
+metadata = {"axes": "TCYX", **_ome_spatial_metadata((None, *voxel_size))}
 for t in range(len(sheet)):
     pth_save = path_to_save+name_format.format(t)
-    imwrite(
-        pth_save,
-        sheet[t:t+1],
-        imagej=True,
-        resolution=(1 / voxel_size[0], 1 / voxel_size[1]),
-        metadata={
-            "unit": "um",
-            "axes": "TCYX",
-        },
-    )
+    with open(pth_save, "xb") as output:
+        imwrite(output, sheet[t:t+1], ome=True, photometric="minisblack",
+                planarconfig="contig", extrasamples=(), metadata=metadata)

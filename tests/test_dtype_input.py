@@ -51,7 +51,7 @@ def test_dtype_conversion_matches_split_and_direct(tmp_path, source_dtype, targe
         assert converted.dtype == expected.dtype
     for t, file in enumerate(sorted((tmp_path / "converted").glob("*.tif"))):
         with tifffile.TiffFile(file) as tif:
-            assert tif.is_imagej
+            assert tif.series[0].kind == "ome"
             page = tif.pages[0]
             assert page.shape == image.shape[-2:]
             assert page.dtype == expected.dtype

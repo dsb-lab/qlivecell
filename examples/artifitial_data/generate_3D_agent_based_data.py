@@ -2,6 +2,14 @@ import numpy as np
 from qlivecell import agentsim3D, scale_cell_centers3D, create_volume, check_or_create_dir
 import os
 from tifffile import imwrite
+from qlivecell.celltrack.core.tools.tiff_calibration import _ome_spatial_metadata
+
+path_cwd = os.path.dirname(os.path.abspath(__file__))
+path_to_save = path_cwd + "/data/AGM_3Dexample/"
+name_format = "t{:04d}.ome.tif"
+check_or_create_dir(path_to_save)
+if any(name.lower().endswith((".tif", ".tiff")) for name in os.listdir(path_to_save)):
+    raise FileExistsError(f"Choose an output directory without TIFFs. {path_to_save} already contains TIFFs.")
 
 model = dict(
     Nmax=8,
@@ -39,22 +47,9 @@ volume=create_volume(
     radii_scale=7,
     blur_sigma=5)
 
-path_cwd = os.path.dirname(os.path.abspath(__file__))
-path_to_save = path_cwd + "/data/AGM_3Dexample/"
-name_format = "t{:04d}.tif"
-check_or_create_dir(path_to_save)
- 
+metadata = {"axes": "TZCYX", **_ome_spatial_metadata(voxel_size)}
 for t in range(len(volume)):
     pth_save = path_to_save+name_format.format(t)
-    imwrite(
-        pth_save,
-        volume[t:t+1],
-        imagej=True,
-        resolution=(1 / voxel_size[1], 1 / voxel_size[2]),
-        metadata={
-            "spacing": voxel_size[0],
-            "unit": "um",
-            "axes": "TZCYX",
-        },
-    )
-
+    with open(pth_save, "xb") as output:
+        imwrite(output, volume[t:t+1], ome=True, photometric="minisblack",
+                planarconfig="contig", extrasamples=(), metadata=metadata)

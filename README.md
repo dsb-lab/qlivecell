@@ -138,15 +138,21 @@ cST.run()
 `cellSegTrack` accepts a single TIFF containing the experiment or a directory
 with one TIFF per time point. In a directory, the file sequence supplies the
 movie's time axis. Each TIFF must represent a single time point.
+TIFFs must be self-contained. Linked OME-TIFF datasets that depend on
+other files for image data are rejected.
 
 The input path determines whether qlivecell opens a single file or discovers
-files in a directory. Both `.tif` and `.tiff` are recognized regardless of case.
+files in a directory. The extensions `.tif`, `.tiff`, `.ome.tif` and
+`.ome.tiff` are recognized regardless of case.
 For a directory, set `batch_args["name_format"]` to identify one numerical
 field in the filename stem. For example, `{}` matches numerical stems,
 `t{:04d}` matches names such as `t0010.tif`, and `well7_t{}_ch2` identifies
 the time field between fixed literals. The field matches digits, and qlivecell
 opens the actual filenames with their original padding. Subdirectories and
-filenames outside the pattern are skipped.
+filenames outside the pattern are skipped. The pattern `{}` matches both
+`10.tif` and `10.ome.tif`. An explicit suffix such as `{}.ome` still
+matches the literal filename stem. Two files that match the same
+numeric ID are rejected, including when their extensions differ.
 
 The original filename IDs must be unique and consecutive. They can start
 at any nonnegative integer. qlivecell sorts the paths numerically, so
@@ -448,10 +454,10 @@ from the saved calibration. No source declaration history is stored.
 Malformed calibration, obsolete fields and older results without both
 records are rejected before saved rasters are loaded.
 
-TIFF splitting and export write representable calibrated axes and omit
-unavailable spacing. When one lateral dimension is unavailable the TIFF
-writers omit the lateral tag pair. Preserving partial lateral metadata and
-recorded per-observation times in output files remains M2.6 work.
+The OME-TIFF splitter writes each known physical dimension independently
+from the source header. Reopening resolves experiment calibration separately.
+The OME-TIFF label exporter writes each known physical dimension from the
+effective experiment calibration.
 
 ### Input dtype and intensity range
 
@@ -500,11 +506,52 @@ TIFF storage. A single movie TIFF still decodes in full at its original dtype.
 Directory loading converts selected frames into the destination hyperstack,
 and splitting reuses an output frame buffer.
 
-The splitter uses ImageJ TIFF where the writer can preserve the pixels and
-page dimensions, and shaped TIFF otherwise. The current reader defaults
-Z spacing to 1 for shaped TIFF, including singleton-width splits from
-calibrated ImageJ inputs. Calibration and metadata preservation are tracked
-in M2.5 and M2.6.
+The splitter writes one OME-TIFF per observation, for example `0.ome.tif`.
+The default folder name removes the final TIFF suffix from the source
+filename, so `movie.ome.tif` writes to `movie.ome/`. Output preserves
+the source's known physical sizes and OME channel names.
+Native output supports `uint8`, `uint16`, `uint32`, `int8`, `int16`,
+`int32`, `float32` and `float64`. Other output dtypes are rejected
+before decoding.
+
+### Acquisition timing in split datasets
+
+Use `separate_times_hyperstack()` to split a movie, then select the resulting
+folder as the image input for `cellSegTrack`. Qlivecell reads the source timing
+automatically. For example, a 300-second nominal interval is written as OME
+`TimeIncrement` and recovered from the TIFF headers. Recorded plane times
+use OME `DeltaT` on their original Z plane and channel. Each split file has
+a local time index of zero.
+
+A timezone-qualified acquisition date can anchor recorded times when the
+first observation has `DeltaT=0` and the derived dates represent every
+time exactly. When independent TIFFs cannot recover the timeline, the
+splitter writes `qlivecell_dataset.json` alongside them. This can happen
+for both regularly spaced and irregular recorded observations. This manifest
+records three frames at 0, 300 and 610 seconds.
+
+```json
+{
+  "image_files": ["0.ome.tif", "1.ome.tif", "2.ome.tif"],
+  "elapsed_times_s": [0, 300, 610]
+}
+```
+
+Keep the manifest with the TIFFs. To move the experiment to another
+computer or folder, copy the complete split folder and keep the filenames.
+The manifest uses relative names in numeric observation order. Qlivecell
+checks those names and all times before decoding images. A damaged or
+incompatible manifest raises an error. If the manifest is missing, the
+folder can look like an ordinary TIFF directory and only its header timing
+can be recovered.
+
+Complete and partial reliable TIFF dates must agree with the manifest
+where they overlap. Recorded times take precedence over a nominal cadence.
+For a new experiment, an explicit manual timing override follows the usual
+`override_metadata=True` rules once the source metadata is consistent.
+Previously processed results still require compatible calibration. The
+manifest describes input images. The separate results `info.json` records
+the experiment's effective calibration.
 
 ### TIFF writing and export
 
@@ -514,17 +561,59 @@ Use `tifffile.imwrite()` for general-purpose TIFF writing. qlivecell provides
 and `generate_set()` to export training crops. `render_cells_to_tiff()` writes
 synthetic cell volumes.
 
-OME-TIFF is the preferred direction for future scientific exports, pending
-metadata and interoperability work. OME-Zarr is a future option for large
-datasets. The planned large-dataset guide will cover format selection, batch
+OME-TIFF is the scientific output format for split observations, label exports
+and synthetic datasets. OME-Zarr is a future option for large datasets. The planned large-dataset guide will cover format selection, batch
 sizes, memory, chunking and network storage.
+
+### Exporting segmentation and tracking labels
+
+Import the existing export function from `qlivecell.qlivecell`. Supply the
+complete set of cells you want to rasterize, with times expressed as zero-based
+global observation positions in the experiment. For a fully loaded experiment,
+the call below saves `labels.ome.tif` in the output directory.
+
+```python
+from qlivecell.qlivecell import save_4Dstack_labels
+
+save_4Dstack_labels(output_directory, "labels", cST.jitcells, cST.CT_info)
+```
+
+The exporter places the supplied masks on the full experiment grid from
+`CT_info`. Observations with no supplied cells remain background. In batch
+mode, `cST.jitcells` holds the current batch and uses batch-local times.
+Exporting that list with full-experiment information would place those cells
+at the corresponding early positions. Use the example only when the loaded
+cells cover the experiment, or provide cells already expressed in global
+positions. Export does not load other batches. Source filename numbers are
+separate from global observation positions.
+
+The output has native TZYX dimensions and unsigned 16-bit labels. Zero is
+background. Each cell's value is its tracking label plus one. The export
+includes known effective physical sizes and observation timing, including any
+approved manual calibration. Nominal intervals use OME `TimeIncrement`.
+Recorded times use OME `DeltaT` on Z=0, C=0 of each observation.
+
+Choose a new filename stem in an existing output directory. Existing files
+are protected from overwrite. The export allocates one dense label raster
+requiring `2 × T × Z × Y × X` bytes in addition to the cell objects already in
+memory. The writer automatically selects BigTIFF for sufficiently large
+uncompressed outputs. Multi-gigabyte interoperability remains to be verified.
+
+Use qlivecell, tifffile or Bio-Formats for numeric data. In Fiji, use the
+Bio-Formats Importer for OME axes and spacing. Read the OME metadata for exact
+irregular times, since Fiji's display can show a single average interval.
+TIFF export is for interchange. Qlivecell continues to use its NPY
+rasters and `info.json` for reopening and editing experiments.
 
 ## Examples
 
 The scripts under [examples/artifitial_data](examples/artifitial_data) generate
-synthetic 2D and 3D TIFF time series and run StarDist segmentation, tracking,
-and manual curation. Run the generator for the desired dimensionality before
-the matching tracking script.
+synthetic 2D and 3D OME-TIFF time series and run StarDist segmentation,
+tracking, and manual curation. Run the generator for the desired dimensionality
+before the matching tracking script. The generators require an output
+directory without TIFFs. To regenerate, choose a fresh directory and point
+the matching tracking script to it, with a separate results directory.
+Existing TIFF datasets remain usable as input.
 
 ---
 
@@ -624,6 +713,8 @@ for persisting the selected operations, parameters, and execution order.
 - **M8 and M11** provide visualization of acquisition gaps and allow users to
   identify and explicitly exclude unusable observations. M8 also reviews
   `printfancy`, logging, warnings and progress reporting.
+- **M9** may investigate linked multifile OME-TIFF as a separate input
+  layout, including how to verify that all referenced observations exist.
 - **M10** defines explicit temporal selection, subsampling, and exclusion in
   the public API and integrates temporal input settings into the universal
   configuration dictionary. It will also incorporate the `calibration`

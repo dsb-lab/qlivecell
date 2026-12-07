@@ -1,16 +1,21 @@
+from datetime import datetime, timedelta
+import json
 import os
 import re
 from string import Formatter
+from xml.etree import ElementTree
 
 import numpy as np
 from numba import njit
 from tifffile import TiffFile, TiffFileError
 
-from .tiff_calibration import extract_tiff_calibration, tiff_spatial_tags
+from .experiment_calibration import _DATASET_MANIFEST, _normalize_elapsed_times
+from .tiff_calibration import _ome_spatial_metadata, extract_tiff_calibration
 
 
 _TIFF_SUFFIXES = (".tif", ".tiff")
 _TIFF_AXES = "TZCYX"
+_OME_OUTPUT_DTYPES = ("uint8", "uint16", "uint32", "int8", "int16", "int32", "float32", "float64")
 
 
 def _time_filename_pattern(name_format):
@@ -49,6 +54,9 @@ def resolve_image_files(path_data, name_format="{}"):
             if suffix.lower() not in _TIFF_SUFFIXES:
                 continue
             match = pattern.fullmatch(stem)
+            # A supplied pattern can include a literal .ome suffix.
+            if match is None and stem.lower().endswith(".ome"):
+                match = pattern.fullmatch(stem[:-4])
             if match is not None and file.is_file():
                 entries.append((int(match.group(1)), file.path))
 
@@ -161,7 +169,47 @@ def get_file_name(
         return file
 
 
+def _check_ome_file_references(tif, path):
+    try:
+        root = ElementTree.fromstring(tif.ome_metadata)
+    except ElementTree.ParseError as exc:
+        raise ValueError(f"{path}: could not decode TIFF axis metadata.") from exc
+
+    companion = root.find("{*}BinaryOnly")
+    if companion is not None:
+        filename = companion.get("MetadataFile")
+        raise ValueError(f"{path}: external OME metadata ({filename!r}) is unsupported.")
+
+    local_uuid = root.get("UUID")
+    # Match the traversal and UUID identity used by tifffile during series discovery.
+    for image in root:
+        if not image.tag.endswith("Image"):
+            continue
+        for pixels in image:
+            if not pixels.tag.endswith("Pixels"):
+                continue
+            for data in pixels:
+                if not data.tag.endswith("TiffData"):
+                    continue
+                for reference in data:
+                    if not reference.tag.endswith("UUID"):
+                        continue
+                    filename = reference.get("FileName", "")
+                    if (local_uuid is None and reference.text is not None
+                            and filename.lower() == tif.filename.lower()):
+                        local_uuid = reference.text
+                    if reference.text is None or reference.text != local_uuid:
+                        dependency = filename or reference.text
+                        raise ValueError(
+                            f"{path}: linked multifile OME-TIFF is unsupported ({dependency!r}). "
+                            "Use a self-contained TIFF or a directory of independent TIFF observations."
+                        )
+                    break
+
+
 def _resolve_tiff_series(tif, path_to_file, axes):
+    if tif.is_ome:
+        _check_ome_file_references(tif, path_to_file)
     if len(tif.series) != 1:
         raise ValueError(f"{path_to_file}: expected one TIFF image series.")
     series = tif.series[0]
@@ -292,9 +340,9 @@ def _normalized_tiff_shape(shape, axes):
     return tuple(shape[axes.index(axis)] if axis in axes else 1 for axis in _TIFF_AXES)
 
 
-def _read_tiff_calibration(tif, kind, shape, path):
+def _read_tiff_calibration(tif, kind, shape, path, *, source_metadata=False):
     try:
-        return extract_tiff_calibration(tif, kind, shape)
+        return extract_tiff_calibration(tif, kind, shape, source_metadata=source_metadata)
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from exc
 
@@ -355,15 +403,43 @@ def _write_dtype_frame(frame, output, channels, bounds):
             _rescale_image(frame[:, channel], output[:, i], *bounds, maximum)
 
 
+def _split_acquisition_dates(calibration, times):
+    source_date = calibration["acquisition_datetime"]
+    elapsed = calibration["elapsed_times_s"]
+    if source_date is None:
+        return []
+    if times == 1 or not calibration["planes_by_time"]:
+        return [source_date]
+    if elapsed is None or elapsed[0] != 0:
+        return []
+
+    # DeltaT=0 establishes the anchor. datetime cannot add to a submicrosecond date.
+    if len(source_date.partition(".")[2].removesuffix("+00:00")) > 6:
+        return [source_date]
+    origin = datetime.fromisoformat(source_date)
+    dates = []
+    try:
+        for time in elapsed:
+            date = origin + timedelta(seconds=time)
+            if (date - origin).total_seconds() != time:
+                return [source_date]
+            dates.append(date.isoformat())
+    except OverflowError:
+        return [source_date]
+    return dates
+
+
 def separate_times_hyperstack(
     path_data, file, name_format="{}", folder_name=None, axes=None,
     dtype=None, intensity_range=None,
 ):
-    """Write one TIFF per time point, preserving dtype and pixels by default.
+    """Write one OME-TIFF per time point, preserving dtype and pixels by default.
 
     axes describes the decoded input TIFF, as in tif_reader_5D. Set dtype to
     rescale from the full unsigned source range or from explicit intensity_range.
-    The destination defaults to the complete source stem and must contain no TIFFs.
+    The destination defaults to the complete source stem and must contain no
+    TIFFs or dataset manifest. Relative timelines are associated with the split
+    filenames when TIFF headers alone cannot reconstruct the observation times.
     """
     dtype, intensity_range = _check_dtype_args(dtype, intensity_range)
     source = path_data + file
@@ -371,10 +447,13 @@ def separate_times_hyperstack(
     if folder_name is None:
         folder_name = os.path.splitext(file)[0]
     path_data_file = "{}{}".format(path_data, folder_name)
+    manifest_path = os.path.join(path_data_file, _DATASET_MANIFEST)
 
     if os.path.isdir(path_data_file):
         with os.scandir(path_data_file) as entries:
             for entry in entries:
+                if entry.name == _DATASET_MANIFEST:
+                    raise FileExistsError(f"{manifest_path}: split directory already contains a dataset manifest.")
                 if os.path.splitext(entry.name)[1].lower() not in _TIFF_SUFFIXES:
                     continue
                 if entry.is_file() and os.path.samefile(entry.path, source):
@@ -393,12 +472,18 @@ def separate_times_hyperstack(
             if (os.path.basename(stem) != stem or "\0" in stem
                     or match is None or int(match.group(1)) != t):
                 raise ValueError(f"name_format {name_format!r} produced an invalid name {stem!r} for time {t}.")
-            names.append(stem + ".tif")
-        calibration = _read_tiff_calibration(tif, series.kind, shape, source)
+            names.append(stem + ".ome.tif")
+        output_dtype = series.dtype if dtype is None else dtype
+        if output_dtype.name not in _OME_OUTPUT_DTYPES:
+            raise ValueError(f"{source}: unsupported OME-TIFF output dtype {output_dtype}.")
+        bounds = _rescale_bounds(source, series.dtype, dtype, intensity_range)
+        calibration = _read_tiff_calibration(tif, series.kind, shape, source, source_metadata=True)
+        dates = _split_acquisition_dates(calibration, shape[0])
+        elapsed = calibration["elapsed_times_s"]
+        manifest = None
+        if elapsed is not None and len(elapsed) > 1 and len(dates) != len(elapsed):
+            manifest = {"image_files": names, "elapsed_times_s": _normalize_elapsed_times(elapsed)}
         hyperstack = _decode_tiff_5D(tif, series, file_axes, source)
-    bounds = _rescale_bounds(source, hyperstack.dtype, dtype, intensity_range)
-    output_dtype = hyperstack.dtype if dtype is None else dtype
-    imagej = output_dtype in (np.uint8, np.uint16, np.int16, np.float32)
     if bounds is not None:
         # Preserve early rejection of non-finite float pixels for rescaling.
         if hyperstack.dtype.kind == "f" and (
@@ -408,17 +493,25 @@ def separate_times_hyperstack(
         converted = np.empty(hyperstack.shape[1:], dtype=output_dtype)
         channels = range(hyperstack.shape[2])
 
-    # The ImageJ writer can misinterpret a singleton X as a samples axis.
-    if hyperstack.shape[-1] == 1 and hyperstack.shape[1:] != (1, 1, 1, 1):
-        imagej = False
-
     if not os.path.isdir(path_data_file):
         os.mkdir(path_data_file)
 
-    tags, metadata = tiff_spatial_tags(calibration["voxel_size"])
-    metadata["axes"] = "ZCYX"
+    metadata = {"axes": "ZCYX", **calibration["interval_metadata"]}
+    metadata.update(_ome_spatial_metadata(calibration["voxel_size"]))
+    if calibration["channel_names"]:
+        metadata["Channel"] = [{"Name": name} if name is not None else {}
+                               for name in calibration["channel_names"]]
 
     for t, name in enumerate(names):
+        frame_metadata = metadata.copy()
+        if t < len(dates):
+            frame_metadata["AcquisitionDate"] = dates[t]
+        recorded_planes = calibration["planes_by_time"].get(t)
+        if recorded_planes:
+            planes = [{}] * (shape[1] * shape[2])
+            for index, fields in recorded_planes.items():
+                planes[index] = fields
+            frame_metadata["Plane"] = planes
         stack = hyperstack[t]
         if bounds is not None:
             _write_dtype_frame(stack, converted, channels, bounds)
@@ -427,12 +520,15 @@ def separate_times_hyperstack(
             tifffile.imwrite(
                 output,
                 stack,
-                imagej=imagej,
-                ome=False,
+                ome=True,
                 photometric="minisblack",
                 # Keep singleton-width grayscale pages in their native YX shape.
                 planarconfig="contig",
                 extrasamples=(),
-                metadata=metadata,
-                **tags,
+                metadata=frame_metadata,
             )
+
+    if manifest is not None:
+        with open(manifest_path, "x", encoding="utf-8") as output:
+            json.dump(manifest, output, indent=2)
+            output.write("\n")

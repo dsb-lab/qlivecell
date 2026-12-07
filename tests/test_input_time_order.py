@@ -25,6 +25,10 @@ def write_frames(directory, names, images):
     (["t0010.tif", "t11.tif", "t0012.tif"], "t{:04d}", [10, 11, 12]),
     (["raw010.TiF", "raw011.tiff", "raw012.TIFF"], "raw{:03d}", [10, 11, 12]),
     (["0_slice.tif", "1_slice.TIFF", "2_slice.tiff"], "{}_slice", [0, 1, 2]),
+    (["10.ome.tif", "11.ome.tiff", "12.OME.TIFF"], "{}", [10, 11, 12]),
+    (["well7_t0010_ch2.ome.tif", "well7_t11_ch2.TIFF", "well7_t0012_ch2.OME.tiff"],
+     "well7_t{:04d}_ch2", [10, 11, 12]),
+    (["raw010.ome.tif", "raw011.ome.tiff", "raw012.ome.ome.TIFF"], "raw{:03d}.ome", [10, 11, 12]),
     (["well7_t10_ch2.tif", "well7_t11_ch2.tiff", "well7_t12_ch2.TIF"],
      "well7_t{}_ch2", [10, 11, 12]),
 ])
@@ -53,8 +57,9 @@ def test_directory_suffix_in_path_and_unrelated_entries(tmp_path):
     images = np.arange(90, dtype=np.uint16).reshape(3, 1, 1, 5, 6)
     write_frames(source, names, images)
     (source / "3.tif").mkdir()
+    (source / "3.ome.tif").mkdir()
     (source / "notes.txt").write_text("unrelated")
-    (source / "reference.tif").write_bytes(b"unrelated TIFF stem")
+    (source / "reference.ome.tif").write_bytes(b"unrelated TIFF stem")
     (source / "4.tif.bak").write_bytes(b"unrelated suffix")
 
     tracker = cellSegTrack(str(source), str(tmp_path / "results"))
@@ -66,6 +71,9 @@ def test_directory_suffix_in_path_and_unrelated_entries(tmp_path):
 
 @pytest.mark.parametrize("names, message", [
     (["0.tif", "00.tiff"], "Duplicate TIFF identifier 0"),
+    (["0.ome.TIFF", "00.tif"], "Duplicate TIFF identifier 0"),
+    (["0.ome.tif", "00.OME.tiff"], "Duplicate TIFF identifier 0"),
+    (["10.ome.tif", "12.TIFF"], "Found 10 followed by 12"),
     (["0.tif", "1.tif", "3.tif"], "Found 1 followed by 3"),
     (["10.tif", "20.tiff", "30.TIF"], "Found 10 followed by 20"),
     (["alpha.tif", "beta.tiff"], "no TIFF files match"),
@@ -82,7 +90,7 @@ def test_invalid_file_sequences_fail_before_decoding(tmp_path, names, message):
     assert not list(results.glob("*.npy"))
 
 
-@pytest.mark.parametrize("extension", [".tif", ".tiff", ".TIF", ".TiFf"])
+@pytest.mark.parametrize("extension", [".tif", ".tiff", ".TIF", ".TiFf", ".ome.tif", ".OME.TiFf"])
 def test_single_tiff_keeps_positions_on_normalized_time_axis(tmp_path, extension):
     movie = tmp_path / ("movie" + extension)
     images = np.arange(720, dtype=np.uint16).reshape(6, 1, 2, 5, 12)

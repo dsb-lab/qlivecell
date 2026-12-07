@@ -1,12 +1,16 @@
 from datetime import datetime
+import json
 from math import isclose, isfinite
 from numbers import Real
-from os.path import basename
+from os.path import basename, join, lexists
 
 import numpy as np
 
 from .tiff_calibration import _physical_value
 from .tools import printfancy
+
+
+_DATASET_MANIFEST = "qlivecell_dataset.json"
 
 
 def _normalize_elapsed_times(elapsed):
@@ -79,6 +83,30 @@ def normalize_manual_calibration(calibration, total_times, *, saved=False):
     if override and settings:
         settings["override_metadata"] = True
     return settings
+
+
+def read_dataset_elapsed_times(folder, filenames):
+    path = join(folder, _DATASET_MANIFEST)
+    if not lexists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as file:
+            fields = json.load(file, object_pairs_hook=tuple)
+        if (not isinstance(fields, tuple) or len(fields) != 2
+                or {key for key, _ in fields} != {"image_files", "elapsed_times_s"}):
+            raise ValueError("Expected one image_files and one elapsed_times_s field.")
+        manifest = dict(fields)
+        if manifest["image_files"] != filenames:
+            raise ValueError("image_files must match the discovered TIFF filenames in order.")
+        elapsed = manifest["elapsed_times_s"]
+        if not isinstance(elapsed, list) or len(elapsed) != len(filenames):
+            raise ValueError("elapsed_times_s must contain one value per observation.")
+        elapsed = [_manual_value(value, "elapsed_times_s", allow_zero=True) for value in elapsed]
+        if elapsed[0] != 0:
+            raise ValueError("elapsed_times_s must start at zero.")
+        return _normalize_elapsed_times(elapsed)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
 
 
 def check_calibration_matches(calibration, saved, *, partial=False):
@@ -202,18 +230,28 @@ def _nominal_conflict(names, headers, elapsed):
     return None
 
 
-def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, notes):
+def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, notes, manifest_elapsed):
     explicit = headers[0]["elapsed_times_s"] if len(names) == 1 else None
     known = []
     if len(names) > 1:
         known, conflict = _timestamps(names, headers, notes)
         if conflict is not None:
+            if manifest_elapsed is not None:
+                raise ValueError(f"{_DATASET_MANIFEST} conflicts with TIFF timing. {conflict}")
             if override and (manual_interval is not None or manual_elapsed is not None):
                 notes.append(f"Manual timing overrides TIFF metadata. {conflict}")
                 return manual_interval, manual_elapsed
             raise ValueError(conflict)
-        if len(known) == len(names):
+        if len(known) == len(names) and manifest_elapsed is None:
             explicit = [time for _, time in known]
+
+    if manifest_elapsed is not None:
+        if known:
+            start = manifest_elapsed[known[0][0]]
+            for t, time in known:
+                if not isclose(manifest_elapsed[t] - start, time, rel_tol=0., abs_tol=1e-6):
+                    raise ValueError(f"{_DATASET_MANIFEST} conflicts with AcquisitionDate in {names[t]}.")
+        explicit = manifest_elapsed
 
     if ((explicit is not None and len(explicit) == 1)
             or (manual_elapsed is not None and len(manual_elapsed) == 1)):
@@ -225,8 +263,11 @@ def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, n
         return None, [0.]
 
     if explicit is not None:
-        explicit = _normalize_elapsed_times(explicit)
-        source = names[0] if len(names) == 1 else f"{names[0]} through {names[-1]}"
+        if manifest_elapsed is None:
+            explicit = _normalize_elapsed_times(explicit)
+            source = names[0] if len(names) == 1 else f"{names[0]} through {names[-1]}"
+        else:
+            source = _DATASET_MANIFEST
         if manual_elapsed is not None and any(
             not isclose(manual, recorded, rel_tol=0., abs_tol=1e-6)
             for manual, recorded in zip(manual_elapsed, explicit)
@@ -283,7 +324,7 @@ def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, n
     return interval, manual_elapsed
 
 
-def resolve_experiment_calibration(paths, headers, manual_calibration):
+def resolve_experiment_calibration(paths, headers, manual_calibration, *, manifest_elapsed=None):
     manual_voxel = manual_calibration.get("voxel_size_um", [None, None, None])
     interval = manual_calibration.get("time_interval_s")
     elapsed = manual_calibration.get("elapsed_times_s")
@@ -301,7 +342,7 @@ def resolve_experiment_calibration(paths, headers, manual_calibration):
         voxel_size[missing] = voxel_size[known]
         notes.append(f"{'ZYX'[missing]} spacing is missing. Assuming it equals {'ZYX'[known]}. "
                      f"Resulting voxel_size_um (ZYX) = {voxel_size}.")
-    interval, elapsed = _resolve_timing(names, headers, interval, elapsed, override, notes)
+    interval, elapsed = _resolve_timing(names, headers, interval, elapsed, override, notes, manifest_elapsed)
     for note in notes:
         printfancy(f"Calibration warning. {note}")
     return {"voxel_size_um": voxel_size, "time_interval_s": interval, "elapsed_times_s": elapsed}

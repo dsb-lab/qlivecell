@@ -84,7 +84,8 @@ def render_cells_to_tiff(
 ):
     """
     Rasterize spheres (anisotropic ellipsoids) at given centers/radii into a TZCYX stack,
-    blur anisotropically (per voxel size), normalize to uint8, and save as an ImageJ TIFF.
+    blur anisotropically (per voxel size), normalize to uint8, and save as OME-TIFF.
+    Supply a new .ome.tif output path and known voxel sizes in ZYX order.
 
     positions:
       - dict for a single frame: {'x','y','z','r','Ncells'}
@@ -98,6 +99,18 @@ def render_cells_to_tiff(
     import numpy as np
     from scipy.ndimage import gaussian_filter
     from tifffile import imwrite
+
+    from ..tools.tiff_calibration import _ome_spatial_metadata
+
+    out_path = os.fspath(out_path)
+    if not out_path.lower().endswith(".ome.tif"):
+        raise ValueError("Synthetic OME-TIFF output must end in .ome.tif.")
+    if os.path.lexists(out_path):
+        raise FileExistsError(out_path)
+    if len(voxel_size) != 3 or any(
+        size is None or not np.isfinite(size) or size <= 0 for size in voxel_size
+    ):
+        raise ValueError("Rendering requires three known, positive voxel sizes in ZYX order.")
 
     # -------- helpers (scoped here to keep function self-contained) --------
     def reflect_in_box(pos, low, high):
@@ -215,17 +228,9 @@ def render_cells_to_tiff(
     v /= vmax
     v_uint8 = (v * 255).astype(np.uint8)
 
-    # write ImageJ-compatible TZCYX
+    metadata = {"axes": "TZCYX", **_ome_spatial_metadata(voxel_size)}
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    imwrite(
-        out_path,
-        v_uint8,
-        imagej=True,
-        resolution=(1.0 / voxel_size[1], 1.0 / voxel_size[2]),  # pixels per µm in Y, X
-        metadata={
-            "spacing": float(voxel_size[0]),  # Z spacing in µm
-            "unit": "um",
-            "axes": "TZCYX",
-        },
-    )
+    with open(out_path, "xb") as output:
+        imwrite(output, v_uint8, ome=True, photometric="minisblack",
+                planarconfig="contig", extrasamples=(), metadata=metadata)
     return v_uint8

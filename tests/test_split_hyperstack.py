@@ -1,10 +1,11 @@
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import numpy as np
 import pytest
 import tifffile
 
-from qlivecell import cellSegTrack, separate_times_hyperstack
+from qlivecell import cellSegTrack, separate_times_hyperstack, tif_reader_5D
 from qlivecell.celltrack.core.tools.input_tools import resolve_image_files
 from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
 
@@ -13,7 +14,9 @@ PIXELS = {
     "uint8": [0, 127, 254, 255],
     "uint16": [255, 256, 511, 65535],
     "uint32": [255, 65536, 16777217, 4294967295],
+    "int8": [-128, -1, 12, 127],
     "int16": [-32768, -1, 255, 32767],
+    "int32": [-2147483648, -16777217, 255, 2147483647],
     "float32": [-2.375, 0.25, 1.75, 256.125],
     "float64": [-1.125000000000003, 1.0000000000000002, 256.12500000000006, 1e100],
 }
@@ -54,9 +57,11 @@ def test_split_preserves_native_movie(tmp_path, dtype, axes):
     np.testing.assert_array_equal(actual, direct)
     assert actual.dtype == direct.dtype
     for t in times:
-        with tifffile.TiffFile(split / f"{t}.tif") as tif:
-            assert tif.is_imagej == imagej
-            assert tif.is_imagej or tif.shaped_metadata[0]["axes"] == "ZCYX"
+        with tifffile.TiffFile(split / f"{t}.ome.tif") as tif:
+            assert tif.series[0].kind == "ome"
+            decoded = tif.asarray().reshape(shape[1:])
+            assert decoded.dtype == expected.dtype
+            np.testing.assert_array_equal(decoded, expected[t])
 
     times = [times[-1], 0, times[-1]]
     channels = list(reversed(range(shape[2])))
@@ -69,12 +74,14 @@ def test_split_preserves_native_movie(tmp_path, dtype, axes):
     np.testing.assert_array_equal(actual, direct)
 
 
-@pytest.mark.parametrize("shape,imagej", [
-    ((2, 2, 2, 5, 1), False),
-    ((2, 2, 2, 1, 5), True),
-    ((1, 1, 1, 1, 1), True),
+@pytest.mark.parametrize("shape", [
+    (2, 2, 2, 5, 1),
+    (2, 2, 2, 1, 5),
+    (2, 2, 2, 1, 1),
+    (2, 1, 1, 5, 4),
+    (1, 1, 1, 1, 1),
 ])
-def test_split_singleton_spatial_dimensions(tmp_path, shape, imagej):
+def test_split_singleton_spatial_dimensions(tmp_path, shape):
     movie = tmp_path / "movie.tif"
     image = np.arange(np.prod(shape), dtype=np.uint8).reshape(shape)
     tifffile.imwrite(movie, image, photometric="minisblack", metadata={"axes": "TZCYX"})
@@ -83,8 +90,8 @@ def test_split_singleton_spatial_dimensions(tmp_path, shape, imagej):
     actual = read_split_times(str(split), range(shape[0]))
     np.testing.assert_array_equal(actual, image)
     assert actual.dtype == image.dtype
-    with tifffile.TiffFile(split / "0.tif") as tif:
-        assert tif.is_imagej == imagej
+    with tifffile.TiffFile(split / "0.ome.tif") as tif:
+        assert tif.series[0].kind == "ome"
         assert len(tif.pages) == shape[1] * shape[2]
         for page, plane in zip(tif.pages, image[0].reshape(-1, *shape[-2:])):
             np.testing.assert_array_equal(page.asarray(), plane)
@@ -175,7 +182,7 @@ def test_split_destination_stem_and_numeric_order(tmp_path, filename, folder, na
     files, indices = resolve_image_files(tmp_path / folder, name_format)
     assert indices == [0, 1, 2]
     assert set((tmp_path / folder).iterdir()) == {
-        tmp_path / folder / (name_format.format(t) + ".tif") for t in range(3)
+        tmp_path / folder / (name_format.format(t) + ".ome.tif") for t in range(3)
     }
     split = read_split_times(str(tmp_path / folder), range(3), image_files=files)
     assert split.dtype == pixels.dtype
@@ -202,7 +209,7 @@ def test_split_rejects_names_before_decoding_or_writing(tmp_path, name_format, o
     assert movie.read_bytes() == before
 
 
-@pytest.mark.parametrize("existing", ["2.tif", "elsewhere.TIFF"])
+@pytest.mark.parametrize("existing", ["2.tif", "elsewhere.TIFF", "2.ome.tif", "elsewhere.OME.TIFF"])
 def test_split_rejects_a_directory_containing_tiff_entries(tmp_path, existing):
     movie = tmp_path / "movie.tif"
     write_test_movie(movie)
@@ -260,7 +267,7 @@ def test_split_exclusive_creation_protects_late_destination(tmp_path):
     before = movie.read_bytes()
     folder = tmp_path / "movie"
     folder.mkdir()
-    output = folder / "0.tif"
+    output = folder / "0.ome.tif"
     original_decode = tifffile.TiffFile.asarray
 
     def decode(tif, **kwargs):
@@ -285,4 +292,44 @@ def test_split_rejects_a_file_in_place_of_destination_directory(tmp_path):
         with pytest.raises(NotADirectoryError, match="movie"):
             separate_times_hyperstack(str(tmp_path) + "/", movie.name)
     assert destination.read_bytes() == b"existing destination"
+    assert movie.read_bytes() == before
+
+
+@pytest.mark.parametrize("dtype", ["int64", "uint64"])
+def test_split_rejects_unsupported_native_dtype_before_decoding(tmp_path, dtype):
+    movie = tmp_path / "movie.tif"
+    image = np.array([[2**53, 2**53 + 1]], dtype=dtype)
+    tifffile.imwrite(movie, image, photometric="minisblack")
+    before = movie.read_bytes()
+
+    decoded, _ = tif_reader_5D(movie)
+    assert decoded.dtype == image.dtype
+    np.testing.assert_array_equal(decoded[0, 0, 0], image)
+    with patch("qlivecell.celltrack.core.tools.input_tools.TiffFile", wraps=tifffile.TiffFile) as reader, \
+            patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded pixels")), \
+            patch.object(tifffile, "imwrite", side_effect=AssertionError("wrote output")):
+        with pytest.raises(ValueError, match=f"unsupported OME-TIFF output dtype {dtype}"):
+            separate_times_hyperstack(str(tmp_path) + "/", movie.name)
+    assert reader.call_count == 1
+    assert list(tmp_path.iterdir()) == [movie]
+    assert movie.read_bytes() == before
+
+
+def test_split_preserves_ome_channel_names_and_order(tmp_path):
+    movie = tmp_path / "movie.ome.tif"
+    image = np.arange(2*2*3*4*7, dtype=np.uint16).reshape(2, 2, 3, 4, 7) + 600
+    names = ["Nucleus & DNA", None, "Membrane"]
+    tifffile.imwrite(movie, image.transpose(0, 2, 1, 3, 4), ome=True, photometric="minisblack",
+                     metadata={"axes": "TCZYX", "Channel": [{"Name": names[0]}, {}, {"Name": names[2]}]})
+    before = movie.read_bytes()
+    separate_times_hyperstack(str(tmp_path) + "/", movie.name)
+
+    folder = tmp_path / "movie.ome"
+    actual = read_split_times(folder, [0, 1])
+    assert actual.dtype == image.dtype
+    np.testing.assert_array_equal(actual, image)
+    for t in range(2):
+        with tifffile.TiffFile(folder / f"{t}.ome.tif") as tif:
+            channels = ElementTree.fromstring(tif.ome_metadata).findall(".//{*}Channel")
+            assert [channel.get("Name") for channel in channels] == names
     assert movie.read_bytes() == before

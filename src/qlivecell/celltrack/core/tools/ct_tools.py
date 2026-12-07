@@ -336,18 +336,35 @@ def _apply_label_changes(labels, out, changes):
 
 
 @njit
-def compute_labels_stack(point_stack, jitcells):
+def compute_labels_stack(point_stack, jitcells, validate_geometry=False):
     _check_label_destination(point_stack)
     for jitcell in jitcells:
         _check_cell_label_value(jitcell.label)
 
     for jitcell in jitcells:
         color = jitcell.label + 1
+        if validate_geometry and (len(jitcell.times) != len(jitcell.zs)
+                                  or len(jitcell.times) != len(jitcell.masks)):
+            raise ValueError("Cell times, slices and masks must have matching lengths.")
         for tid, t in enumerate(jitcell.times):
             zs = jitcell.zs[tid]
+            masks = jitcell.masks[tid]
+            if validate_geometry:
+                if not 0 <= t < point_stack.shape[0]:
+                    raise ValueError("Cell time is outside the export raster.")
+                if len(zs) != len(masks):
+                    raise ValueError("Cell slices and masks must have matching lengths.")
             for zid, z in enumerate(zs):
-                points = jitcell.masks[tid][zid]
+                points = masks[zid]
+                if validate_geometry:
+                    if not 0 <= z < point_stack.shape[1]:
+                        raise ValueError("Cell slice is outside the export raster.")
+                    if points.shape[1] != 2:
+                        raise ValueError("Cell masks must contain XY coordinate pairs.")
                 for p in points:
+                    if validate_geometry and not (0 <= p[1] < point_stack.shape[2]
+                                                  and 0 <= p[0] < point_stack.shape[3]):
+                        raise ValueError("Cell mask coordinate is outside the export raster.")
                     x = np.uint16(np.floor(p[1]))
                     y = np.uint16(np.floor(p[0]))
                     point_stack[t, z, x, y] = color

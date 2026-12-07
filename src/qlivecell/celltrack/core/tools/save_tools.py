@@ -224,22 +224,51 @@ def load_cells_from_json(path=None):
 
 from numba.typed import List
 from tifffile import imwrite
-from .tiff_calibration import tiff_spatial_tags
+from .tiff_calibration import _ome_spatial_metadata
 
 
 def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
-    labels_stack = np.zeros(
-        (CT_info.times, CT_info.slices, CT_info.stack_dims[0], CT_info.stack_dims[1]),
-        dtype=LABEL_DTYPE,
-    )
-    labels_stack = compute_labels_stack(labels_stack, cells)
+    """Export supplied jitCells on the experiment's native TZYX grid.
 
-    tags, metadata = tiff_spatial_tags(CT_info.calibration["voxel_size_um"])
-    metadata["axes"] = imagejformat
-    interval = CT_info.calibration["time_interval_s"]
+    Cell times must be global observation positions. Blank positions remain
+    background. This function does not load cells from other batches.
+    """
+    if imagejformat != "TZYX":
+        raise ValueError("OME label export requires TZYX axes.")
+    destination = os.path.join(path, filename + ".ome.tif")
+    folder = os.path.dirname(destination)
+    if folder and not os.path.isdir(folder):
+        raise NotADirectoryError(folder)
+    if os.path.lexists(destination):
+        raise FileExistsError(destination)
+
+    shape = (CT_info.times, CT_info.slices, *CT_info.stack_dims)
+    if len(shape) != 4 or any(
+        not isinstance(size, (int, np.integer)) or isinstance(size, (bool, np.bool_)) or size <= 0
+        for size in shape
+    ):
+        raise ValueError("Label export requires positive integer TZYX dimensions.")
+    calibration = normalize_manual_calibration(CT_info.calibration, shape[0], saved=True)
+    metadata = {"axes": "TZYX"}
+    metadata.update(_ome_spatial_metadata(calibration.get("voxel_size_um", (None, None, None))))
+    interval = calibration.get("time_interval_s")
+    elapsed = calibration.get("elapsed_times_s")
     if interval is not None:
-        metadata.update(finterval=interval, tunit="s")
-    imwrite(path + filename + ".tif", labels_stack, imagej=True, metadata=metadata, **tags)
+        metadata.update(TimeIncrement=interval, TimeIncrementUnit="s")
+    elif elapsed is not None:
+        # Attach the observation time to Z=0, C=0 only.
+        planes = [{}] * (shape[0] * shape[1])
+        for t, time in enumerate(elapsed):
+            planes[t * shape[1]] = {"DeltaT": time, "DeltaTUnit": "s"}
+        metadata["Plane"] = planes
+
+    labels_stack = np.zeros(shape, dtype=LABEL_DTYPE)
+    if len(cells):
+        compute_labels_stack(labels_stack, cells, validate_geometry=True)
+
+    with open(destination, "xb") as output:
+        imwrite(output, labels_stack, ome=True, photometric="minisblack",
+                planarconfig="contig", extrasamples=(), metadata=metadata)
 
 
 def read_split_times(

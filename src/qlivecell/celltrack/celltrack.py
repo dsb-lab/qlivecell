@@ -84,7 +84,8 @@ from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
                                   check_and_override_args,
                                   compute_labels_stack, compute_point_stack)
 from .core.tools.experiment_calibration import (
-    check_calibration_matches, normalize_manual_calibration, resolve_experiment_calibration,
+    check_calibration_matches, normalize_manual_calibration, read_dataset_elapsed_times,
+    resolve_experiment_calibration,
 )
 from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_names,
                                      inspect_tiff_source, resolve_image_files,
@@ -239,6 +240,7 @@ class cellSegTrack(object):
         axes = self._batch_args["axes"]
         dtype = self._batch_args["dtype"]
         intensity_range = self._batch_args["intensity_range"]
+        manifest_elapsed = None
         if self.image_files is None:
             shape, source_dtype, layout, source_calibration = inspect_tiff_source(
                 self.path_to_data, axes,
@@ -252,11 +254,12 @@ class cellSegTrack(object):
             layouts, dtypes = [layout], [source_dtype]
         else:
             paths = self.image_files
+            filenames = [os.path.basename(path) for path in paths]
+            manifest_elapsed = read_dataset_elapsed_times(self.path_to_data, filenames)
             shape, layouts, dtypes, source_calibrations = validate_tiff_sequence(
                 paths, axes, dtype, intensity_range,
             )
             self.total_times = len(self.image_files)
-            filenames = [os.path.basename(path) for path in self.image_files]
             source_indices = self.source_indices
 
         bounds = _rescale_bounds(self.path_to_data, dtypes[0], dtype, intensity_range)
@@ -292,7 +295,9 @@ class cellSegTrack(object):
             check_calibration_matches(manual, saved_info.calibration, partial=True)
             manual = saved_info.manual_calibration
         self._manual_calibration = manual
-        self.calibration = resolve_experiment_calibration(paths, source_calibrations, manual)
+        self.calibration = resolve_experiment_calibration(
+            paths, source_calibrations, manual, manifest_elapsed=manifest_elapsed,
+        )
         if saved_info is not None:
             try:
                 check_calibration_matches(self.calibration, saved_info.calibration)
