@@ -1,8 +1,11 @@
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 import tifffile
 
 from qlivecell import cellSegTrack, separate_times_hyperstack
+from qlivecell.celltrack.core.tools.input_tools import resolve_image_files
 from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
 
 
@@ -146,3 +149,140 @@ def test_split_movie_reloads_in_batches(tmp_path, dtype):
         assert tracker.batch_times_list_global == [2, 3]
         np.testing.assert_array_equal(tracker.hyperstack, image[2:])
         assert tracker.hyperstack.dtype == image.dtype
+
+
+def write_test_movie(path):
+    pixels = np.arange(120, dtype=np.uint16).reshape(3, 2, 4, 5) * 257
+    tifffile.imwrite(path, pixels, imagej=True, metadata={"axes": "TCYX"})
+    return pixels
+
+
+@pytest.mark.parametrize("filename,folder", [
+    ("movie.tif", "movie"),
+    ("blastocyst.control.tiff", "blastocyst.control"),
+    ("blastocyst.treatment.TIFF", "blastocyst.treatment"),
+    ("volume.ome.tif", "volume.ome"),
+    ("volume.OME.TIFF", "volume.OME"),
+])
+@pytest.mark.parametrize("name_format", ["{}", "series2_t{:04d}_ch1"])
+def test_split_destination_stem_and_numeric_order(tmp_path, filename, folder, name_format):
+    movie = tmp_path / filename
+    pixels = write_test_movie(movie)
+    before = movie.read_bytes()
+
+    separate_times_hyperstack(str(tmp_path) + "/", movie.name, name_format=name_format)
+
+    files, indices = resolve_image_files(tmp_path / folder, name_format)
+    assert indices == [0, 1, 2]
+    assert set((tmp_path / folder).iterdir()) == {
+        tmp_path / folder / (name_format.format(t) + ".tif") for t in range(3)
+    }
+    split = read_split_times(str(tmp_path / folder), range(3), image_files=files)
+    assert split.dtype == pixels.dtype
+    np.testing.assert_array_equal(split, pixels[:, None])
+    assert movie.read_bytes() == before
+
+
+@pytest.mark.parametrize("name_format,opens", [
+    ("fixed", 0), ("{time}", 0), ("{}_{}", 0), ("{!s}", 0),
+    ("{:+03d}", 1), ("{:b}", 1), ("{:.1f}", 1),
+    ("sub/{}", 1), ("prefix\0{}", 1),
+])
+def test_split_rejects_names_before_decoding_or_writing(tmp_path, name_format, opens):
+    movie = tmp_path / "movie.tif"
+    write_test_movie(movie)
+    before = movie.read_bytes()
+    with patch("qlivecell.celltrack.core.tools.input_tools.TiffFile", wraps=tifffile.TiffFile) as reader, \
+            patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded pixels")), \
+            patch.object(tifffile, "imwrite", side_effect=AssertionError("wrote output")):
+        with pytest.raises(ValueError, match="name_format"):
+            separate_times_hyperstack(str(tmp_path) + "/", movie.name, name_format=name_format)
+    assert reader.call_count == opens
+    assert list(tmp_path.iterdir()) == [movie]
+    assert movie.read_bytes() == before
+
+
+@pytest.mark.parametrize("existing", ["2.tif", "elsewhere.TIFF"])
+def test_split_rejects_a_directory_containing_tiff_entries(tmp_path, existing):
+    movie = tmp_path / "movie.tif"
+    write_test_movie(movie)
+    folder = tmp_path / "movie"
+    folder.mkdir()
+    tiff = folder / existing
+    tifffile.imwrite(tiff, np.ones((4, 5), dtype=np.uint16))
+    notes = folder / "notes.txt"
+    notes.write_text("retain these notes")
+    paths = (movie, tiff, notes)
+    before = [path.read_bytes() for path in paths]
+    with patch("qlivecell.celltrack.core.tools.input_tools.TiffFile", side_effect=AssertionError("opened source")), \
+            patch.object(tifffile, "imwrite", side_effect=AssertionError("wrote output")):
+        with pytest.raises(FileExistsError, match="already contains TIFF"):
+            separate_times_hyperstack(str(tmp_path) + "/", movie.name)
+    assert set(folder.iterdir()) == {tiff, notes}
+    assert [path.read_bytes() for path in paths] == before
+
+
+@pytest.mark.parametrize("notes_present", [False, True])
+def test_split_reuses_destination_and_decodes_once(tmp_path, notes_present):
+    movie = tmp_path / "movie.tif"
+    pixels = write_test_movie(movie)
+    before = movie.read_bytes()
+    folder = tmp_path / "movie"
+    folder.mkdir()
+    notes = folder / "notes.txt"
+    if notes_present:
+        notes.write_text("retain these notes")
+    original_decode = tifffile.TiffFile.asarray
+    decoded = []
+
+    def decode(tif, **kwargs):
+        decoded.append(tif.filename)
+        return original_decode(tif, **kwargs)
+
+    with patch("qlivecell.celltrack.core.tools.input_tools.TiffFile", wraps=tifffile.TiffFile) as reader, \
+            patch.object(tifffile.TiffFile, "asarray", decode), \
+            patch.object(tifffile, "imwrite", wraps=tifffile.imwrite) as writer:
+        separate_times_hyperstack(str(tmp_path) + "/", movie.name, dtype="uint8")
+    assert reader.call_count == 1
+    assert decoded == [movie.name]
+    assert writer.call_count == len(pixels)
+    assert movie.read_bytes() == before
+    if notes_present:
+        assert notes.read_text() == "retain these notes"
+    actual = read_split_times(str(folder), range(3))
+    assert actual.dtype == np.uint8
+    np.testing.assert_array_equal(actual[:, 0], pixels // 257)
+
+
+def test_split_exclusive_creation_protects_late_destination(tmp_path):
+    movie = tmp_path / "movie.tif"
+    write_test_movie(movie)
+    before = movie.read_bytes()
+    folder = tmp_path / "movie"
+    folder.mkdir()
+    output = folder / "0.tif"
+    original_decode = tifffile.TiffFile.asarray
+
+    def decode(tif, **kwargs):
+        tifffile.imwrite(output, np.full((4, 5), 28, dtype=np.uint16))
+        return original_decode(tif, **kwargs)
+
+    with patch.object(tifffile.TiffFile, "asarray", decode):
+        with pytest.raises(FileExistsError):
+            separate_times_hyperstack(str(tmp_path) + "/", movie.name)
+    assert movie.read_bytes() == before
+    assert set(folder.iterdir()) == {output}
+    np.testing.assert_array_equal(tifffile.imread(output), np.full((4, 5), 28, dtype=np.uint16))
+
+
+def test_split_rejects_a_file_in_place_of_destination_directory(tmp_path):
+    movie = tmp_path / "movie.tif"
+    write_test_movie(movie)
+    destination = tmp_path / "movie"
+    destination.write_bytes(b"existing destination")
+    before = movie.read_bytes()
+    with patch("qlivecell.celltrack.core.tools.input_tools.TiffFile", side_effect=AssertionError("opened source")):
+        with pytest.raises(NotADirectoryError, match="movie"):
+            separate_times_hyperstack(str(tmp_path) + "/", movie.name)
+    assert destination.read_bytes() == b"existing destination"
+    assert movie.read_bytes() == before

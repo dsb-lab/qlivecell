@@ -91,7 +91,6 @@ from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_na
                                      separate_times_hyperstack, tif_reader_5D,
                                      validate_tiff_sequence)
 from .core.tools.save_tools import (load_CT_info, read_split_times,
-                                    save_3Dstack, save_4Dstack,
                                     save_4Dstack_labels,read_split_vectors,
                                     save_cells_to_labels_stack, save_CT_info,
                                     substitute_labels)

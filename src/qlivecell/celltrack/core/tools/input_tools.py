@@ -13,6 +13,21 @@ _TIFF_SUFFIXES = (".tif", ".tiff")
 _TIFF_AXES = "TZCYX"
 
 
+def _time_filename_pattern(name_format):
+    pattern = ""
+    number_fields = 0
+    for literal, field, _, conversion in Formatter().parse(name_format):
+        pattern += re.escape(literal)
+        if field is not None:
+            if field not in ("", "0") or conversion is not None:
+                raise ValueError("name_format must contain one positional time-point field.")
+            pattern += r"([0-9]+)"
+            number_fields += 1
+    if number_fields != 1:
+        raise ValueError("name_format must contain one positional time-point field.")
+    return re.compile(pattern)
+
+
 def resolve_image_files(path_data, name_format="{}"):
     """Return directory TIFF paths and their numerical IDs in source order.
 
@@ -25,18 +40,7 @@ def resolve_image_files(path_data, name_format="{}"):
             raise ValueError(f"{path_data}: expected a .tif or .tiff input file.")
         return None, None
 
-    pattern = ""
-    number_fields = 0
-    for literal, field, _, conversion in Formatter().parse(name_format):
-        pattern += re.escape(literal)
-        if field is not None:
-            if field not in ("", "0") or conversion is not None:
-                raise ValueError("name_format must contain one positional time-point field.")
-            pattern += r"([0-9]+)"
-            number_fields += 1
-    if number_fields != 1:
-        raise ValueError("name_format must contain one positional time-point field.")
-    pattern = re.compile(pattern)
+    pattern = _time_filename_pattern(name_format)
 
     entries = []
     with os.scandir(path_data) as files:
@@ -359,10 +363,39 @@ def separate_times_hyperstack(
 
     axes describes the decoded input TIFF, as in tif_reader_5D. Set dtype to
     rescale from the full unsigned source range or from explicit intensity_range.
+    The destination defaults to the complete source stem and must contain no TIFFs.
     """
     dtype, intensity_range = _check_dtype_args(dtype, intensity_range)
     source = path_data + file
-    hyperstack, calibration = tif_reader_5D(source, axes=axes)
+    pattern = _time_filename_pattern(name_format)
+    if folder_name is None:
+        folder_name = os.path.splitext(file)[0]
+    path_data_file = "{}{}".format(path_data, folder_name)
+
+    if os.path.isdir(path_data_file):
+        with os.scandir(path_data_file) as entries:
+            for entry in entries:
+                if os.path.splitext(entry.name)[1].lower() not in _TIFF_SUFFIXES:
+                    continue
+                if entry.is_file() and os.path.samefile(entry.path, source):
+                    raise ValueError(f"{entry.path}: split output would overwrite the source TIFF.")
+                raise FileExistsError(f"{path_data_file}: split directory already contains TIFF entry {entry.name!r}.")
+    elif os.path.lexists(path_data_file):
+        raise NotADirectoryError(path_data_file)
+
+    with TiffFile(source) as tif:
+        series, file_axes = _resolve_tiff_series(tif, source, axes)
+        shape = _normalized_tiff_shape(series.shape, file_axes)
+        names = []
+        for t in range(shape[0]):
+            stem = name_format.format(t)
+            match = pattern.fullmatch(stem)
+            if (os.path.basename(stem) != stem or "\0" in stem
+                    or match is None or int(match.group(1)) != t):
+                raise ValueError(f"name_format {name_format!r} produced an invalid name {stem!r} for time {t}.")
+            names.append(stem + ".tif")
+        calibration = _read_tiff_calibration(tif, series.kind, shape, source)
+        hyperstack = _decode_tiff_5D(tif, series, file_axes, source)
     bounds = _rescale_bounds(source, hyperstack.dtype, dtype, intensity_range)
     output_dtype = hyperstack.dtype if dtype is None else dtype
     imagej = output_dtype in (np.uint8, np.uint16, np.int16, np.float32)
@@ -379,33 +412,27 @@ def separate_times_hyperstack(
     if hyperstack.shape[-1] == 1 and hyperstack.shape[1:] != (1, 1, 1, 1):
         imagej = False
 
-    if folder_name is None:
-        folder_name = file.split(".")[0]
-
-    path_data_file = "{}{}/".format(path_data, folder_name)
     if not os.path.isdir(path_data_file):
         os.mkdir(path_data_file)
 
     tags, metadata = tiff_spatial_tags(calibration["voxel_size"])
     metadata["axes"] = "ZCYX"
 
-    for t in range(hyperstack.shape[0]):
-        destination = "{}{}.tif".format(path_data_file, name_format.format(t))
-        if os.path.exists(destination) and os.path.samefile(destination, source):
-            raise ValueError(f"{destination}: split output would overwrite the source TIFF.")
+    for t, name in enumerate(names):
         stack = hyperstack[t]
         if bounds is not None:
             _write_dtype_frame(stack, converted, channels, bounds)
             stack = converted
-        tifffile.imwrite(
-            destination,
-            stack,
-            imagej=imagej,
-            ome=False,
-            photometric="minisblack",
-            # Keep singleton-width grayscale pages in their native YX shape.
-            planarconfig="contig",
-            extrasamples=(),
-            metadata=metadata,
-            **tags,
-        )
+        with open(os.path.join(path_data_file, name), "xb") as output:
+            tifffile.imwrite(
+                output,
+                stack,
+                imagej=imagej,
+                ome=False,
+                photometric="minisblack",
+                # Keep singleton-width grayscale pages in their native YX shape.
+                planarconfig="contig",
+                extrasamples=(),
+                metadata=metadata,
+                **tags,
+            )

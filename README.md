@@ -506,6 +506,19 @@ Z spacing to 1 for shaped TIFF, including singleton-width splits from
 calibrated ImageJ inputs. Calibration and metadata preservation are tracked
 in M2.5 and M2.6.
 
+### TIFF writing and export
+
+Use `tifffile.imwrite()` for general-purpose TIFF writing. qlivecell provides
+`separate_times_hyperstack()` to split microscopy movies into time points,
+`save_4Dstack_labels()` to export segmentation and tracking labels as TIFF,
+and `generate_set()` to export training crops. `render_cells_to_tiff()` writes
+synthetic cell volumes.
+
+OME-TIFF is the preferred direction for future scientific exports, pending
+metadata and interoperability work. OME-Zarr is a future option for large
+datasets. The planned large-dataset guide will cover format selection, batch
+sizes, memory, chunking and network storage.
+
 ## Examples
 
 The scripts under [examples/artifitial_data](examples/artifitial_data) generate

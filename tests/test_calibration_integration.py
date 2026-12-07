@@ -9,12 +9,13 @@ import numpy as np
 import pytest
 import tifffile
 
-from qlivecell import cellSegTrack, save_4Dstack, separate_times_hyperstack, tif_reader_5D
+from qlivecell import cellSegTrack, separate_times_hyperstack, tif_reader_5D
 from qlivecell.celltrack.core.plot import PA, napari_tools
 from qlivecell.celltrack.core.tools import input_tools
 from qlivecell.celltrack.core.tools.save_tools import save_CT_info
 from qlivecell.celltrack.core.tools.stack_tools import isotropize_stackRGB
 from qlivecell.celltrack.core.tracking import tracking
+from qlivecell.celltrack.core.training.trainining import generate_set
 
 
 @pytest.mark.parametrize("slices,directory,fields,manual,expected,last_clock", [
@@ -160,21 +161,30 @@ def test_isotropization_rejects_unsafe_sampling(shape, voxel_size, error):
     np.testing.assert_array_equal(stack.ravel(), np.arange(stack.size))
 
 
-def test_split_and_export_keep_representable_spacing(tmp_path):
+def test_split_keeps_representable_spacing(tmp_path):
     source = tmp_path / "source.ome.tif"
     image = np.arange(2*2*6*8, dtype=np.uint16).reshape(2, 2, 6, 8)
     tifffile.imwrite(source, image, ome=True, photometric="minisblack",
                      metadata={"axes": "TZYX", "PhysicalSizeZ": 1.5,
                                "PhysicalSizeY": .30, "PhysicalSizeX": .20})
     separate_times_hyperstack(str(tmp_path) + "/", source.name)
-    split, calibration = tif_reader_5D(tmp_path / "source" / "1.tif")
+    split, calibration = tif_reader_5D(tmp_path / "source.ome" / "1.tif")
     np.testing.assert_array_equal(split, image[1:2, :, None])
     assert calibration["voxel_size"] == pytest.approx([1.5, .30, .20])
-    output = str(tmp_path / "unknown.tif")
-    save_4Dstack(output, stack_4D=image, voxel_size=[None]*3, imagejformat="TZYX")
-    exported, calibration = tif_reader_5D(output)
-    np.testing.assert_array_equal(exported, image[:, :, None])
-    assert calibration["voxel_size"] == [None]*3
+
+
+def test_training_export_preserves_selected_channel(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    output = tmp_path / "training"
+    image = np.arange(60, dtype=np.uint16).reshape(2, 5, 6) * 1000
+    tifffile.imwrite(source / "movie.ome.tif", image, ome=True, photometric="minisblack",
+                     metadata={"axes": "CYX", "PhysicalSizeY": .30, "PhysicalSizeX": .20})
+    generate_set([str(source) + "/"], str(output) + "/", 1, channels=1)
+    crop, calibration = tif_reader_5D(output / "t0_z0.tif")
+    assert crop.dtype == image.dtype
+    np.testing.assert_array_equal(crop[0, 0, 0], image[1])
+    assert calibration["voxel_size"] == pytest.approx([None, .30, .20])
     assert calibration["time_interval_s"] is None
 
 
