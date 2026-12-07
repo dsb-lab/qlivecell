@@ -30,11 +30,10 @@ def test_single_tiff_metadata_calibration(tmp_path):
                      metadata={"axes": "TZYX", "spacing": 1.5, "unit": "um",
                                "finterval": .5, "tunit": "min"})
     before = path.read_bytes()
-    tracker = cellSegTrack(str(path), str(tmp_path / "results"), tracking_args={"time_step": 9})
+    tracker = cellSegTrack(str(path), str(tmp_path / "results"))
     assert tracker.calibration == {
-        "voxel_size_um": [1.5, .30, .20], "frame_interval_s": 30, "elapsed_times_s": None,
+        "voxel_size_um": [1.5, .30, .20], "time_interval_s": 30, "elapsed_times_s": None,
     }
-    assert tracker._track_args["time_step"] == 9
     np.testing.assert_array_equal(tracker.hyperstack, image[:1, :, None])
     assert tracker.hyperstack.dtype == image.dtype
     assert path.read_bytes() == before
@@ -42,13 +41,13 @@ def test_single_tiff_metadata_calibration(tmp_path):
 
 @pytest.mark.parametrize("manual,voxel,interval,elapsed", [
     (None, [None, None, None], None, None),
-    ({"voxel_size_um": (1.5, .25, .20), "frame_interval_s": 300},
+    ({"voxel_size_um": (1.5, .25, .20), "time_interval_s": 300},
      [1.5, .25, .20], 300, None),
     ({"voxel_size_um": (1.5, None, None)}, [1.5, None, None], None, None),
     ({"voxel_size_um": np.array([1.5, .25, .20]), "elapsed_times_s": np.array([0, 300, 610])},
      [1.5, .25, .20], None, [0, 300, 610]),
     ({"elapsed_times_s": [5, 305, 615]}, [None, None, None], None, [0, 300, 610]),
-    ({"voxel_size_um": None, "frame_interval_s": None, "elapsed_times_s": None,
+    ({"voxel_size_um": None, "time_interval_s": None, "elapsed_times_s": None,
       "override_metadata": None}, [None, None, None], None, None),
 ])
 def test_manual_calibration_with_no_metadata(tmp_path, manual, voxel, interval, elapsed):
@@ -57,9 +56,8 @@ def test_manual_calibration_with_no_metadata(tmp_path, manual, voxel, interval, 
                      photometric="minisblack", metadata={"axes": "TZYX"})
     tracker = cellSegTrack(str(path), str(tmp_path / "results"), calibration=manual)
     assert tracker.calibration == {
-        "voxel_size_um": voxel, "frame_interval_s": interval, "elapsed_times_s": elapsed,
+        "voxel_size_um": voxel, "time_interval_s": interval, "elapsed_times_s": elapsed,
     }
-    assert tracker.metadata["voxel_size"] == [1, 1, 1]
 
 
 @pytest.mark.parametrize("manual,message", [
@@ -73,11 +71,11 @@ def test_manual_calibration_with_no_metadata(tmp_path, manual, voxel, interval, 
     ({"voxel_size_um": [None, float("inf"), 1]}, "finite and positive"),
     ({"voxel_size_um": [True, None, None]}, "real number"),
     ({"voxel_size_um": [1, 1, [1]]}, "real number"),
-    ({"frame_interval_s": 0}, "finite and positive"),
-    ({"frame_interval_s": -5}, "finite and positive"),
-    ({"frame_interval_s": float("inf")}, "finite and positive"),
-    ({"frame_interval_s": float("nan")}, "finite and positive"),
-    ({"frame_interval_s": "30"}, "real number"),
+    ({"time_interval_s": 0}, "finite and positive"),
+    ({"time_interval_s": -5}, "finite and positive"),
+    ({"time_interval_s": float("inf")}, "finite and positive"),
+    ({"time_interval_s": float("nan")}, "finite and positive"),
+    ({"time_interval_s": "30"}, "real number"),
     ({"elapsed_times_s": [0, 30]}, "one value per observation"),
     ({"elapsed_times_s": [0, 30, 0]}, "strictly increasing"),
     ({"elapsed_times_s": [0, 30, 30]}, "strictly increasing"),
@@ -86,7 +84,7 @@ def test_manual_calibration_with_no_metadata(tmp_path, manual, voxel, interval, 
     ({"elapsed_times_s": [-1, 0, 9]}, "finite and nonnegative"),
     ({"elapsed_times_s": [0, None, 9]}, "real number"),
     ({"elapsed_times_s": [0, 3, float("nan")]}, "finite and nonnegative"),
-    ({"frame_interval_s": 30, "elapsed_times_s": [0, 30, 60]}, "Supply either"),
+    ({"time_interval_s": 30, "elapsed_times_s": [0, 30, 60]}, "Supply either"),
     ({"override_metadata": 1}, "override_metadata must be True, False or None"),
 ])
 def test_invalid_manual_calibration_fails_before_pixel_loading(tmp_path, manual, message):
@@ -111,7 +109,7 @@ def test_single_lateral_dimension_is_inferred_only_after_header_read(tmp_path, m
         "Resulting voxel_size_um (ZYX) = [None, 0.25, 0.25]."
     )
     assert tracker.calibration["voxel_size_um"] == [None, .25, .25]
-    _, _, _, raw = inspect_tiff_source(path, None, read_calibration=True)
+    _, _, _, raw = inspect_tiff_source(path, None)
     assert raw["voxel_size"] == ([None, .25, None] if missing == "X" else [None, None, .25])
 
 
@@ -154,9 +152,9 @@ def test_equivalent_calibration_and_manual_values_are_accepted(tmp_path):
     ])
     with patch.object(experiment_calibration, "printfancy") as warning:
         tracker = cellSegTrack(str(source), str(tmp_path / "results"),
-                               calibration={"voxel_size_um": (1.5, .30, .20), "frame_interval_s": 30})
+                               calibration={"voxel_size_um": (1.5, .30, .20), "time_interval_s": 30})
     assert tracker.calibration == {
-        "voxel_size_um": [1.5, .30, .20], "frame_interval_s": 30, "elapsed_times_s": None,
+        "voxel_size_um": [1.5, .30, .20], "time_interval_s": 30, "elapsed_times_s": None,
     }
     warning.assert_not_called()
 
@@ -203,18 +201,18 @@ def test_single_tiff_recorded_times_take_precedence_over_nominal_interval(tmp_pa
         tracker = cellSegTrack(str(path), str(tmp_path / "results"),
                                calibration={"elapsed_times_s": manual_times})
     assert tracker.calibration["elapsed_times_s"] == [0, 30, 90, 120]
-    assert tracker.calibration["frame_interval_s"] is None
+    assert tracker.calibration["time_interval_s"] is None
     warning.assert_called_once_with(
         "Calibration warning. Using recorded acquisition times from movie.tif in place of the 30 s interval in movie.tif."
     )
-    _, _, _, raw = inspect_tiff_source(path, None, read_calibration=True)
+    _, _, _, raw = inspect_tiff_source(path, None)
     assert raw["elapsed_times_s"] == [5, 35, 95, 125]
     assert raw["acquisition_datetime"] == "2025-01-02T03:04:05+00:00"
 
 
 @pytest.mark.parametrize("fields,manual,interval,elapsed,messages", [
     ([{"TimeIncrement": 30}, {}, {"TimeIncrement": .5, "TimeIncrementUnit": "min"}],
-     None, 30, None, ("frame interval is missing in 1 of 3",)),
+     None, 30, None, ("time interval is missing in 1 of 3",)),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z", "TimeIncrement": 30},
       {"AcquisitionDate": "2025-01-02T04:04:35+01:00", "TimeIncrement": 10},
       {"AcquisitionDate": "2025-01-02T03:05:35Z", "TimeIncrement": 90}],
@@ -234,7 +232,7 @@ def test_single_tiff_recorded_times_take_precedence_over_nominal_interval(tmp_pa
      {"elapsed_times_s": [0, 35, 90]}, None, [0, 35, 90], ("AcquisitionDate is missing in 1 of 3",)),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z"}, {"AcquisitionDate": "2025-01-02T03:04:35Z"},
       {"AcquisitionDate": "2025-01-02T03:05:05Z"}],
-     {"frame_interval_s": 30}, None, [0, 30, 60], ()),
+     {"time_interval_s": 30}, None, [0, 30, 60], ()),
     ([{"Plane": {"DeltaT": [x, x]}} for x in (100, 110, 125)],
      None, None, None, ()),
 ])
@@ -244,7 +242,7 @@ def test_directory_timing_resolution(tmp_path, fields, manual, interval, elapsed
     with patch.object(experiment_calibration, "printfancy") as warning:
         tracker = cellSegTrack(str(source), str(tmp_path / "results"), calibration=manual)
     assert tracker.calibration == {
-        "voxel_size_um": [None, None, None], "frame_interval_s": interval, "elapsed_times_s": elapsed,
+        "voxel_size_um": [None, None, None], "time_interval_s": interval, "elapsed_times_s": elapsed,
     }
     assert warning.call_count == len(messages)
     for message, call in zip(messages, warning.call_args_list):
@@ -253,19 +251,19 @@ def test_directory_timing_resolution(tmp_path, fields, manual, interval, elapsed
 
 @pytest.mark.parametrize("fields,calibration,error,expected", [
     ([{"TimeIncrement": 30}, {"TimeIncrement": 45}], None,
-     r"Conflicting frame interval.*10.tif.*30 s.*11.tif.*45 s", None),
-    ([{"TimeIncrement": 30}, {"TimeIncrement": 45}], {"frame_interval_s": 25, "override_metadata": True},
+     r"Conflicting time interval.*10.tif.*30 s.*11.tif.*45 s", None),
+    ([{"TimeIncrement": 30}, {"TimeIncrement": 45}], {"time_interval_s": 25, "override_metadata": True},
      None, (25, None)),
-    ([{"TimeIncrement": 30}] * 2, {"frame_interval_s": 25},
-     r"Manual frame interval 25 s conflicts with 10.tif", None),
+    ([{"TimeIncrement": 30}] * 2, {"time_interval_s": 25},
+     r"Manual time interval 25 s conflicts with 10.tif", None),
     ([{"TimeIncrement": 30}] * 2, {"elapsed_times_s": [0, 25]},
      r"Manual elapsed_times_s conflicts with the 30 s interval in 10.tif", None),
     ([{"TimeIncrement": 30}, {"TimeIncrement": 45}],
      {"elapsed_times_s": [0, 25], "override_metadata": True}, None, (None, [0, 25])),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z"}, {"AcquisitionDate": "2025-01-02T03:04:25Z"}],
-     {"frame_interval_s": 25}, r"frame_interval_s conflicts with recorded acquisition times", None),
+     {"time_interval_s": 25}, r"time_interval_s conflicts with recorded acquisition times", None),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z"}, {"AcquisitionDate": "2025-01-02T03:04:25Z"}],
-     {"frame_interval_s": 25, "override_metadata": True}, None, (25, None)),
+     {"time_interval_s": 25, "override_metadata": True}, None, (25, None)),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z"}, {"AcquisitionDate": "2025-01-02T03:04:25Z"}],
      {"elapsed_times_s": [0, 25]}, r"elapsed_times_s conflicts with recorded acquisition times", None),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z"}, {"AcquisitionDate": "2025-01-02T03:04:05Z"}],
@@ -273,7 +271,7 @@ def test_directory_timing_resolution(tmp_path, fields, manual, interval, elapsed
     ([{"AcquisitionDate": "2025-01-02T03:04:25Z"}, {"AcquisitionDate": "2025-01-02T03:04:05Z"}],
      {"elapsed_times_s": [0, 25], "override_metadata": True}, None, (None, [0, 25])),
     ([{"AcquisitionDate": "2025-01-02T03:04:05Z"}, {}, {"AcquisitionDate": "2025-01-02T03:04:25Z"}],
-     {"frame_interval_s": 25}, r"AcquisitionDate implies 20 s from 10.tif to 12.tif", None),
+     {"time_interval_s": 25}, r"AcquisitionDate implies 20 s from 10.tif to 12.tif", None),
 ])
 def test_temporal_conflicts_and_explicit_overrides(tmp_path, fields, calibration, error, expected):
     source = tmp_path / "images"
@@ -286,7 +284,7 @@ def test_temporal_conflicts_and_explicit_overrides(tmp_path, fields, calibration
             warning.assert_not_called()
         else:
             tracker = cellSegTrack(str(source), str(tmp_path / "results"), calibration=calibration)
-            assert (tracker.calibration["frame_interval_s"], tracker.calibration["elapsed_times_s"]) == expected
+            assert (tracker.calibration["time_interval_s"], tracker.calibration["elapsed_times_s"]) == expected
             assert warning.call_count == 1
             assert "overrides" in warning.call_args.args[0]
 
@@ -298,7 +296,7 @@ def test_calibration_is_independent_of_batches_and_image_requests(tmp_path):
     images = write_directory(source, fields)
     filenames = [f"{i}.tif" for i in range(10, 15)]
     original = [(source / name).read_bytes() for name in filenames]
-    expected = {"voxel_size_um": [None, .20, .20], "frame_interval_s": None,
+    expected = {"voxel_size_um": [None, .20, .20], "time_interval_s": None,
                 "elapsed_times_s": [0, 30, 60, 120, 150]}
     opens, decodes = Counter(), Counter()
     open_tiff = tifffile.TiffFile.__init__
@@ -335,7 +333,7 @@ def test_calibration_is_independent_of_batches_and_image_requests(tmp_path):
             assert tracker.calibration == expected
             np.testing.assert_array_equal(tracker.hyperstack, images[times])
         times = [4, 0, 4]
-        selected, _ = read_split_times(str(source), times, image_files=tracker.image_files)
+        selected = read_split_times(str(source), times, image_files=tracker.image_files)
         np.testing.assert_array_equal(selected, images[times])
         assert tracker.calibration == expected
         assert opens - decodes == Counter(filenames)

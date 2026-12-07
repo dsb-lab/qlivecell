@@ -49,7 +49,7 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
 
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results), batch_args=args,
-                           tracking_args={"method": "hungarian"},
+                           tracking_args={"method": "hungarian", "distance_units": "px"},
                            segmentation_args={"method": "cellpose3D",
                                               "model": SimpleNamespace(eval=evaluate)})
     assert list(tracker.source_indices) == source_indices
@@ -113,7 +113,8 @@ def test_complete_raster_operations_use_only_expected_source_indices(tmp_path, m
     else:
         tifffile.imwrite(source, frames, photometric="minisblack", metadata={"axes": "TZYX"})
     results = tmp_path / "results"
-    tracker = cellSegTrack(str(source), str(results), batch_args={"batch_size": 3})
+    tracker = cellSegTrack(str(source), str(results), batch_args={"batch_size": 3},
+                           tracking_args={"distance_th": 7.5, "distance_th_units": "px"})
     for t, frame in enumerate(frames):
         if t != missing:
             np.save(results / f"{source_indices[t]}.npy", frame)

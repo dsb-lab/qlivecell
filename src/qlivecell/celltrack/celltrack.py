@@ -43,7 +43,7 @@ from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z)
 from .core.segmentation.segmentation import (
     cell_segmentation3D, check_and_fill_concatenation3D_args,
-    check_segmentation_args, fill_segmentation_args)
+    check_segmentation_args, fill_segmentation_args, resolve_concatenation_distance)
 from .core.segmentation.segmentation_tools import (assign_labels,
                                                    check3Dmethod,
                                                    concatenate_to_3D,
@@ -83,7 +83,9 @@ from .core.tools.cell_tools import (_predefine_jitcell_inputs,
 from .core.tools.ct_tools import (_as_label_changes, _validate_spatial_merge,
                                   check_and_override_args,
                                   compute_labels_stack, compute_point_stack)
-from .core.tools.experiment_calibration import resolve_experiment_calibration
+from .core.tools.experiment_calibration import (
+    check_calibration_matches, normalize_manual_calibration, resolve_experiment_calibration,
+)
 from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_names,
                                      inspect_tiff_source, resolve_image_files,
                                      separate_times_hyperstack, tif_reader_5D,
@@ -103,7 +105,8 @@ from .core.tools.tools import (check_and_fill_error_correction_args,
                                compute_distance_xy_jit)
 
 from .core.tracking.tracking import (check_tracking_args, fill_tracking_args,
-                                     greedy_tracking, hungarian_tracking)
+                                     greedy_tracking, hungarian_tracking,
+                                     tracking_distances)
 from .core.tracking.tracking_tools import (
     _extract_unique_labels_and_max_label_batch,
     _extract_unique_labels_per_time, _init_cell, _init_CT_cell_attributes,
@@ -167,13 +170,8 @@ class cellSegTrack(object):
         self.path_to_data = os.path.abspath(pthtodata)
 
         # Directory in which to save results. If folder does not exist, it will be created on pthtosave
-        self.path_to_save = pthtosave
-
-        check_or_create_dir(self.path_to_save)
-
-        self.path_to_save = correct_path(self.path_to_save)
+        self.path_to_save = correct_path(pthtosave)
         self.path_to_backup = self.path_to_save + "backup"
-        check_or_create_dir(self.path_to_backup)
 
         printfancy("path to data = {}".format(self.path_to_data))
         printfancy("path to save = {}".format(self.path_to_save))
@@ -194,7 +192,9 @@ class cellSegTrack(object):
             batch_args,
             calibration,
         )
-        
+        check_or_create_dir(self.path_to_save)
+        check_or_create_dir(self.path_to_backup)
+
         # list of cells used by the pickers
         self.list_of_cells = []
         self.mito_cells = []
@@ -242,7 +242,7 @@ class cellSegTrack(object):
         intensity_range = self._batch_args["intensity_range"]
         if self.image_files is None:
             shape, source_dtype, layout, source_calibration = inspect_tiff_source(
-                self.path_to_data, axes, read_calibration=True,
+                self.path_to_data, axes,
             )
             source_calibrations = [source_calibration]
             paths = [self.path_to_data]
@@ -254,15 +254,11 @@ class cellSegTrack(object):
         else:
             paths = self.image_files
             shape, layouts, dtypes, source_calibrations = validate_tiff_sequence(
-                paths, axes, dtype, intensity_range, read_calibration=True,
+                paths, axes, dtype, intensity_range,
             )
             self.total_times = len(self.image_files)
             filenames = [os.path.basename(path) for path in self.image_files]
             source_indices = self.source_indices
-
-        self.calibration = resolve_experiment_calibration(
-            paths, source_calibrations, calibration, self.total_times,
-        )
 
         bounds = _rescale_bounds(self.path_to_data, dtypes[0], dtype, intensity_range)
         rescale = None
@@ -280,10 +276,33 @@ class cellSegTrack(object):
             "analysis_channel": int(self.channels_order[0]),
             "rescale": rescale,
         }
+        self.slices = shape[1]
+        self.stack_dims = shape[3:]
         self.batch = self.image_files is not None or self.total_times > self._batch_args["batch_size"]
 
+        manual = normalize_manual_calibration(calibration, self.total_times)
+        saved_info = None
+        if os.path.isfile(self.path_to_save + "info.json"):
+            saved_info = load_CT_info(self.path_to_save)
+            self._check_saved_source(saved_info)
+            # Re-entering the saved single timestamp adds no interval constraint.
+            if (self.total_times == 1 and saved_info.calibration["time_interval_s"] is not None
+                    and manual.get("elapsed_times_s") == [0.]
+                    and saved_info.manual_calibration.get("elapsed_times_s") == [0.]):
+                manual.pop("elapsed_times_s")
+            check_calibration_matches(manual, saved_info.calibration, partial=True)
+            manual = saved_info.manual_calibration
+        self._manual_calibration = manual
+        self.calibration = resolve_experiment_calibration(paths, source_calibrations, manual)
+        if saved_info is not None:
+            try:
+                check_calibration_matches(self.calibration, saved_info.calibration)
+            except ValueError as exc:
+                raise ValueError(f"{self.path_to_data}: {exc}") from exc
+            self.calibration = saved_info.calibration
+
         # Read the stacks
-        self.hyperstack, self.metadata = read_split_times(
+        self.hyperstack = read_split_times(
             self.path_to_data,
             range(0, 1),
             channels=self.channels,
@@ -292,9 +311,6 @@ class cellSegTrack(object):
             intensity_range=self._batch_args["intensity_range"],
             image_files=self.image_files,
         )
-        
-        self.slices = self.hyperstack.shape[1]
-        self.stack_dims = np.shape(self.hyperstack)[3:]
 
         # check if the segmentation is directly in 3D or it needs concatenation
         if self._seg_args["method"] is not None:
@@ -356,11 +372,11 @@ class cellSegTrack(object):
         ]
         apo_evs = [list(apoev) for apoev in self.apoptotic_events]
         CT_info = cellSegTrack_info(
-            self.metadata["voxel_size"],
+            deepcopy(self.calibration),
+            deepcopy(self._manual_calibration),
             self.total_times,
             self.slices,
             self.stack_dims,
-            self._track_args["time_step"],
             apo_evs,
             mito_evs,
             list(self.blocked_cells),
@@ -371,11 +387,9 @@ class cellSegTrack(object):
         return CT_info
 
     def store_CT_info(self):
-        self.CT_info.voxel_size = self.metadata["voxel_size"]
         self.CT_info.times = self.total_times
         self.CT_info.slices = self.slices
         self.CT_info.stack_dims = self.stack_dims
-        self.CT_info.time_step = self._track_args["time_step"]
         mito_evs = [
             [list(mitocell) for mitocell in mitoev] for mitoev in self.mitotic_events
         ]
@@ -534,7 +548,7 @@ class cellSegTrack(object):
         ):
             self.label_correspondance_T_subs[t] = np.empty((0, 2), dtype="uint16")
 
-        self.hyperstack, self.metadata = read_split_times(
+        self.hyperstack = read_split_times(
             self.path_to_data,
             self.batch_times_list_global,
             # channels=self.channels,
@@ -573,7 +587,6 @@ class cellSegTrack(object):
             self._plot_args,
             self.times,
             self.slices,
-            self.metadata["voxel_size"],
         )
 
         t = self.times
@@ -607,10 +620,13 @@ class cellSegTrack(object):
         self.jitcells_selected = self.jitcells
 
     def run(self):
+        distances = None
+        if self.total_times > 2:
+            distances = self._resolve_tracking_distances()
         self.cell_segmentation()
 
-        if self.total_times > 2:
-            self.cell_tracking()
+        if distances is not None:
+            self._track_sequence(*distances)
             
         printclear(3)
         print("###############           TRACKING FINISHED           ################")
@@ -630,14 +646,7 @@ class cellSegTrack(object):
         printfancy()
 
         saved_info = load_CT_info(self.path_to_save)
-        if not isinstance(saved_info.source, dict):
-            raise ValueError("Saved results have no source association in info.json.")
-        if (saved_info.times != self.total_times or saved_info.slices != self.slices
-                or tuple(saved_info.stack_dims) != self.stack_dims):
-            raise ValueError("Source image dimensions do not match the saved results.")
-        for key, value in self._source.items():
-            if key not in saved_info.source or saved_info.source[key] != value:
-                raise ValueError(f"Source association mismatch for {key} in info.json.")
+        self._check_saved_calibration(saved_info)
 
         if load_ct_info:
             self.CT_info = saved_info
@@ -687,9 +696,38 @@ class cellSegTrack(object):
         print("###############   LABELS UPDATED & CELLS INITIALISED  ################")
 
 
+    def _check_saved_source(self, saved_info):
+        if not isinstance(saved_info.source, dict):
+            raise ValueError("Saved results have no source association in info.json.")
+        if (saved_info.times != self.total_times or saved_info.slices != self.slices
+                or tuple(saved_info.stack_dims) != self.stack_dims):
+            raise ValueError("Source image dimensions do not match the saved results.")
+        for key, value in self._source.items():
+            if key not in saved_info.source or saved_info.source[key] != value:
+                raise ValueError(f"Source association mismatch for {key} in info.json.")
+
+
+    def _check_saved_calibration(self, saved_info):
+        self._check_saved_source(saved_info)
+        if saved_info.calibration != self.calibration:
+            raise ValueError("Saved calibration in info.json changed after initialization. "
+                             "Reopen the experiment before accessing results.")
+        if saved_info.manual_calibration != self._manual_calibration:
+            raise ValueError("Saved manual_calibration in info.json changed after initialization. "
+                             "Reopen the experiment before accessing results.")
+
     def cell_segmentation(self):
         if self._seg_args["method"] is None:
             raise Exception("no segmentation method provided")
+
+        if os.path.isfile(self.path_to_save + "info.json"):
+            self._check_saved_calibration(load_CT_info(self.path_to_save))
+
+        concat_distance = None
+        if not self.segment3D and self._conc3D_args["do_3Dconcatenation"]:
+            concat_distance = resolve_concatenation_distance(
+                self._conc3D_args, self.calibration["voxel_size_um"], self.slices,
+            )
 
         print("###############          BEGIN SEGMENTATIONS          ################")
         printfancy("")
@@ -707,7 +745,7 @@ class cellSegTrack(object):
             label_correspondance = []
 
             # Read the stacks
-            self.hyperstack, self.metadata = read_split_times(
+            self.hyperstack = read_split_times(
                 self.path_to_data,
                 range(t, t + 1),
                 # channels=self.channels,
@@ -718,18 +756,12 @@ class cellSegTrack(object):
                 image_files=self.image_files,
             )
 
-            pre_stack_seg = self.hyperstack[0]
-
+            stack_seg = self.hyperstack[0]
             if self._seg_args["make_isotropic"][0]:
-                iso_frac = self._seg_args["make_isotropic"][1]
-                stack_seg, ori_idxs = isotropize_stackRGB(
-                    pre_stack_seg,
-                    self.metadata["voxel_size"],
-                    isotropic_fraction=iso_frac,
-                    return_original_idxs=True,
+                stack_seg, original_planes = isotropize_stackRGB(
+                    stack_seg, self.calibration["voxel_size_um"],
+                    isotropic_fraction=self._seg_args["make_isotropic"][1],
                 )
-            else:
-                stack_seg = pre_stack_seg
 
             if "stardist" in self._seg_args["method"]:
                 stack_seg = stack_seg[
@@ -757,20 +789,20 @@ class cellSegTrack(object):
             )
 
             if self._seg_args["make_isotropic"][0]:
-                outlines = [outlines[i] for i in ori_idxs]
-                masks = [masks[i] for i in ori_idxs]
-                labels = [labels[i] for i in ori_idxs]
+                outlines = [outlines[i] for i in original_planes]
+                masks = [masks[i] for i in original_planes]
+                labels = [labels[i] for i in original_planes]
 
             if not self.segment3D:
                 stack = self.hyperstack[0, :, self.channels_order[0], :, :]
                 # outlines and masks are modified in place
-                if self._conc3D_args["do_3Dconcatenation"]:
+                if concat_distance is not None:
                     labels = concatenate_to_3D(
                         stack,
                         outlines,
                         masks,
                         self._conc3D_args,
-                        self.metadata["voxel_size"],
+                        *concat_distance,
                     )
                 else:
                     labels = dont_concatenate_to_3D(outlines)
@@ -828,6 +860,14 @@ class cellSegTrack(object):
         printfancy("")
 
     def cell_tracking(self):
+        if os.path.isfile(self.path_to_save + "info.json"):
+            self._check_saved_calibration(load_CT_info(self.path_to_save))
+        self._track_sequence(*self._resolve_tracking_distances())
+
+    def _resolve_tracking_distances(self):
+        return tracking_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
+
+    def _track_sequence(self, lateral_scale, dist_th, z_th, z_scale):
         printfancy("computing tracking...")
         totalsize = self.total_times
         bsize = 2
@@ -865,7 +905,7 @@ class cellSegTrack(object):
                     extension=".npy",
                 )[0]
 
-            IMGS, metadata = read_split_times(
+            IMGS = read_split_times(
                 self.path_to_data,
                 times,
                 axes=self._batch_args["axes"],
@@ -883,9 +923,11 @@ class cellSegTrack(object):
                 FinalLabels, _label_correspondance = greedy_tracking(
                     TLabels,
                     TCenters,
-                    metadata["voxel_size"],
-                    self._track_args,
+                    lateral_scale,
+                    dist_th,
+                    z_th,
                     lab_max=maxlab,
+                    z_scale=z_scale,
                 )
             elif self._track_args["method"] == "hungarian":
                 FinalLabels, _label_correspondance = hungarian_tracking(
@@ -893,9 +935,11 @@ class cellSegTrack(object):
                     TCenters,
                     TOutlines,
                     TMasks,
-                    metadata["voxel_size"],
+                    lateral_scale,
+                    z_th,
                     self._track_args,
                     lab_max=maxlab,
+                    z_scale=z_scale,
                 )
 
             label_changes = _as_label_changes([
@@ -2605,7 +2649,6 @@ class cellSegTrack(object):
             self._plot_args,
             self.times,
             self.slices,
-            self.metadata["voxel_size"],
         )
 
         t = self.times
@@ -2653,7 +2696,7 @@ class cellSegTrack(object):
             initcolor="r",
             valmin=1,
             valmax=self.total_times,
-            valinit=(1, 1),
+            valinit=(self.batch_times_list_global[0] + 1, 1),
             valstep=1,
             valfmt=valfmt,
             track_color=[0.8, 0.8, 0, 0.5],

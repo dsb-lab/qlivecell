@@ -1,21 +1,77 @@
+from math import hypot
+from numbers import Real
+
 import numpy as np
 from munkres import Munkres
 from scipy.spatial.distance import directed_hausdorff
 
 from ..dataclasses import MAX_CELL_LABEL, _check_cell_label
+from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import printfancy
 
 
+def tracking_distances(voxel_size, track_args, slices):
+    z_size, y_size, x_size = voxel_size
+    greedy = track_args["method"] == "greedy"
+    units_key = "distance_th_units" if greedy else "distance_units"
+    units = track_args[units_key]
+    if not isinstance(units, str) or units not in ("um", "px"):
+        raise ValueError(f'{units_key} must be "um" or "px", got {units!r}.')
+
+    distance_th = None
+    if greedy:
+        threshold = track_args["distance_th"]
+        if not isinstance(threshold, Real):
+            raise ValueError("distance_th must be finite and positive.")
+        distance_th = _physical_value(threshold, 1., "distance_th")
+    else:
+        attributes = track_args["cost_attributes"]
+        if "distance" not in attributes:
+            return (1., 1.), None, 0., 1.
+        weights = dict(zip(attributes, track_args["cost_ratios"]))
+        if weights["distance"] == 0:
+            return (1., 1.), None, 0., 1.
+
+    lateral_scale = (1., 1.)
+    if units == "um":
+        if y_size is None or x_size is None:
+            raise ValueError(
+                'Tracking in "um" requires X and Y pixel sizes. '
+                f'Supply calibration["voxel_size_um"] or set {units_key}="px".'
+            )
+        lateral_scale = (y_size, x_size)
+
+    if slices == 1:
+        return lateral_scale, distance_th, 0., 1.
+
+    z_units = track_args["z_th_units"]
+    if not isinstance(z_units, str) or z_units not in ("um", "planes"):
+        raise ValueError(f'z_th_units must be "um" or "planes", got {z_units!r}.')
+    threshold = track_args["z_th"]
+    if not isinstance(threshold, Real):
+        raise ValueError("z_th must be finite and nonnegative.")
+    z_th = _physical_value(threshold, 1., "z_th", allow_zero=True)
+
+    z_scale = 1.
+    if z_units == "um":
+        if z_size is None:
+            raise ValueError(
+                'An axial threshold in "um" requires Z spacing. '
+                'Supply calibration["voxel_size_um"] or set z_th_units="planes".'
+            )
+        z_scale = z_size
+    elif not z_th.is_integer():
+        raise ValueError('z_th must be a whole number when z_th_units="planes".')
+    return lateral_scale, distance_th, z_th, z_scale
+
+
 def greedy_tracking(
-    TLabels, TCenters, voxel_size, track_args, lab_max=0
+    TLabels, TCenters, lateral_scale, dist_th, z_th, lab_max=0, *, z_scale=1.
 ):
     lab_max = max(lab_max, 0)
     _check_cell_label(lab_max)
     labmax = int(lab_max)
-    dist_th = track_args["dist_th"]
-    z_th = track_args["z_th"]
-
-    z_th_units = int(np.rint(z_th / voxel_size[0]))
+    y_size, x_size = lateral_scale
     FinalLabels = []
     FinalCenters = []
     label_correspondance = []
@@ -41,28 +97,15 @@ def greedy_tracking(
 
         # for each label at t-1
         for i in range(len(FinalLabels[t - 1])):
-            # position of ith cell at t-1
-            poscell1 = np.array(FinalCenters[t - 1][i][1:]) * np.array(
-                [voxel_size[1], voxel_size[1]]
-            )
-
-            # for each cell at t
+            z1, x1, y1 = FinalCenters[t - 1][i]
             for j in range(len(TLabels[t])):
-                # position of jth cell at t
-                poscell2 = np.array(TCenters[t][j][1:]) * np.array(
-                    [voxel_size[1], voxel_size[1]]
-                )
-
-                # compute distance between the two
-                Dists[i, j] = np.linalg.norm(poscell1 - poscell2)
-
-                # check if cell cell centers are separated by more than z_th slices
-                zdisp = np.abs(FinalCenters[t - 1][i][0] - TCenters[t][j][0])
-                zdisp_units = int(np.rint(zdisp / voxel_size[0]))
-
-                if zdisp_units > z_th_units:
-                    # if so, set the distance to a large number (e.g. 100)
+                z2, x2, y2 = TCenters[t][j]
+                if abs(z1 - z2) * z_scale > z_th:
                     Dists[i, j] = 100.0
+                else:
+                    dx = (x1 - x2) * x_size
+                    dy = (y1 - y2) * y_size
+                    Dists[i, j] = hypot(dx, dy)
 
         # for each future cell, which is their closest past one
         a = np.argmin(Dists, axis=0)  # max prob for each future cell to be a past cell
@@ -70,9 +113,7 @@ def greedy_tracking(
         # for each past cell, which is their closest future one
         b = np.argmin(Dists, axis=1)  # max prob for each past cell to be a future one
 
-        correspondance = []
-        notcorrespondenta = []
-        notcorrespondentb = []
+        matched = set()
 
         # for each past cell
         for i, j in enumerate(b):
@@ -82,21 +123,17 @@ def greedy_tracking(
                 # check if their distance is below a th
                 if Dists[i, j] < dist_th:
                     # save correspondance and final label
-                    correspondance.append([i, j])  # [past, future]
+                    matched.add(j)
                     label_correspondance[t].append(
                         [TLabels[t][j], FinalLabels[t - 1][i]]
                     )
                     FinalLabels[t].append(FinalLabels[t - 1][i])
                     FinalCenters[t].append(TCenters[t][j])
 
-            else:
-                # if there was no correspondance, save that
-                notcorrespondenta.append(i)
-
         # for each future cell
         for j in range(len(a)):
             # check if the future cell is in the correspondance
-            if j not in np.array(correspondance)[:, 1]:
+            if j not in matched:
                 # if not, save it as a new label
                 if labmax == MAX_CELL_LABEL:
                     raise OverflowError("Maximum cell label capacity exceeded.")
@@ -104,7 +141,6 @@ def greedy_tracking(
                 label_correspondance[t].append([TLabels[t][j], labmax])
                 FinalLabels[t].append(labmax)
                 FinalCenters[t].append(TCenters[t][j])
-                notcorrespondentb.append(j)
     return FinalLabels, label_correspondance
 
 
@@ -113,20 +149,23 @@ def hungarian_tracking(
     TCenters,
     TOutlines,
     TMasks,
-    voxel_size,
+    lateral_scale,
+    z_th,
     track_args,
     lab_max=0,
+    *,
+    z_scale=1.,
 ):
     lab_max = max(lab_max, 0)
     _check_cell_label(lab_max)
     labmax = int(lab_max)
-    z_th = track_args["z_th"]
-    z_th_units = int(np.rint(z_th / voxel_size[0]))
+    y_size, x_size = lateral_scale
 
     cost_attributes = track_args["cost_attributes"]
     cost_ratios = track_args["cost_ratios"]
 
     cost_dict = dict(zip(cost_attributes, cost_ratios))
+    distance_weight = cost_dict["distance"] if "distance" in cost_attributes else 0.
 
     FinalLabels = []
     label_correspondance = []
@@ -160,16 +199,15 @@ def hungarian_tracking(
         for i in range(len(labs1)):
             row = []
             for j in range(len(labs2)):
-                zdisp = np.abs(pos1[i][0] - pos2[j][0])
-                zdisp_units = int(np.rint(zdisp / voxel_size[0]))
-
-                if zdisp_units > z_th_units:
-                    distance = 100.0
-                else:
-                    distance = (
-                        (pos1[i][1] - pos2[j][1]) ** 2 + (pos1[i][2] - pos2[j][2]) ** 2
-                    ) ** 0.5
-                    distance *= voxel_size[1]
+                cost = 0
+                if distance_weight != 0:
+                    if abs(pos1[i][0] - pos2[j][0]) * z_scale > z_th:
+                        distance = 100.0
+                    else:
+                        dx = (pos1[i][1] - pos2[j][1]) * x_size
+                        dy = (pos1[i][2] - pos2[j][2]) * y_size
+                        distance = hypot(dx, dy)
+                    cost += distance * distance_weight
 
                 vol1 = len(masks1[i])
                 vol2 = len(masks2[j])
@@ -177,9 +215,6 @@ def hungarian_tracking(
                 shape_diff = directed_hausdorff(outs1[i], outs2[j])[
                     0
                 ]  # Hausdorff distance
-                cost = 0
-                if "distance" in cost_attributes:
-                    cost += distance * cost_dict["distance"]
                 if "volume" in cost_attributes:
                     cost += volume_diff * cost_dict["volume"]
                 if "shape" in cost_attributes:
@@ -233,10 +268,8 @@ def check_tracking_args(tracking_arguments, available_tracking=["greedy", "hunga
         printfancy()
         tracking_arguments["method"] = "greedy"
 
-    if "time_step" not in tracking_arguments.keys():
-        printfancy("No time step provided, using 1 minute.")
-        printfancy()
-        tracking_arguments["time_step"] = 1
+    if "time_step" in tracking_arguments:
+        raise ValueError("Set acquisition timing in calibration using time_interval_s or elapsed_times_s.")
 
     if tracking_arguments["method"] not in available_tracking:
         raise Exception("invalid segmentation method")
@@ -253,29 +286,27 @@ def fill_tracking_args(tracking_arguments):
 
     if tracking_method == "hungarian":
         new_tracking_arguments = {
-            "time_step": 1,
             "method": "hungarian",
-            "z_th": 2,
+            "distance_units": "um",
+            "z_th": 2.0,
+            "z_th_units": "um",
             "cost_attributes": ["distance", "volume", "shape"],
             "cost_ratios": [0.6, 0.2, 0.2],
         }
 
     elif tracking_method == "greedy":
         new_tracking_arguments = {
-            "time_step": 1,
             "method": "greedy",
-            "dist_th": 7.5,
-            "z_th": 2,
+            "distance_th": 7.5,
+            "distance_th_units": "um",
+            "z_th": 2.0,
+            "z_th_units": "um",
         }
+    for key in tracking_arguments:
+        if key not in new_tracking_arguments:
+            raise ValueError(f"Unknown {tracking_method} tracking argument {key!r}.")
 
-    for targ in tracking_arguments.keys():
-        try:
-            new_tracking_arguments[targ] = tracking_arguments[targ]
-        except KeyError:
-            raise Exception(
-                "key %s is not a correct argument for the selected tracking method"
-                % targ
-            )
+    new_tracking_arguments.update(tracking_arguments)
 
     return new_tracking_arguments
 

@@ -43,10 +43,10 @@ def test_dtype_conversion_matches_split_and_direct(tmp_path, source_dtype, targe
     separate_times_hyperstack(str(tmp_path) + "/", movie.name, folder_name="converted", **options)
 
     for source in (movie, tmp_path / "movie"):
-        original, _ = read_split_times(str(source), [0, 1])
+        original = read_split_times(str(source), [0, 1])
         np.testing.assert_array_equal(original, image)
         assert original.dtype == image.dtype
-        converted, _ = read_split_times(str(source), [1, 0, 1], **options)
+        converted = read_split_times(str(source), [1, 0, 1], **options)
         np.testing.assert_array_equal(converted, expected[[1, 0, 1]])
         assert converted.dtype == expected.dtype
     for t, file in enumerate(sorted((tmp_path / "converted").glob("*.tif"))):
@@ -68,10 +68,10 @@ def test_uint8_conversion_of_constant_and_equal_values(tmp_path):
         tifffile.imwrite(directory / f"{t}.tif", image,
                          photometric="minisblack", metadata={"axes": "ZCYX"})
     for times in ([0], [1], [1, 0, 1]):
-        actual, _ = read_split_times(str(directory), times, dtype="uint8",
+        actual = read_split_times(str(directory), times, dtype="uint8",
                                      intensity_range=(0, 200))
         np.testing.assert_array_equal(actual, np.full((len(times), 2, 2, 5, 6), 128))
-    actual, _ = read_split_times(str(directory), [0, 1], channels=[False, True],
+    actual = read_split_times(str(directory), [0, 1], channels=[False, True],
                                  dtype="uint8", intensity_range=(0, 200))
     np.testing.assert_array_equal(actual, np.full((2, 2, 1, 5, 6), 128))
     with patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded a TIFF")):
@@ -111,7 +111,7 @@ def test_uint8_rescaling_rejects_64_bit_integer_sources(tmp_path, dtype):
     base = 2**53
     image = np.array([[base, base + 1, base + 2, base + 3, base + 4]], dtype=dtype)
     tifffile.imwrite(movie, image, photometric="minisblack")
-    original, _ = read_split_times(str(movie), [0])
+    original = read_split_times(str(movie), [0])
     assert original.dtype == image.dtype
     np.testing.assert_array_equal(original[0, 0, 0], image)
     for bounds in (None, (base, base + 4)):
@@ -133,10 +133,10 @@ def test_uint8_rejects_nonfinite_in_later_frame(tmp_path, value):
         read_split_times(str(movie), [1], dtype="uint8", intensity_range=(0, 10))
     separate_times_hyperstack(str(tmp_path) + "/", movie.name)
     for source in (movie, tmp_path / "movie"):
-        original, _ = read_split_times(str(source), [0, 1])
+        original = read_split_times(str(source), [0, 1])
         np.testing.assert_array_equal(original, image)
         for times, channels in (([0], [1]), ([1], [0])):
-            selected, _ = read_split_times(str(source), times, channels=channels,
+            selected = read_split_times(str(source), times, channels=channels,
                                            dtype="uint8", intensity_range=(0, 10))
             np.testing.assert_array_equal(selected, np.full((1, 1, 1, 5, 6), 26))
         with pytest.raises(ValueError, match="non-finite"):
@@ -171,10 +171,10 @@ def test_uint8_uses_same_pixels_through_batches(tmp_path, kind, batch_size, over
         conversion = {"dtype": "uint8"}
 
     times, channels = [4, 0, 4], [1, 0, 1]
-    selected, _ = read_split_times(str(source), times, channels=channels, **conversion)
+    selected = read_split_times(str(source), times, channels=channels, **conversion)
     np.testing.assert_array_equal(selected, expected[times][:, :, channels])
     if kind == "movie":
-        selected, _ = read_split_times(str(source), [False, True, True, False, False],
+        selected = read_split_times(str(source), [False, True, True, False, False],
                                        channels=[False, True], **conversion)
         np.testing.assert_array_equal(selected, expected[1:3, :, 1:2])
 
@@ -189,6 +189,8 @@ def test_uint8_uses_same_pixels_through_batches(tmp_path, kind, batch_size, over
     tracker = cellSegTrack(str(source), str(tmp_path / "results"), channels=[1],
                            segmentation_args={"method": "cellpose3D",
                                               "model": SimpleNamespace(eval=evaluate)},
+                           tracking_args={"distance_th": 7.5, "distance_th_units": "px",
+                                          "z_th": 2, "z_th_units": "planes"},
                            batch_args=dict(conversion, batch_size=batch_size,
                                            batch_overlap=overlap))
     np.testing.assert_array_equal(tracker.hyperstack, expected[:1, :, 1:2])
@@ -216,7 +218,7 @@ def test_uint8_clipping_changes_weighted_center(tmp_path):
         ({}, [1, 4], 4 / 5),
         ({"dtype": "uint8", "intensity_range": (0, 2)}, [128, 255], 255 / 383),
     ):
-        pixels, _ = read_split_times(str(movie), [0], **args)
+        pixels = read_split_times(str(movie), [0], **args)
         np.testing.assert_array_equal(pixels.ravel(), weights)
         assert nb_weighted_average(np.array([0, 1]), pixels.ravel()) == pytest.approx(center)
 
@@ -236,9 +238,9 @@ def test_same_dtype_load_and_split_skip_conversion(tmp_path):
     image = np.array([[0, 1, 128, 4095, 65535]], dtype=np.uint16)
     tifffile.imwrite(movie, image, photometric="minisblack")
     with patch.object(input_tools, "_rescale_image", side_effect=AssertionError("scaled pixels")):
-        direct, _ = read_split_times(str(movie), [0], dtype=np.uint16)
+        direct = read_split_times(str(movie), [0], dtype=np.uint16)
         separate_times_hyperstack(str(tmp_path) + "/", movie.name, dtype=np.uint16)
-        split, _ = read_split_times(str(tmp_path / "movie"), [0], dtype=np.uint16)
+        split = read_split_times(str(tmp_path / "movie"), [0], dtype=np.uint16)
     for loaded in (direct, split):
         assert loaded.dtype == np.uint16
         np.testing.assert_array_equal(loaded[0, 0, 0], image)

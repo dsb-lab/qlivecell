@@ -49,9 +49,12 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
         return (masks[t],)
 
     results = tmp_path / "results"
-    tracker = cellSegTrack(str(source), str(results), channels=[1, 0],
+    manual = {"voxel_size_um": [1.5, .30, .20], "elapsed_times_s": [4, 34, 69, 99, 132]}
+    tracker = cellSegTrack(str(source), str(results), channels=[1, 0], calibration=manual,
                            segmentation_args={"method": "cellpose3D",
                                               "model": SimpleNamespace(eval=evaluate)},
+                           tracking_args={"distance_th": 7.5, "distance_th_units": "px",
+                                          "z_th": 2, "z_th_units": "planes"},
                            batch_args={"name_format": "frame{:04d}", "dtype": "uint8",
                                        "batch_size": 3, "batch_overlap": 1})
     tracker.cell_segmentation()
@@ -83,6 +86,11 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
                             batch_args={"name_format": "frame{}", "dtype": "uint8",
                                         "intensity_range": (0, 65535)})
     reopened.load(batch_args={"batch_size": 3, "batch_overlap": 2})
+    assert reopened.calibration == {"voxel_size_um": [1.5, .30, .20],
+                                   "time_interval_s": None, "elapsed_times_s": [0, 30, 65, 95, 128]}
+    assert reopened.CT_info.manual_calibration == {
+        "voxel_size_um": [1.5, .30, .20], "elapsed_times_s": [0, 30, 65, 95, 128],
+    }
     assert [list(event) for event in reopened.apoptotic_events] == [[2, 4]]
     assert [[list(role) for role in event] for event in reopened.mitotic_events] == [
         [[0, 1], [1, 2], [2, 2]],
@@ -169,13 +177,11 @@ def test_incompatible_source_is_rejected_before_result_access(tmp_path, director
         if change == "order":
             ordered, indices = celltrack.resolve_image_files(str(second), args["name_format"])
             resolve.return_value = (ordered[::-1], indices[::-1])
-        reopened = cellSegTrack(str(second), str(results), channels=channels, batch_args=args)
-    for load_ct_info in (True, False):
         with patch.object(np, "load", side_effect=AssertionError("read a raster")), \
                 patch.object(np, "save", side_effect=AssertionError("wrote a raster")), \
                 patch.object(celltrack, "save_CT_info", side_effect=AssertionError("wrote metadata")):
             with pytest.raises(ValueError, match=message):
-                reopened.load(load_ct_info=load_ct_info)
+                cellSegTrack(str(second), str(results), channels=channels, batch_args=args)
     assert {file: file.read_bytes() for file in saved} == saved
     assert [file.read_bytes() for file in files] == source_bytes
 

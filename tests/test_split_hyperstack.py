@@ -41,13 +41,13 @@ def test_split_preserves_native_movie(tmp_path, dtype, axes):
         photometric="minisblack", metadata={"axes": axes},
     )
     times = list(range(shape[0]))
-    direct, _ = read_split_times(str(movie), times)
+    direct = read_split_times(str(movie), times)
     assert direct.dtype == expected.dtype
     np.testing.assert_array_equal(direct, expected)
 
     separate_times_hyperstack(str(tmp_path) + "/", movie.name)
     split = tmp_path / "movie"
-    actual, _ = read_split_times(str(split), times)
+    actual = read_split_times(str(split), times)
     np.testing.assert_array_equal(actual, direct)
     assert actual.dtype == direct.dtype
     for t in times:
@@ -59,8 +59,8 @@ def test_split_preserves_native_movie(tmp_path, dtype, axes):
     channels = list(reversed(range(shape[2])))
     if len(channels) > 1:
         channels = [channels[0], channels[-1], channels[0]]
-    actual, _ = read_split_times(str(split), times, channels=channels)
-    direct, _ = read_split_times(str(movie), times, channels=channels)
+    actual = read_split_times(str(split), times, channels=channels)
+    direct = read_split_times(str(movie), times, channels=channels)
     assert actual.dtype == direct.dtype
     np.testing.assert_array_equal(actual, expected[times][:, :, channels])
     np.testing.assert_array_equal(actual, direct)
@@ -77,7 +77,7 @@ def test_split_singleton_spatial_dimensions(tmp_path, shape, imagej):
     tifffile.imwrite(movie, image, photometric="minisblack", metadata={"axes": "TZCYX"})
     separate_times_hyperstack(str(tmp_path) + "/", movie.name)
     split = tmp_path / "movie"
-    actual, _ = read_split_times(str(split), range(shape[0]))
+    actual = read_split_times(str(split), range(shape[0]))
     np.testing.assert_array_equal(actual, image)
     assert actual.dtype == image.dtype
     with tifffile.TiffFile(split / "0.tif") as tif:
@@ -96,7 +96,7 @@ def test_split_uses_declared_input_axes(tmp_path):
     split = tmp_path / "movie"
     assert not split.exists()
     separate_times_hyperstack(str(tmp_path) + "/", movie.name, axes="TYX")
-    actual, _ = read_split_times(str(split), [0, 1])
+    actual = read_split_times(str(split), [0, 1])
     np.testing.assert_array_equal(actual[:, 0, 0], image)
     assert actual.dtype == image.dtype
 

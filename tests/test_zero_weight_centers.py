@@ -124,7 +124,8 @@ def test_tracking_and_concatenation_preparation(multiplane):
     np.testing.assert_array_equal(tracked_masks[1][0], masks[0])
 
     for t in range(2):
-        assert assign_labels(stacks[t], outlines[t], plane_masks[t], 3, (1, 1, 1)) == [[0], [0], [0]]
+        labels = assign_labels(stacks[t], outlines[t], plane_masks[t], 3., (1., 1.))
+        assert labels == [[0], [0], [0]]
         for z, mask in enumerate(masks):
             np.testing.assert_array_equal(plane_masks[t][z][0], mask)
 

@@ -103,7 +103,7 @@ def test_missing_singleton_axes_and_tiff_byte_order_are_compatible(tmp_path):
     tracker = cellSegTrack(str(source), str(tmp_path / "results"))
     np.testing.assert_array_equal(tracker.hyperstack, expected[:1])
     times = [2, 0, 1, 2]
-    selected, _ = read_split_times(str(source), times)
+    selected = read_split_times(str(source), times)
     assert selected.dtype == expected.dtype
     np.testing.assert_array_equal(selected, expected[times])
 
@@ -152,7 +152,7 @@ def test_compatible_headers_through_tracking_and_reopen(tmp_path, mode):
         options = {"dtype": "uint8", "intensity_range": (0, 1020)}
     args.update(options)
     times, channels = [4, 0, 1, 4], [1, 0, 1]
-    selected, _ = read_split_times(str(source), times, name_format="t{:04d}", channels=channels, **options)
+    selected = read_split_times(str(source), times, name_format="t{:04d}", channels=channels, **options)
     assert selected.dtype == expected.dtype
     np.testing.assert_array_equal(selected, expected[times][:, :, channels])
 
@@ -173,6 +173,8 @@ def test_compatible_headers_through_tracking_and_reopen(tmp_path, mode):
             patch.object(tifffile.TiffFile, "__init__", record_open), \
             patch.object(tifffile.TiffFile, "asarray", record_decode):
         tracker = cellSegTrack(str(source), str(results), channels=[0, 1], batch_args=args,
+                               tracking_args={"distance_th": 7.5, "distance_th_units": "px",
+                                              "z_th": 2, "z_th_units": "planes"},
                                segmentation_args={"method": "cellpose3D",
                                                   "model": SimpleNamespace(eval=evaluate)})
         assert decodes == {filenames[0]: 1}
@@ -222,7 +224,7 @@ def test_single_movie_inspects_header_and_decodes_once(tmp_path):
         assert len(decodes) == 1
         assert list(tracker.source_indices) == list(range(5))
         np.testing.assert_array_equal(tracker.hyperstack, image[:1])
-        selected, _ = read_split_times(str(path), [4, 0, 4])
+        selected = read_split_times(str(path), [4, 0, 4])
         assert len(opens) == 3
         assert len(decodes) == 2
     assert selected.dtype == image.dtype

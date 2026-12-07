@@ -27,13 +27,13 @@ def _manual_value(value, field, allow_zero=False):
     return _physical_value(value, 1., field, allow_zero=allow_zero)
 
 
-def _manual_calibration(calibration, total_times):
+def normalize_manual_calibration(calibration, total_times, *, saved=False):
     if calibration is None:
         calibration = {}
     if not isinstance(calibration, dict):
         raise ValueError("calibration must be a dictionary or None.")
     for key in calibration:
-        if key not in ("voxel_size_um", "frame_interval_s", "elapsed_times_s", "override_metadata"):
+        if key not in ("voxel_size_um", "time_interval_s", "elapsed_times_s", "override_metadata"):
             raise ValueError(f"Unknown calibration parameter {key!r}.")
 
     voxel_size = calibration.get("voxel_size_um")
@@ -46,24 +46,79 @@ def _manual_calibration(calibration, total_times):
     voxel_size = [None if value is None else _manual_value(value, f"voxel_size_um ({axis})")
                   for axis, value in zip("ZYX", voxel_size)]
 
-    interval = calibration.get("frame_interval_s")
+    interval = calibration.get("time_interval_s")
     elapsed = calibration.get("elapsed_times_s")
     if interval is not None and elapsed is not None:
-        raise ValueError("Supply either frame_interval_s or elapsed_times_s.")
+        raise ValueError("Supply either time_interval_s or elapsed_times_s.")
     if interval is not None:
-        interval = _manual_value(interval, "frame_interval_s")
+        interval = _manual_value(interval, "time_interval_s")
     if elapsed is not None:
         if (not isinstance(elapsed, (list, tuple, np.ndarray))
                 or (isinstance(elapsed, np.ndarray) and elapsed.ndim != 1)
                 or len(elapsed) != total_times):
             raise ValueError(f"elapsed_times_s must contain one value per observation ({total_times}).")
-        elapsed = [_manual_value(value, "elapsed_times_s", allow_zero=True) for value in elapsed]
+        if saved:
+            for value in elapsed:
+                _manual_value(value, "elapsed_times_s", allow_zero=True)
+            if elapsed[0] != 0:
+                raise ValueError("Saved elapsed_times_s must start at zero.")
+        else:
+            elapsed = [_manual_value(value, "elapsed_times_s", allow_zero=True) for value in elapsed]
         elapsed = _normalize_elapsed_times(elapsed)
 
     override = calibration.get("override_metadata")
     if override is not None and not isinstance(override, bool):
         raise ValueError("override_metadata must be True, False or None.")
-    return voxel_size, interval, elapsed, override
+    settings = {}
+    if any(value is not None for value in voxel_size):
+        settings["voxel_size_um"] = voxel_size
+    if interval is not None:
+        settings["time_interval_s"] = interval
+    if elapsed is not None:
+        settings["elapsed_times_s"] = elapsed
+    if override and settings:
+        settings["override_metadata"] = True
+    return settings
+
+
+def check_calibration_matches(calibration, saved, *, partial=False):
+    for axis, value, expected in zip("ZYX", calibration.get("voxel_size_um", [None]*3),
+                                     saved["voxel_size_um"]):
+        if partial and value is None:
+            continue
+        if value is None or expected is None:
+            matches = value is expected
+        else:
+            matches = isclose(value, expected, rel_tol=1e-6)
+        if not matches:
+            raise ValueError(f'Calibration voxel_size_um ({axis}) differs from info.json '
+                             f'({value!r} vs {expected!r}). Use a separate results directory.')
+
+    interval = calibration.get("time_interval_s")
+    elapsed = calibration.get("elapsed_times_s")
+    saved_interval = saved["time_interval_s"]
+    saved_elapsed = saved["elapsed_times_s"]
+    if interval is None and elapsed is None:
+        matches = partial or (saved_interval is None and saved_elapsed is None)
+    elif interval is not None and saved_interval is not None:
+        matches = isclose(interval, saved_interval, rel_tol=1e-6)
+    elif elapsed is not None and saved_elapsed is not None:
+        matches = all(isclose(time, expected, rel_tol=0., abs_tol=1e-6)
+                      for time, expected in zip(elapsed, saved_elapsed))
+    elif interval is not None and saved_elapsed is not None:
+        matches = _same_regular_timeline(saved_elapsed, interval)
+    elif elapsed is not None and saved_interval is not None:
+        matches = _same_regular_timeline(elapsed, saved_interval)
+    else:
+        matches = False
+    if not matches:
+        raise ValueError("Calibration timing (time_interval_s or elapsed_times_s) differs "
+                         "from info.json. Use a separate results directory.")
+
+
+def _same_regular_timeline(elapsed, interval):
+    return len(elapsed) > 1 and all(isclose(time, t * interval, rel_tol=0., abs_tol=1e-6)
+                                    for t, time in enumerate(elapsed))
 
 
 def _resolve_shared(field, unit, names, values, manual, override, notes):
@@ -138,7 +193,7 @@ def _nominal_conflict(names, headers, elapsed):
         shortest = min(shortest, interval)
         longest = max(longest, interval)
     for name, header in zip(names, headers):
-        interval = header["frame_interval_s"]
+        interval = header["time_interval_s"]
         if interval is not None and (
             not isclose(shortest, interval, rel_tol=1e-6, abs_tol=1e-6)
             or not isclose(longest, interval, rel_tol=1e-6, abs_tol=1e-6)
@@ -160,6 +215,15 @@ def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, n
         if len(known) == len(names):
             explicit = [time for _, time in known]
 
+    if ((explicit is not None and len(explicit) == 1)
+            or (manual_elapsed is not None and len(manual_elapsed) == 1)):
+        interval = _resolve_shared("time interval", "s", names,
+                                   (header["time_interval_s"] for header in headers),
+                                   manual_interval, override, notes)
+        if interval is not None:
+            return interval, None
+        return None, [0.]
+
     if explicit is not None:
         explicit = _normalize_elapsed_times(explicit)
         source = names[0] if len(names) == 1 else f"{names[0]} through {names[-1]}"
@@ -169,7 +233,7 @@ def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, n
         ):
             conflict = f"elapsed_times_s conflicts with recorded acquisition times from {source}"
         elif manual_interval is not None and not _matches_interval(explicit, manual_interval):
-            conflict = f"frame_interval_s conflicts with recorded acquisition times from {source}"
+            conflict = f"time_interval_s conflicts with recorded acquisition times from {source}"
         else:
             conflict = _nominal_conflict(names, headers, explicit)
             if conflict is not None:
@@ -190,8 +254,8 @@ def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, n
             notes.append(f"Manual elapsed_times_s overrides {conflict}.")
         interval = None
     else:
-        interval = _resolve_shared("frame interval", "s", names,
-                                   (header["frame_interval_s"] for header in headers),
+        interval = _resolve_shared("time interval", "s", names,
+                                   (header["time_interval_s"] for header in headers),
                                    manual_interval, override, interval_notes)
 
     for (t1, time1), (t2, time2) in zip(known, known[1:]):
@@ -219,8 +283,11 @@ def _resolve_timing(names, headers, manual_interval, manual_elapsed, override, n
     return interval, manual_elapsed
 
 
-def resolve_experiment_calibration(paths, headers, calibration, total_times):
-    manual_voxel, interval, elapsed, override = _manual_calibration(calibration, total_times)
+def resolve_experiment_calibration(paths, headers, manual_calibration):
+    manual_voxel = manual_calibration.get("voxel_size_um", [None, None, None])
+    interval = manual_calibration.get("time_interval_s")
+    elapsed = manual_calibration.get("elapsed_times_s")
+    override = manual_calibration.get("override_metadata", False)
     names = [basename(path) for path in paths]
     notes = []
     voxel_size = []
@@ -237,4 +304,4 @@ def resolve_experiment_calibration(paths, headers, calibration, total_times):
     interval, elapsed = _resolve_timing(names, headers, interval, elapsed, override, notes)
     for note in notes:
         printfancy(f"Calibration warning. {note}")
-    return {"voxel_size_um": voxel_size, "frame_interval_s": interval, "elapsed_times_s": elapsed}
+    return {"voxel_size_um": voxel_size, "time_interval_s": interval, "elapsed_times_s": elapsed}

@@ -35,7 +35,7 @@ def test_directory_order_matches_source_paths(tmp_path, names, name_format, sour
     write_frames(source, names, images)
 
     times, channels = [len(names) - 1, 0, len(names) - 1], [1, 0]
-    selected, _ = read_split_times(str(source), times, name_format=name_format, channels=channels)
+    selected = read_split_times(str(source), times, name_format=name_format, channels=channels)
     assert selected.dtype == images.dtype
     np.testing.assert_array_equal(selected, images[times][:, :, channels])
 
@@ -60,7 +60,7 @@ def test_directory_suffix_in_path_and_unrelated_entries(tmp_path):
     tracker = cellSegTrack(str(source), str(tmp_path / "results"))
     assert tracker.image_files == [str(source / name) for name in names]
     assert list(tracker.source_indices) == [0, 1, 2]
-    selected, _ = read_split_times(str(source), [2, 0])
+    selected = read_split_times(str(source), [2, 0])
     np.testing.assert_array_equal(selected, images[[2, 0]])
 
 
@@ -87,7 +87,7 @@ def test_single_tiff_keeps_positions_on_normalized_time_axis(tmp_path, extension
     movie = tmp_path / ("movie" + extension)
     images = np.arange(720, dtype=np.uint16).reshape(6, 1, 2, 5, 12)
     tifffile.imwrite(movie, images, photometric="minisblack", metadata={"axes": "TZCYX"})
-    selected, _ = read_split_times(str(movie), [5, 1, 5], channels=[1])
+    selected = read_split_times(str(movie), [5, 1, 5], channels=[1])
     np.testing.assert_array_equal(selected, images[[5, 1, 5], :, 1:2])
 
     tracker = cellSegTrack(str(movie), str(tmp_path / "results"), channels=[0, 1])
@@ -129,6 +129,8 @@ def test_resolved_paths_used_through_tracking_and_reopen(tmp_path, convert):
         tracker = cellSegTrack(str(source), str(results), channels=[0, 1],
                                segmentation_args={"method": "cellpose3D",
                                                   "model": SimpleNamespace(eval=evaluate)},
+                               tracking_args={"distance_th": 7.5, "distance_th_units": "px",
+                                              "z_th": 2, "z_th_units": "planes"},
                                batch_args=args)
         tracker.run()
         assert len(seen) == len(expected)

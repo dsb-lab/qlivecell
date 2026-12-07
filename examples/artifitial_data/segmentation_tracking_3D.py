@@ -25,7 +25,8 @@ segmentation_args={
 }
 
 concatenation3D_args = {
-    'distance_th_z': 20.0, # microns
+    'distance_th': 20.0,
+    'distance_th_units': 'um', # lateral micrometres
     'relative_overlap':False, 
     'use_full_matrix_to_compute_overlap':True, 
     'z_neighborhood':2, 
@@ -34,9 +35,10 @@ concatenation3D_args = {
 }
 
 tracking_args = {
-    "time_step": 1,
     "method": "hungarian",
-    "z_th": 2,
+    "distance_units": "um",
+    "z_th": 2.0,
+    "z_th_units": "um",
     "cost_attributes": ["distance", "volume"],
     "cost_ratios": [0.7, 0.3],
 }
@@ -67,6 +69,7 @@ cST = cellSegTrack(
     path_save,
     segmentation_args=segmentation_args,
     concatenation3D_args=concatenation3D_args,
+    calibration={"voxel_size_um": (8, 1, 1)},  # ZYX from generate_3D_agent_based_data.py
     tracking_args=tracking_args,
     error_correction_args=error_correction_args,
     plot_args=plot_args,

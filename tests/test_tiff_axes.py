@@ -193,7 +193,7 @@ def test_axis_normalization_reaches_segmentation_tracking_and_batches(tmp_path, 
     times = [3, 0, 3]
     channels = [1, 0]
     read_args = {"axes": batch_args["axes"]} if "axes" in batch_args else {}
-    images, _ = read_split_times(str(source), times, channels=channels, **read_args)
+    images = read_split_times(str(source), times, channels=channels, **read_args)
     assert images.dtype == expected.dtype
     np.testing.assert_array_equal(images, expected[times][:, :, channels])
 
@@ -208,6 +208,8 @@ def test_axis_normalization_reaches_segmentation_tracking_and_batches(tmp_path, 
     tracker = cellSegTrack(str(source), str(tmp_path / "results"), channels=[1],
                            segmentation_args={"method": "cellpose3D",
                                               "model": SimpleNamespace(eval=evaluate)},
+                           tracking_args={"distance_th": 7.5, "distance_th_units": "px",
+                                          "z_th": 2, "z_th_units": "planes"},
                            batch_args=batch_args)
     assert tracker.total_times == 4
     np.testing.assert_array_equal(tracker.hyperstack, expected[:1, :, 1:2])

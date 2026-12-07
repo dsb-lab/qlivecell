@@ -218,5 +218,20 @@ def extract_tiff_calibration(tif, kind, shape):
             z_size = _physical_value(description["spacing"], scale, "spacing")
 
     lateral = _lateral_spacing(tif.pages[0].tags, kind, description, ome_pixels)
-    return {"voxel_size": [z_size, *lateral], "frame_interval_s": interval,
+    return {"voxel_size": [z_size, *lateral], "time_interval_s": interval,
             "elapsed_times_s": elapsed, "acquisition_datetime": date}
+
+
+def tiff_spatial_tags(voxel_size):
+    """Return writer options and metadata for representable physical dimensions."""
+    tags, metadata = {}, {}
+    if voxel_size is None:
+        return tags, metadata
+    z_size, y_size, x_size = voxel_size
+    if y_size is not None and x_size is not None:
+        tags = {"resolution": (10000. / x_size, 10000. / y_size),
+                "resolutionunit": "CENTIMETER"}
+        metadata["unit"] = "cm"
+    if z_size is not None:
+        metadata.update(spacing=z_size, zunit="um")
+    return tags, metadata

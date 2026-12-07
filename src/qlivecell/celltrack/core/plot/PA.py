@@ -95,7 +95,6 @@ class PlotAction:
         self.jitcells = CT.jitcells
         self.jitcells_selected = CT.jitcells_selected
 
-        self.CT_info = CT.CT_info
 
         self._masks_stack = CT._masks_stack
         self._napari_masks_stack = self._masks_stack[:, :, :, :, :3].copy()
@@ -157,6 +156,8 @@ class PlotAction:
             self.set_batch = CT.set_batch
             self.batch_rounds = CT.batch_rounds
             self.global_times_list = CT.batch_times_list_global
+            self.bn = CT.batch_number
+            self.tg = self.global_times_list[self.t]
             self.batch_all_rounds_times = CT.batch_all_rounds_times
             self.total_times = CT.total_times
         else:
@@ -164,7 +165,7 @@ class PlotAction:
             self.total_times = CT.times
             self.global_times_list = range(self.times)
 
-        self._tstep = CT._track_args["time_step"]
+        self.calibration = CT.calibration
 
         self.CTlist_of_cells = CT.list_of_cells
         self.CTmito_cells = CT.mito_cells
@@ -490,32 +491,9 @@ class PlotActionCT(PlotAction):
         self.current_state = "START"
 
         self.title = self.fig.text(0.02, 0.96, "", ha="left", va="top", fontsize=1)
-        if self.batch:
-            self.timetxt = self.fig.text(
-                0.02,
-                0.92,
-                "TIME = {timem} min  ({t}/{tt})  ; BATCH = {b}/{bb}".format(
-                    timem=self._tstep * self.tg,
-                    t=self.tg + 1,
-                    tt=self.total_times,
-                    b=self.bn + 1,
-                    bb=self.batch_rounds,
-                ),
-                fontsize=1,
-                ha="left",
-                va="top",
-            )
-        else:
-            self.timetxt = self.fig.text(
-                0.02,
-                0.92,
-                "TIME = {timem} min  ({t}/{tt})".format(
-                    timem=self._tstep * self.t, t=self.t + 1, tt=self.times
-                ),
-                fontsize=1,
-                ha="left",
-                va="top",
-            )
+        self.timetxt = self.fig.text(
+            0.02, 0.92, self._time_label(), fontsize=1, ha="left", va="top",
+        )
         self.instructions = self.fig.suptitle(
             "PRESS ENTER TO START",
             y=0.98,
@@ -1029,24 +1007,7 @@ class PlotActionCT(PlotAction):
         # DEPRECATED self.selected_cells.set(fontsize=width_or_height / scale1)
         # DEPRECATED self.selected_cells.set(text="Selection\n\n" + s)
         self.instructions.set(fontsize=width_or_height / scale2)
-        if self.batch:
-            self.timetxt.set(
-                text="TIME = {timem} min  ({t}/{tt})  ; BATCH = {b}/{bb}".format(
-                    timem=self._tstep * self.tg,
-                    t=self.tg + 1,
-                    tt=self.total_times,
-                    b=self.bn + 1,
-                    bb=self.batch_rounds,
-                ),
-                fontsize=width_or_height / scale2,
-            )
-        else:
-            self.timetxt.set(
-                text="TIME = {timem} min  ({t}/{tt})".format(
-                    timem=self._tstep * self.t, t=self.t + 1, tt=self.times
-                ),
-                fontsize=width_or_height / scale2,
-            )
+        self.timetxt.set(text=self._time_label(), fontsize=width_or_height / scale2)
 
         if self._3d_on:
             self.update_3Dviewer3D()
@@ -1054,6 +1015,20 @@ class PlotActionCT(PlotAction):
         self.title.set(fontsize=width_or_height / scale2)
         self.fig.subplots_adjust(top=0.9, left=0.1)
         self.fig.canvas.draw_idle()
+
+    def _time_label(self):
+        elapsed_times = self.calibration["elapsed_times_s"]
+        time_interval = self.calibration["time_interval_s"]
+        frame = self.tg + 1
+        if elapsed_times is not None:
+            label = f"TIME = {elapsed_times[self.tg]:.12g} s  ({frame}/{self.total_times})"
+        elif time_interval is not None:
+            label = f"TIME = {self.tg * time_interval:.12g} s  ({frame}/{self.total_times})"
+        else:
+            label = f"FRAME {frame}/{self.total_times}"
+        if self.batch:
+            label += f"  BATCH = {self.bn + 1}/{self.batch_rounds}"
+        return label
 
     def sort_list_of_cells(self):
         if len(self.list_of_cells) == 0:
@@ -1680,26 +1655,26 @@ class PlotActionCT(PlotAction):
         import napari
 
         self._3d_on = True
-        xyres = self.CT_info.voxel_size[1]
-        zres = self.CT_info.voxel_size[0]
 
         with qt_platform():
             self.napari_viewer = napari.Viewer(ndisplay=3)
         self.napari_viewer.add_image(
             self._plot_stack,
             name="hyperstack",
-            scale=(zres * self.CTplot_args["dim_change"], 1 / xyres, 1 / xyres),
             rgb=False,
         )
         self.napari_viewer.add_image(
             self._napari_masks_stack,
             name="masks",
-            scale=(zres * self.CTplot_args["dim_change"], 1/xyres, 1/xyres),
             channel_axis=-1,
             colormap=["red", "green", "blue"],
             rendering="iso",
         )
 
+        axis_labels = ("frame", "plane", "display Y (px)", "display X (px)")
+        if self._plot_stack.ndim == 5:
+            axis_labels += ("display channel",)
+        self.napari_viewer.dims.axis_labels = axis_labels
         self.update_3Dviewer3D()
 
     def update_3Dviewer3D(self, update_plot_stacks=False):

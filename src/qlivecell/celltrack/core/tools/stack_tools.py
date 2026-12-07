@@ -79,6 +79,11 @@ def isotropize_stack(
 def isotropize_stackRGB(
     stack, voxel_size, isotropic_fraction=1.0, return_original_idxs=True
 ):
+    if (stack.shape[0] < 2 or None in voxel_size
+            or not np.isclose(voxel_size[1], voxel_size[2], rtol=1e-6, atol=0)):
+        raise ValueError("Isotropization requires multiple Z planes and known Z and equal X/Y spacing.")
+    if stack.shape[1] != stack.shape[-1]:
+        raise ValueError("Isotropization cannot process this channel layout. The fix is deferred to M3.")
     # factor = final n of slices / initial n of slices
     if voxel_size[0] > voxel_size[1]:
         fres = (voxel_size[0] / (voxel_size[1])) * isotropic_fraction
@@ -86,11 +91,17 @@ def isotropize_stackRGB(
         N = np.rint((S - 1) * fres).astype("int16")
         if N < S:
             N = S
+        # The current mapping must land on every native plane before segmentation.
+        if return_original_idxs and any(
+            round(i * int(N) / (S - 1)) * (S - 1) != i * (int(N) - 1)
+            for i in range(1, S - 1)
+        ):
+            raise ValueError("Isotropization would shift native Z planes. The fix is deferred to M3.")
         zoom_factors = (N / S, 1.0, 1.0)
         isotropic_image = np.zeros((N, *stack.shape[1:]))
 
     else:
-        raise Exception("z resolution is higher than xy, cannot isotropize")
+        raise ValueError("Isotropization requires Z spacing greater than the lateral pixel size.")
 
     for ch in range(stack.shape[-1]):
         zoom(

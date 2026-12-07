@@ -10,8 +10,9 @@ from .cell_tools import create_cell, outline_from_mask_nb
 from .ct_tools import (_apply_label_changes, _as_label_changes, _as_label_raster,
                        _check_label_changes, _check_label_destination, _check_label_raster,
                        compute_labels_stack)
+from .experiment_calibration import normalize_manual_calibration
 from .input_tools import (_check_directory_frame, _check_dtype_args, _rescale_bounds,
-                          _write_dtype_frame, resolve_image_files, tif_reader_5D,
+                          _write_dtype_frame, resolve_image_files, _read_tiff_pixels,
                           validate_tiff_sequence)
 from .tools import correct_path
 from skimage.exposure import rescale_intensity
@@ -52,40 +53,6 @@ class CellJSONDecoder(json.JSONDecoder):
                     masks[t][z] = mask.astype(np.int32, copy=False)
 
             return create_cell(label, zs, times, outlines, masks, stacks=None)
-        else:
-            return d
-
-
-class CTinfoJSONDecoder(json.JSONDecoder):
-    def __init__(self, *args, **kwargs):
-        json.JSONDecoder.__init__(self, object_hook=self.object_hook, *args, **kwargs)
-
-    def object_hook(self, d):
-        if "voxel_size" in d:
-            voxel_size = d["voxel_size"]
-            times = d["times"]
-            slices = d["slices"]
-            stack_dims = d["stack_dims"]
-            time_step = d["time_step"]
-            apo_cells = d["apo_cells"]
-            mito_cells = d["mito_cells"]
-            blocked_cells = d["blocked_cells"]
-            nactions = d["nactions"]
-            args = d["args"]
-
-            return cellSegTrack_info(
-                voxel_size,
-                times,
-                slices,
-                stack_dims,
-                time_step,
-                apo_cells,
-                mito_cells,
-                blocked_cells,
-                nactions,
-                args,
-                d.get("source"),
-            )
         else:
             return d
 
@@ -201,9 +168,36 @@ def load_CT_info(path):
     pthsave = correct_path(path)
     file_to_store = pthsave + "info.json"
     with open(file_to_store, "r", encoding="utf-8") as f:
-        cellinfo_dict = json.load(f, cls=CTinfoJSONDecoder)
+        try:
+            info = json.load(f)
+        except ValueError as exc:
+            raise ValueError(f"{file_to_store}: invalid JSON.") from exc
 
-    return cellinfo_dict
+    if not isinstance(info, dict):
+        raise ValueError(f"{file_to_store}: expected a results metadata object.")
+    if {"voxel_size", "xyresolution", "zresolution", "time_step"} & info.keys():
+        raise ValueError(f"{file_to_store}: obsolete calibration fields are unsupported.")
+    calibration = info.get("calibration")
+    manual = info.get("manual_calibration")
+    if not isinstance(calibration, dict) or set(calibration) != {
+        "voxel_size_um", "time_interval_s", "elapsed_times_s",
+    } or not isinstance(manual, dict):
+        raise ValueError(f"{file_to_store}: expected calibration and manual_calibration records.")
+
+    try:
+        times = info["times"]
+        if type(times) is not int or times < 1:
+            raise ValueError("times must be a positive integer.")
+        voxel_size = calibration["voxel_size_um"]
+        if not isinstance(voxel_size, list) or len(voxel_size) != 3:
+            raise ValueError("voxel_size_um must contain three values in ZYX order.")
+        if (voxel_size[1] is None) != (voxel_size[2] is None):
+            raise ValueError("Effective voxel_size_um must have both lateral dimensions or neither.")
+        normalize_manual_calibration(calibration, times, saved=True)
+        info["manual_calibration"] = normalize_manual_calibration(manual, times, saved=True)
+        return cellSegTrack_info(**info)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"{file_to_store}: invalid saved metadata. {exc}") from exc
 
 
 def load_cells_from_json(path=None):
@@ -220,19 +214,17 @@ def load_cells_from_json(path=None):
 
     pthsave = correct_path(path)
 
+    cellinfo_dict = load_CT_info(pthsave)
     file_to_store = pthsave + "cells.json"
     with open(file_to_store, "r", encoding="utf-8") as f:
         cell_dict = json.load(f, cls=CellJSONDecoder)
-
-    file_to_store = pthsave + "info.json"
-    with open(file_to_store, "r", encoding="utf-8") as f:
-        cellinfo_dict = json.load(f, cls=CTinfoJSONDecoder)
 
     return cell_dict, cellinfo_dict
 
 
 from numba.typed import List
 from tifffile import imwrite
+from .tiff_calibration import tiff_spatial_tags
 
 
 def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
@@ -242,18 +234,12 @@ def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
     )
     labels_stack = compute_labels_stack(labels_stack, cells)
 
-    imwrite(
-        path + filename + ".tif",
-        labels_stack,
-        imagej=True,
-        resolution=(1 / CT_info.voxel_size[1], 1 / CT_info.voxel_size[1]),
-        metadata={
-            "spacing": CT_info.zresolution,
-            "unit": "um",
-            "finterval": 300,
-            "axes": imagejformat,
-        },
-    )
+    tags, metadata = tiff_spatial_tags(CT_info.calibration["voxel_size_um"])
+    metadata["axes"] = imagejformat
+    interval = CT_info.calibration["time_interval_s"]
+    if interval is not None:
+        metadata.update(finterval=interval, tunit="s")
+    imwrite(path + filename + ".tif", labels_stack, imagej=True, metadata=metadata, **tags)
 
 
 def save_4Dstack(
@@ -282,18 +268,9 @@ def save_4Dstack(
     else:
         fullfilename = path + filename + ".tif"
 
-    imwrite(
-        fullfilename,
-        new_masks,
-        imagej=True,
-        resolution=(1 / voxel_size[1], 1 / voxel_size[1]),
-        metadata={
-            "spacing": voxel_size[0],
-            "unit": "um",
-            "finterval": 300,
-            "axes": imagejformat,
-        },
-    )
+    tags, metadata = tiff_spatial_tags(voxel_size)
+    metadata["axes"] = imagejformat
+    imwrite(fullfilename, new_masks, imagej=True, metadata=metadata, **tags)
 
 
 def save_3Dstack(
@@ -318,17 +295,9 @@ def save_3Dstack(
 
     else:
         new_masks = stack_3D
-    imwrite(
-        path + filename,
-        new_masks,
-        imagej=True,
-        resolution=(1 / voxel_size[1], 1 / voxel_size[1]),
-        metadata={
-            "spacing": voxel_size[0],
-            "unit": "um",
-            "axes": imagejformat,
-        },
-    )
+    tags, metadata = tiff_spatial_tags(voxel_size)
+    metadata["axes"] = imagejformat
+    imwrite(path + filename, new_masks, imagej=True, metadata=metadata, **tags)
 
 
 def save_2Dtiff(path, filename, image, voxel_size, imagejformat="CYX"):
@@ -345,16 +314,9 @@ def save_2Dtiff(path, filename, image, voxel_size, imagejformat="CYX"):
 
     else:
         new_masks = image
-    imwrite(
-        path + filename,
-        new_masks,
-        imagej=True,
-        resolution=(1 / voxel_size[1], 1 / voxel_size[1]),
-        metadata={
-            "unit": "um",
-            "axes": imagejformat,
-        },
-    )
+    tags, metadata = tiff_spatial_tags((None, *voxel_size[1:]))
+    metadata["axes"] = imagejformat
+    imwrite(path + filename, new_masks, imagej=True, metadata=metadata, **tags)
 
 
 def read_split_times(
@@ -388,7 +350,7 @@ def read_split_times(
         if image_files is not None and dtype is not None and intensity_range is None:
             validate_tiff_sequence(image_files, axes, dtype, intensity_range)
     if image_files is None:
-        IMGS, metadata = tif_reader_5D(path_data, axes=axes)
+        IMGS = _read_tiff_pixels(path_data, axes)
         if channels is None:
             channels = list(range(IMGS.shape[2]))
         times = list(times)
@@ -401,10 +363,10 @@ def read_split_times(
             converted = np.empty(shape, dtype=dtype)
             for i, t in enumerate(times):
                 _write_dtype_frame(IMGS[t], converted[i], channels, bounds)
-            return converted, metadata
+            return converted
         IMGS = IMGS[times]
         IMGS = IMGS[:, :, channels, :, :]
-        return np.array(IMGS), metadata
+        return np.array(IMGS)
 
     IMGS = []
     reference = None
@@ -414,7 +376,7 @@ def read_split_times(
         if t < 0:
             raise IndexError("Directory time indices must be nonnegative positions.")
         path = image_files[t]
-        IMG, metadata = tif_reader_5D(path, axes=axes)
+        IMG = _read_tiff_pixels(path, axes)
         reference, bounds = _check_directory_frame(
             path, IMG.shape, IMG.dtype, reference, dtype, intensity_range,
         )
@@ -430,9 +392,7 @@ def read_split_times(
             IMG = IMG[:, :, channels, :, :]
             IMGS.append(IMG[0])
         del IMG
-    if dtype is not None:
-        return IMGS, metadata
-    return np.array(IMGS), metadata
+    return np.asarray(IMGS)
 
 
 def read_split_vectors(

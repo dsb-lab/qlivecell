@@ -38,9 +38,9 @@ class TestTrackingCapacity(unittest.TestCase):
     def track(self, method, lab_max):
         args = fill_tracking_args({"method": method})
         if method == "greedy":
-            return greedy_tracking(self.labels, self.centers, (1, 1, 1), args, lab_max)
+            return greedy_tracking(self.labels, self.centers, (1, 1), 7.5, 2, lab_max)
         return hungarian_tracking(
-            self.labels, self.centers, self.outlines, self.masks, (1, 1, 1), args, lab_max
+            self.labels, self.centers, self.outlines, self.masks, (1, 1), 2, args, lab_max
         )
 
     def test_allocates_up_to_limit_and_continues_existing_tracks(self):
@@ -96,7 +96,12 @@ class TestTrackingCapacity(unittest.TestCase):
         paths = [results / f"{t}.npy" for t in range(3)]
         for path, frame in zip(paths, raw):
             np.save(path, frame)
-        tracker = cellSegTrack(str(movie), str(results), tracking_args={"method": method})
+        tracking_args = {"method": method}
+        if method == "greedy":
+            tracking_args.update(distance_th=7.5, distance_th_units="px")
+        else:
+            tracking_args["distance_units"] = "px"
+        tracker = cellSegTrack(str(movie), str(results), tracking_args=tracking_args)
         tracker.jitcells = extract_jitcells_from_label_stack(raw)
         return tracker, paths, raw
 

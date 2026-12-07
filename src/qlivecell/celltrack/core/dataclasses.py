@@ -35,11 +35,11 @@ def _check_cell_label(label):
 
 @dataclass
 class cellSegTrack_info:
-    voxel_size : list
+    calibration: dict
+    manual_calibration: dict
     times: list
     slices: int
     stack_dims: tuple
-    time_step: float
     apo_cells: list
     mito_cells: list
     blocked_cells: list

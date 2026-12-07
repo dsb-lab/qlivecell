@@ -11,6 +11,7 @@ from qlivecell.celltrack.core.dataclasses import (
     LABEL_DTYPE,
     MAX_CELL_LABEL,
     Cell,
+    cellSegTrack_info,
     construct_Cell_from_jitCell,
     construct_jitCell_from_Cell,
     jitCell,
@@ -304,7 +305,13 @@ class TestCellConversions(unittest.TestCase):
             [(x, y) for y in range(5) for x in range(5) if (x, y) != (2, 2)] + [(8, 9)]
         )
         with tempfile.TemporaryDirectory(prefix="qlivecell-cell-json-") as directory:
-            save_cells_to_json([cell], {}, directory)
+            info = cellSegTrack_info(
+                calibration={"voxel_size_um": [None, None, None],
+                             "time_interval_s": None, "elapsed_times_s": None},
+                manual_calibration={}, times=70001, slices=70001, stack_dims=(10, 10),
+                apo_cells=[], mito_cells=[], blocked_cells=[], nactions=0, args={},
+            )
+            save_cells_to_json([cell], info, directory)
             data = json.loads((Path(directory) / "cells.json").read_text(encoding="utf-8"))
             self.assertNotIn("id", data[0])
             cells, _ = load_cells_from_json(directory)

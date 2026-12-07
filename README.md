@@ -261,14 +261,14 @@ Supply a `calibration` dictionary when you know values that are missing from the
 TIFFs. Spatial sizes are in micrometres in `(Z, Y, X)` order. Time is in seconds.
 
 ```python
-calibration = {"voxel_size_um": (1.5, None, None), "frame_interval_s": 300}
+calibration = {"voxel_size_um": (1.5, None, None), "time_interval_s": 300}
 cST = cellSegTrack("path/to/image_data", "path/to/output", calibration=calibration)
 
 # Use one elapsed time per observation, in dense source order, for irregular timing.
 calibration = {"elapsed_times_s": [0, 300, 610, 920]}
 ```
 
-`None` leaves a value unspecified. Supply either `frame_interval_s` or
+`None` leaves a value unspecified. Supply either `time_interval_s` or
 `elapsed_times_s`. Sizes and intervals must be finite and positive. Elapsed
 times must be finite, nonnegative and strictly increasing. Manual values
 agreeing with TIFF metadata are accepted. Set `override_metadata=True` with
@@ -300,16 +300,158 @@ times `[5, 35, 95, 125]` produce `[0, 30, 90, 120]` seconds. Changing the
 origin preserves the gaps. The calibration retains one effective frame
 interval or elapsed-time vector. Both are `None` when timing is unknown.
 
-At this stage, `cST.calibration` describes the experiment in memory.
-Segmentation, tracking, visualization and reopening still use the existing
-calibration settings and persistence. M2.5.3 will consolidate these paths
-and standardize terminology. Use `voxel_size` for the one authoritative ZYX
-representation in 2D and 3D, with `None` for unknown or inapplicable Z. Use
-`pixel_size` when referring specifically to the lateral dimensions derived
-from `voxel_size`. Prefer `frame_interval` and `elapsed_times` for temporal
-calibration and keep explicit unit suffixes in public parameters. The
-removal of obsolete names such as `xyresolution`, `zresolution` and
-`time_step` is part of M2.5.3. TIFF fields retain their format-specific names.
+`cST.calibration` is the authoritative experiment calibration. The tracker
+resolves it during source header inspection. Batch loading reads pixels
+without reinterpreting calibration. `tif_reader_5D()` returns pixels and
+normalized source calibration for a standalone TIFF. `read_split_times()`
+returns the requested pixel or raster array.
+
+Use `voxel_size` for the one ZYX spatial representation and `pixel_size` for
+its lateral YX dimensions. Cell centers retain ZXY indices. Physical
+lateral distances multiply X by the X pixel size and Y by the Y pixel
+size. For example, with `[1.5, 0.30, 0.20]` µm, four pixels represent
+0.80 µm along X and 1.20 µm along Y. Unknown or inapplicable Z is `None`.
+TIFF metadata retains its format-specific field names.
+
+Calibration metadata uses fixed canonical units in its keys, such as
+`voxel_size_um` for micrometres and `time_interval_s` for seconds. Algorithm
+settings supporting more than one unit use a numeric value and a matching
+`_units` setting. A calculated quantity without a numerical threshold may
+use a units setting alone. Physical units are the default for biologically
+meaningful settings. Possible future examples are `sigma=0.5` with `sigma_units="um"`
+and `min_area=50` with `min_area_units="um2"`. These examples describe the
+convention for future parameters.
+
+Native-grid segmentation and manual drawing work on native image pixels
+and planes. For 2D-to-3D concatenation, `distance_th=3.0` and
+`distance_th_units="um"` restore the historical 3 µm threshold.
+Objects on adjacent Z planes are candidates when their lateral centroid
+distance is strictly less than the threshold. The calculation scales X
+and Y independently using their pixel sizes from the experiment calibration
+and uses the same units to rank candidates. Z determines which planes are
+adjacent. Its spacing does not enter the calculation.
+
+Physical concatenation across multiple planes requires known X and Y pixel
+sizes. Supply missing values via `calibration["voxel_size_um"]` in ZYX
+order or explicitly select `distance_th_units="px"`. Direct 3D segmentation,
+single-plane segmentation, and workflows with concatenation disabled need
+no calibration for concatenation.
+
+Isotropization requires known Z and equal lateral spacing. The current kernel
+rejects layouts or sampling grids where its known defects would affect channel
+selection or the mapping back to native Z planes.
+
+Greedy tracking defaults to the historical physical thresholds of
+`distance_th=7.5` and `z_th=2.0`, with `distance_th_units="um"` and
+`z_th_units="um"`. In physical mode, lateral displacement scales X and
+Y with their respective pixel sizes from the experiment calibration.
+The lateral distance must be strictly below its finite, positive threshold.
+The separate axial comparison scales the difference in representative
+plane indices by Z spacing and accepts equality. The axial threshold
+must be finite and nonnegative. Zero measures a same-plane limit.
+Single-plane tracking ignores axial settings and needs no Z spacing.
+
+Supply missing physical calibration through `calibration["voxel_size_um"]`
+in ZYX order. Select `distance_th_units="px"` for native lateral distances
+or `z_th_units="planes"` for an axial limit in whole planes. Lateral and
+axial units can be selected independently. A physical criterion with missing
+calibration raises an error.
+
+Greedy tracking accepts mutual nearest neighbours. An axial displacement
+above the limit substitutes a finite distance of 100, which can still
+pass the lateral check when the lateral threshold is greater than 100.
+The matcher makes a single pass and can fail on empty observations.
+
+Hungarian tracking uses `distance_units="um"` by default for its lateral
+centroid displacement cost. Set `distance_units="px"` for native lateral
+distances. The independent axial comparison defaults to `z_th=2.0` and
+`z_th_units="um"`. Set `z_th_units="planes"` to specify a whole-plane limit.
+The axial threshold must be finite and nonnegative. It accepts equality,
+and zero measures a same-plane limit. A single-plane image needs no Z
+spacing. An active physical distance cost requires X and Y pixel sizes
+and, for multi-plane data with a physical axial threshold, Z spacing.
+Supply missing sizes via `calibration["voxel_size_um"]` or explicitly
+select native units for the corresponding axis.
+
+Hungarian uses lateral displacement as a cost term without a lateral
+cutoff. Exceeding the axial threshold replaces the distance cost term's
+displacement with the finite value 100 before weighting. Munkres can
+still select that pair. When the distance term is omitted or has zero
+weight, the axial comparison and all spatial calibration for this term
+are unnecessary. Shape and size terms continue to use native geometry.
+
+The current `volume` cost is the absolute difference in pixel counts on
+the representative planes. The `shape` cost is directed Hausdorff distance
+between native outlines. Combining these terms with the lateral distance
+mixes numerical scales. For example, with distance and size weights of
+0.6 and 0.2, candidates displaced by one and three pixels with pixel-count
+differences of three and zero have native costs of 1.20 and 1.80. At
+0.20 µm/pixel, their costs become 0.72 and 0.36. The preferred association
+changes even though the displacement ranking agrees. Cost weights and
+`distance_units` will be reviewed in M4 as part of displacement eligibility
+and composite cost design.
+
+Acquisition timing is configured through `calibration`, replacing
+`tracking_args["time_step"]`. The GUI shows elapsed seconds from the
+dense global frame index and displays a frame counter when timing is
+unknown. Correction views use native display indices. The lineage
+viewer uses physical spatial scales where sufficient calibration is
+available and labels native dimensions explicitly otherwise. Napari
+display transforms remain M8 and M11 work.
+
+### Reopening calibrated results
+
+Run `cellSegTrack(images, results)` followed by `cST.load()` to reopen
+an experiment with its original calibration. Reuse the image input
+settings that define the saved source association. Batch size, overlap
+and display settings can change.
+
+`info.json` stores the effective calibration and the manual choices used
+to resolve it. For example, a manual X spacing and interval can produce
+this record when the TIFF supplies Y spacing but lacks Z spacing.
+
+```json
+{
+  "calibration": {
+    "voxel_size_um": [null, 0.30, 0.20],
+    "time_interval_s": 300,
+    "elapsed_times_s": null
+  },
+  "manual_calibration": {
+    "voxel_size_um": [null, null, 0.20],
+    "time_interval_s": 300
+  }
+}
+```
+
+`manual_calibration` is empty for metadata-only calibration. It preserves
+supplied axes, the chosen timing representation with elapsed times relative
+to the first observation, and `override_metadata: true` when requested.
+qlivecell uses those choices to resolve current TIFF declarations, checks
+the result against the saved effective calibration, and restores the
+saved values. Source declarations are read from the TIFF headers.
+
+You can explicitly supply calibration when reopening as a compatibility
+check. Omitted values and `None` axes leave the saved choices in place.
+`override_metadata` cannot change either the restored override policy or
+the effective calibration. Use a separate results directory to process
+with different calibration. Equivalent normalized spatial values are
+accepted within the TIFF comparison precision. Equivalent regular and
+explicit timelines are accepted when there are at least two observations.
+A single elapsed time of zero conveys no time interval. Unknown values
+remain distinct from known physical quantities.
+
+Changes in source declarations are detected when they affect the
+calibration resolved with the original choices or conflict with those
+choices. A change masked by an original override cannot be identified
+from the saved calibration. No source declaration history is stored.
+Malformed calibration, obsolete fields and older results without both
+records are rejected before saved rasters are loaded.
+
+TIFF splitting and export write representable calibrated axes and omit
+unavailable spacing. When one lateral dimension is unavailable the TIFF
+writers omit the lateral tag pair. Preserving partial lateral metadata and
+recorded per-observation times in output files remains M2.6 work.
 
 ### Input dtype and intensity range
 
@@ -399,6 +541,15 @@ M10 will handle saving and restoring the complete analysis configuration.
 
 ### M3 segmentation roadmap
 
+#### 3D concatenation
+
+A synthetic collision during greedy reassignment produces duplicate labels
+on one plane (`[[0], [1, 0, 1]]`). M3 will investigate that defect and review
+two other observed behaviors. Objects with zero overlap can be associated
+when they pass the lateral distance gate. The barrier pass can remove an
+intermediate section. These behaviors warrant review of the intended criteria.
+
+
 #### Image preprocessing
 
 Preprocessing is optional and applies only to segmentation. Users explicitly
@@ -416,6 +567,24 @@ without regenerating preprocessed images.
 M3 will investigate filtering, normalization, background subtraction,
 isotropization, and other relevant preprocessing operations. M10 will provide
 for persisting the selected operations, parameters, and execution order.
+
+### M4 tracking roadmap
+
+- Compare representative-plane and volumetric centroid definitions, and
+  geometric and intensity-weighted centers. Review `compute_center_method`
+  before adding settings for center calculation.
+- Use consistent physical-first parameters and independent lateral and axial
+  displacement criteria across tracking algorithms. Enforce eligibility
+  separately from assignment costs. Review `distance_units`, greedy matching,
+  Hungarian assignment, unmatched cells, and empty observations.
+- Rename the current `volume` cost to representative-plane area. Investigate
+  true volumetric size as a separate cost, review shape comparison, and
+  normalize composite costs.
+- Investigate gap-aware and elapsed-time-aware tracking.
+- Evaluate btrack, TrackMate LAP and Kalman approaches, Ultrack, and Trackpy
+  early. Check compatibility with sparse masks, native geometry, batching,
+  cell identities, annotations, and manual correction. Compare scientific
+  accuracy, runtime, and memory use.
 
 ### Temporal input roadmap
 
@@ -446,6 +615,7 @@ for persisting the selected operations, parameters, and execution order.
   the public API and integrates temporal input settings into the universal
   configuration dictionary. It will also incorporate the `calibration`
   dictionary.
+- **M11** will provide graphical configuration for the analysis settings.
 
 Dense internal indices cover processed observations only. For example, valid
 acquisition indices 0, 1, 3, 4 and 6 could map to internal positions 0 through

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from qlivecell.celltrack.core.tools.input_tools import inspect_tiff_source, tif_reader_5D
+from qlivecell.celltrack.core.tools.input_tools import _read_tiff_pixels, inspect_tiff_source, tif_reader_5D
 
 
 @pytest.mark.parametrize("resolution,metadata,expected", [
@@ -27,7 +27,7 @@ def test_imagej_spatial_calibration(tmp_path, resolution, metadata, expected):
     image = np.arange(2*6*8, dtype=np.uint16).reshape(2, 6, 8)
     tifffile.imwrite(path, image, imagej=True, photometric="minisblack", resolution=resolution,
                      metadata=dict(axes="ZYX", **metadata))
-    shape, dtype, axes, cal = inspect_tiff_source(path, None, read_calibration=True)
+    shape, dtype, axes, cal = inspect_tiff_source(path, None)
     assert (shape, dtype, axes) == ((1, 2, 1, 6, 8), image.dtype, "ZYX")
     assert cal["voxel_size"] == pytest.approx(expected)
 
@@ -55,9 +55,9 @@ def test_planar_calibration(tmp_path, options, metadata, expected):
     image = np.arange(48, dtype=np.uint16).reshape(6, 8)
     tifffile.imwrite(path, image, photometric="minisblack", metadata={"axes": "YX", **metadata},
                      **options)
-    data, metadata = tif_reader_5D(path, read_calibration=True)
+    data, metadata = tif_reader_5D(path)
     np.testing.assert_array_equal(data, image[None, None, None])
-    assert metadata["calibration"]["voxel_size"] == pytest.approx(expected)
+    assert metadata["voxel_size"] == pytest.approx(expected)
 
 
 def test_missing_resolution_tag_preserves_other_axis(tmp_path):
@@ -70,7 +70,7 @@ def test_missing_resolution_tag_preserves_other_axis(tmp_path):
     with path.open("r+b") as output:
         output.seek(offset)
         output.write(struct.pack(byteorder + "H", 65000))
-    _, _, _, cal = inspect_tiff_source(path, None, read_calibration=True)
+    _, _, _, cal = inspect_tiff_source(path, None)
     assert cal["voxel_size"] == [None, None, .20]
 
 
@@ -86,8 +86,8 @@ def test_shaped_calibration_matches_split_writer(tmp_path):
         assert tif.series[0].kind == "shaped"
         assert int(tif.pages[0].tags["ResolutionUnit"].value) == 2
 
-    data, metadata = tif_reader_5D(path, read_calibration=True)
-    assert metadata["calibration"]["voxel_size"] == pytest.approx([1.5, .30, .20])
+    data, metadata = tif_reader_5D(path)
+    assert metadata["voxel_size"] == pytest.approx([1.5, .30, .20])
     assert data.dtype == image.dtype
     np.testing.assert_array_equal(data, image[None])
     assert path.read_bytes() == before
@@ -109,7 +109,7 @@ def test_ome_spatial_calibration(tmp_path, resolution, unit, calibration, expect
     tifffile.imwrite(path, np.zeros((2, 6, 8), dtype=np.uint16), ome=True, photometric="minisblack",
                      metadata=dict(axes="ZYX", **calibration), resolution=resolution,
                      resolutionunit=unit)
-    _, _, _, cal = inspect_tiff_source(path, None, read_calibration=True)
+    _, _, _, cal = inspect_tiff_source(path, None)
     assert cal["voxel_size"] == pytest.approx(expected)
 
 
@@ -133,7 +133,7 @@ def test_invalid_or_conflicting_spacing(tmp_path, format, fields, resolution_uni
                      resolutionunit=resolution_unit, metadata=dict(axes="ZYX", **fields))
     with pytest.raises(ValueError, match=f"invalid.tif: .*{message}"), patch.object(
             tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded a TIFF")):
-        tif_reader_5D(path, read_calibration=True)
+        tif_reader_5D(path)
 
 
 def test_zero_resolution_is_invalid_when_calibrated(tmp_path):
@@ -143,7 +143,7 @@ def test_zero_resolution_is_invalid_when_calibrated(tmp_path):
     with tifffile.TiffFile(path, mode="r+") as tif:
         tif.pages[0].tags["XResolution"].overwrite((0, 1))
     with pytest.raises(ValueError, match="XResolution must be finite and positive"):
-        inspect_tiff_source(path, None, read_calibration=True)
+        inspect_tiff_source(path, None)
 
 
 @pytest.mark.parametrize("metadata,expected", [
@@ -157,24 +157,24 @@ def test_zero_resolution_is_invalid_when_calibrated(tmp_path):
     ({"finterval": 10, "tunit": "frames"}, None),
     ({}, None),
 ])
-def test_imagej_frame_interval(tmp_path, metadata, expected):
+def test_imagej_time_interval(tmp_path, metadata, expected):
     path = tmp_path / "movie.tif"
     tifffile.imwrite(path, np.zeros((3, 6, 8), dtype=np.uint16), imagej=True,
                      photometric="minisblack", metadata=dict(axes="TYX", **metadata))
-    _, _, _, cal = inspect_tiff_source(path, None, read_calibration=True)
-    assert cal["frame_interval_s"] == pytest.approx(expected)
+    _, _, _, cal = inspect_tiff_source(path, None)
+    assert cal["time_interval_s"] == pytest.approx(expected)
     assert cal["elapsed_times_s"] is None
 
 
 @pytest.mark.parametrize("format,field", [("imagej", "finterval"), ("ome", "TimeIncrement")])
 @pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), "abc"])
-def test_invalid_frame_interval(tmp_path, format, field, value):
+def test_invalid_time_interval(tmp_path, format, field, value):
     path = tmp_path / "movie.tif"
     tifffile.imwrite(path, np.zeros((3, 6, 8), dtype=np.uint16), photometric="minisblack",
                      imagej=format == "imagej", ome=format == "ome",
                      metadata={"axes": "TYX", field: value})
     with pytest.raises(ValueError, match=f"{field} must be finite and positive"):
-        inspect_tiff_source(path, None, read_calibration=True)
+        inspect_tiff_source(path, None)
 
 
 @pytest.mark.parametrize("fields,values,units,expected_interval,expected_elapsed", [
@@ -203,8 +203,8 @@ def test_ome_acquisition_timing(tmp_path, fields, values, units, expected_interv
             metadata["Plane"].append(plane)
     tifffile.imwrite(path, np.zeros((3, 2, 6, 8), dtype=np.uint16), ome=True,
                      photometric="minisblack", metadata=metadata)
-    _, _, _, cal = inspect_tiff_source(path, None, read_calibration=True)
-    assert cal["frame_interval_s"] == pytest.approx(expected_interval)
+    _, _, _, cal = inspect_tiff_source(path, None)
+    assert cal["time_interval_s"] == pytest.approx(expected_interval)
     assert cal["elapsed_times_s"] == pytest.approx(expected_elapsed)
 
 
@@ -220,7 +220,7 @@ def test_ome_invalid_plane_timing(tmp_path, values, message):
                      photometric="minisblack",
                      metadata={"axes": "TZYX", "Plane": {"DeltaT": values}})
     with pytest.raises(ValueError, match=message):
-        inspect_tiff_source(path, None, read_calibration=True)
+        inspect_tiff_source(path, None)
 
 
 
@@ -241,9 +241,9 @@ def test_ome_plane_timing_uses_the_t_index(tmp_path, invalid):
         tif.pages[0].tags["ImageDescription"].overwrite(xml.replace("".join(planes), reordered))
     if invalid:
         with pytest.raises(ValueError, match="plane indices are outside the TIFF shape"):
-            inspect_tiff_source(path, None, read_calibration=True)
+            inspect_tiff_source(path, None)
     else:
-        _, _, _, cal = inspect_tiff_source(path, None, read_calibration=True)
+        _, _, _, cal = inspect_tiff_source(path, None)
         assert cal["elapsed_times_s"] == [0, 30, 90]
 
 
@@ -260,8 +260,8 @@ def test_ome_per_file_acquisition_date(tmp_path, date, expected):
         metadata["AcquisitionDate"] = date
     tifffile.imwrite(path, np.zeros((6, 8), dtype=np.uint16), ome=True,
                      datetime="2020:03:04 01:02:03", metadata=metadata)
-    _, _, _, cal = inspect_tiff_source(path, None, read_calibration=True)
-    assert cal == {"voxel_size": [None]*3, "frame_interval_s": None,
+    _, _, _, cal = inspect_tiff_source(path, None)
+    assert cal == {"voxel_size": [None]*3, "time_interval_s": None,
                    "elapsed_times_s": None, "acquisition_datetime": expected}
 
 
@@ -288,18 +288,14 @@ def test_calibration_reuses_header_and_preserves_pixels(tmp_path, format):
             tifffile.TiffFile, "asarray", decode):
         header = inspect_tiff_source(path, None)
         assert calls == {"header": 1}
+        assert header[:3] == ((3, 2, 1, 6, 8), image.dtype, "TZYX")
         calls.clear()
-        calibrated = inspect_tiff_source(path, None, read_calibration=True)
-        assert calls == {"header": 1}
-        assert calibrated[:3] == header == ((3, 2, 1, 6, 8), image.dtype, "TZYX")
-        calls.clear()
-        unchanged, legacy = tif_reader_5D(path)
+        unchanged = _read_tiff_pixels(path, None)
         assert calls == {"header": 1, "pixels": 1}
         calls.clear()
-        data, metadata = tif_reader_5D(path, read_calibration=True)
+        data, calibration = tif_reader_5D(path)
         assert calls == {"header": 1, "pixels": 1}
-    assert metadata.pop("calibration") == calibrated[3]
-    assert metadata == legacy
+    assert calibration == header[3]
     assert data.dtype == unchanged.dtype == image.dtype
     np.testing.assert_array_equal(data, image[:, :, None])
     np.testing.assert_array_equal(data, unchanged)

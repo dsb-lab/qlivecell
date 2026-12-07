@@ -1,3 +1,5 @@
+from math import hypot
+
 import numpy as np
 from numba import njit, typeof
 from numba.typed import List
@@ -274,39 +276,38 @@ def extract_cell_centers(stack, Outlines, Masks):
 
 
 def compute_distances_with_pre_post_z(
-    stack, Outlines, Masks, distance_th_z, voxel_size
+    stack, Outlines, Masks, distance_th, lateral_scale
 ):
     centersi, centersj = extract_cell_centers(stack, Outlines, Masks)
     slices = stack.shape[0]
+    y_scale, x_scale = lateral_scale
     distances_idx = []
     distances_val = []
-    distance_th = distance_th_z / voxel_size[0]
     for z in range(slices):
         distances_idx.append([])
         distances_val.append([])
         for cell in range(len(centersi[z])):
             distances_idx[z].append([])
             distances_val[z].append([])
-            poscell = np.array([centersi[z][cell], centersj[z][cell]])
+            y, x = centersi[z][cell], centersj[z][cell]
             distances_idx[z][cell].append([])
             distances_idx[z][cell].append([])
             distances_val[z][cell].append([])
             distances_val[z][cell].append([])
             if z > 0:
+                # Subtract native coordinates first to keep the cutoff independent of the origin.
                 for cellpre, _ in enumerate(centersi[z - 1]):
-                    poscell2 = np.array(
-                        [centersi[z - 1][cellpre], centersj[z - 1][cellpre]]
-                    )
-                    dist = np.linalg.norm(poscell - poscell2)
+                    dy = (y - centersi[z - 1][cellpre]) * y_scale
+                    dx = (x - centersj[z - 1][cellpre]) * x_scale
+                    dist = hypot(dx, dy)
                     if dist < distance_th:
                         distances_idx[z][cell][0].append(cellpre)
                         distances_val[z][cell][0].append(dist)
             if z < slices - 1:
                 for cellpost, _ in enumerate(centersi[z + 1]):
-                    poscell2 = np.array(
-                        [centersi[z + 1][cellpost], centersj[z + 1][cellpost]]
-                    )
-                    dist = np.linalg.norm(poscell - poscell2)
+                    dy = (y - centersi[z + 1][cellpost]) * y_scale
+                    dx = (x - centersj[z + 1][cellpost]) * x_scale
+                    dist = hypot(dx, dy)
                     if dist < distance_th:
                         distances_idx[z][cell][1].append(cellpost)
                         distances_val[z][cell][1].append(dist)
@@ -330,9 +331,9 @@ def remove_short_cells(stack, labels, Outlines, Masks, min_cell_planes):
                 Masks[z].pop(id_l)
 
 
-def assign_labels(stack, Outlines, Masks, distance_th_z, voxel_size):
+def assign_labels(stack, Outlines, Masks, distance_th, lateral_scale):
     distances_idx, distances_val = compute_distances_with_pre_post_z(
-        stack, Outlines, Masks, distance_th_z, voxel_size
+        stack, Outlines, Masks, distance_th, lateral_scale
     )
     slices = stack.shape[0]
     labels = []
@@ -406,12 +407,12 @@ def assign_labels_direct(Outlines):
             labels[z].append(label)
     return labels
 
-def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, voxel_size):
+def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale):
     printfancy("")
     printfancy("running concatenation correction... (1/2)")
 
     labels = assign_labels(
-        stack, Outlines, Masks, conc3D_args["distance_th_z"], voxel_size
+        stack, Outlines, Masks, distance_th, lateral_scale
     )
     separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
 
@@ -422,7 +423,7 @@ def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, voxel_size):
     printfancy("running concatenation correction... (2/2)")
 
     labels = assign_labels(
-        stack, Outlines, Masks, conc3D_args["distance_th_z"], voxel_size
+        stack, Outlines, Masks, distance_th, lateral_scale
     )
     separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
 
@@ -433,7 +434,7 @@ def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, voxel_size):
     printfancy("running short cell removal...")
 
     labels = assign_labels(
-        stack, Outlines, Masks, conc3D_args["distance_th_z"], voxel_size
+        stack, Outlines, Masks, distance_th, lateral_scale
     )
     remove_short_cells(stack, labels, Outlines, Masks, conc3D_args["min_cell_planes"])
 
@@ -446,7 +447,7 @@ def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, voxel_size):
     printclear()
 
     labels = assign_labels(
-        stack, Outlines, Masks, conc3D_args["distance_th_z"], voxel_size
+        stack, Outlines, Masks, distance_th, lateral_scale
     )
 
     return labels

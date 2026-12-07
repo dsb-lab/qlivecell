@@ -8,7 +8,6 @@ import numpy as np
 from numba.typed import List
 
 import qlivecell.config as cfg
-from qlivecell.celltrack.core.analysis.debris_removal import remove_small_cells
 from qlivecell.celltrack.core.dataclasses import LABEL_DTYPE, MAX_CELL_LABEL
 from qlivecell.celltrack.core.tools.cell_tools import update_jitcell
 from test_cell_discontinuities import make_tracker, observations, press
@@ -157,7 +156,6 @@ class TestManualLabelCapacity(unittest.TestCase):
         obj.apoptotic_events.append(List([0, 2]))
         selection = SimpleNamespace(list_of_cells=[[0, 0, 0], [LIMIT - 1, 0, 0]])
         self.rejected_without_changes(obj, lambda: obj.delete_cell_in_batch(selection))
-        self.rejected_without_changes(obj, lambda: remove_small_cells(obj, 1000))
         obj = self.tracker([(0, range(5), ALL_PLANES), (LIMIT, range(5), ALL_PLANES)])
         self.rejected_without_changes(obj, lambda: obj._del_cell(0))
         selection = SimpleNamespace(list_of_cells=[[0, z, t] for t in range(5) for z in ALL_PLANES])

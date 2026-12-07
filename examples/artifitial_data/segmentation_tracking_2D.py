@@ -30,10 +30,9 @@ concatenation3D_args = {
 }
 
 tracking_args = {
-    'time_step': 1, # a.u.
     'method': 'greedy', 
-    'z_th':10, 
-    'dist_th' : 1000.0,
+    'distance_th': 1000.0,
+    'distance_th_units': 'um',
 }
 
 plot_args = {
@@ -63,6 +62,7 @@ cST = cellSegTrack(
     segmentation_args=segmentation_args,
     concatenation3D_args=concatenation3D_args,
     tracking_args=tracking_args,
+    calibration={"voxel_size_um": (None, 1, 1)},  # YX from generate_2D_agent_based_data.py
     error_correction_args=error_correction_args,
     plot_args=plot_args,
     batch_args=batch_args,

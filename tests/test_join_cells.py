@@ -178,8 +178,7 @@ def test_gui_draw_join_pick_extend_and_reload(tmp_path, tracker, mode):
 
     press(actions, "u")
     raster = read_split_times(obj.path_to_save, range(3), extension=".npy")
-    export_info = SimpleNamespace(**vars(obj.CT_info), zresolution=obj.CT_info.voxel_size[0])
-    save_4Dstack_labels(str(tmp_path) + "/", "joined", obj.jitcells, export_info)
+    save_4Dstack_labels(str(tmp_path) + "/", "joined", obj.jitcells, obj.CT_info)
     exported, _ = tif_reader_5D(str(tmp_path / "joined.tif"))
     np.testing.assert_array_equal(exported[:, :, 0], raster)
     obj.init_batch_cells()

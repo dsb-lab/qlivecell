@@ -43,6 +43,7 @@ def test_stardist_overlap_label_rejected_before_inference_or_save(
     tracker = cellSegTrack(
         str(movie), str(results),
         segmentation_args={"method": method, "model": model, "overlap_label": overlap_label},
+        concatenation3D_args={"do_3Dconcatenation": False},
     )
 
     with pytest.raises(ValueError, match=r"^StarDist overlap labels are not supported by qlivecell\.$"):

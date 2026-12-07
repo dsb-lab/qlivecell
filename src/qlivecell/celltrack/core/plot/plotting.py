@@ -96,7 +96,7 @@ def convert_to_8bit_per_channel(image, channel_axis=2):
     return image8
 
 def check_stacks_for_plotting(
-    stacks_for_plotting, stacks, plot_args, times, slices, voxel_size
+    stacks_for_plotting, stacks, plot_args, times, slices
 ):
     if stacks_for_plotting is None:
         stacks_for_plotting = stacks
@@ -112,7 +112,6 @@ def check_stacks_for_plotting(
             channels = [i for i in range(min(stacks_for_plotting.shape[2], 3))]
     stacks_for_plotting = convert_to_8bit_per_channel(stacks_for_plotting, 2)
     plot_args["dim_change"] = plot_args["plot_stack_dims"][0] / stacks.shape[-2]
-    plot_args["_plot_xyresolution"] = voxel_size[1] * plot_args["dim_change"]
 
     if plot_args["dim_change"] != 1:
         plot_stacks = np.zeros(

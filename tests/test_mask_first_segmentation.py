@@ -157,7 +157,7 @@ def test_2d_intensity_and_minimum_plane_filters_use_exact_masks():
     assert_exact_planes(retained, outlines, masks, None)
 
     args = check_and_fill_concatenation3D_args({"min_cell_planes": 2})
-    labels = concatenate_to_3D(signal, outlines, masks, args, (1, 1, 1))
+    labels = concatenate_to_3D(signal, outlines, masks, args, 3., (1., 1.))
     retained[retained == 2] = 0
     assert_exact_planes(retained, outlines, masks, labels)
 
@@ -170,7 +170,7 @@ def test_2d_barrier_removes_plane_without_rebuilding_surviving_masks():
     signal[1] = 1
     outlines, masks, _ = segment(raster, "cellpose2D", signal[:, None])
     labels = concatenate_to_3D(
-        signal, outlines, masks, check_and_fill_concatenation3D_args({}), (1, 1, 1)
+        signal, outlines, masks, check_and_fill_concatenation3D_args({}), 3., (1., 1.)
     )
     assert labels == [[0], [], [1]]
     raster[1] = 0
@@ -267,12 +267,14 @@ def test_native_3d_returns_to_original_z_grid(tmp_path):
     raster = np.zeros((4, 7, 8), dtype=np.uint16)
     raster[np.arange(4), np.arange(4), 2] = 3
     model, inference = fixed_model(raster, "cellpose3D")
-    tracker = make_tracker(tmp_path, images, "cellpose3D", model)
+    tracker = make_tracker(tmp_path, images, "cellpose3D", model,
+                           calibration={"voxel_size_um": (1.5, .25, .25)})
     tracker._seg_args["make_isotropic"] = [True, 1.0]
     projected = np.repeat(images[0, :1, None], 4, axis=0)
     with patch("qlivecell.celltrack.celltrack.isotropize_stackRGB",
-               return_value=(projected, [0, 2, 3])):
+               return_value=(projected, [0, 2, 3])) as isotropize:
         tracker.cell_segmentation()
+    assert isotropize.call_args.args[1] == [1.5, .25, .25]
     assert inference.call_args.args[0] is projected
     saved = read_split_times(tracker.path_to_save, [0], extension=".npy")
     np.testing.assert_array_equal(saved[0], raster[[0, 2, 3]])
@@ -296,7 +298,16 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
         if find_spec("csbdeep") is None:
             pytest.skip("requires the StarDist adapter dependencies")
         model.predict_instances.side_effect = [(frame, {}) for frame in model_raster]
-    tracker = make_tracker(tmp_path, images, method, model, tracking_args={"method": tracking})
+    concat_args = {}
+    tracking_args = {"method": tracking}
+    if method == "cellpose2D":
+        concat_args = {"distance_th": 3., "distance_th_units": "px"}
+        tracking_args.update(distance_th=7.5, distance_th_units="px",
+                             z_th=2, z_th_units="planes")
+    else:
+        tracking_args.update(distance_units="px", z_th_units="planes")
+    tracker = make_tracker(tmp_path, images, method, model,
+                           tracking_args=tracking_args, concatenation3D_args=concat_args)
     tracker.cell_segmentation()
     segmented = read_split_times(tracker.path_to_save, range(3), extension=".npy")
     mapping = np.array([0, 1, 2] if method == "cellpose2D" else [0, 4, 7], dtype=np.uint16)
@@ -312,8 +323,7 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
     tracker.load(load_ct_info=False)
     check_caches(tracker.jitcells, images, "weighted_centroid")
     expected_masks = observations(tracker.jitcells)
-    export_info = SimpleNamespace(**vars(tracker.CT_info), zresolution=tracker.CT_info.voxel_size[0])
-    save_4Dstack_labels(str(tmp_path) + "/", "labels", tracker.jitcells, export_info)
+    save_4Dstack_labels(str(tmp_path) + "/", "labels", tracker.jitcells, tracker.CT_info)
     exported, _ = tif_reader_5D(str(tmp_path / "labels.tif"))
     restored = read_split_times(tracker.path_to_save, range(3), extension=".npy")
     np.testing.assert_array_equal(exported[:, :, 0], restored)

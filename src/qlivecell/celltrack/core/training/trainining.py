@@ -4,7 +4,8 @@ import random
 import skimage
 import tifffile
 
-from ..tools.input_tools import read_img_with_resolution
+from ..tools.input_tools import tif_reader_5D
+from ..tools.tiff_calibration import tiff_spatial_tags
 
 
 def generate_set(
@@ -33,13 +34,12 @@ def generate_set(
             channels = [channels]
         channel = random.choice(channels)  # In this case there are two channel
 
-        IMGS, xyres, zres = read_img_with_resolution(p + file, channel=channel)
-        xres = yres = xyres
-        mdata = {"spacing": zres, "unit": "um"}
+        IMGS, calibration = tif_reader_5D(p + file)
+        tags, metadata = tiff_spatial_tags((None, *calibration["voxel_size"][1:]))
 
         t = random.choice(range(len(IMGS)))
         z = random.choice(range(len(IMGS[t])))
-        img = IMGS[t, z]
+        img = IMGS[t, z, channel]
         if blur_args is not None:
             img = skimage.filters.gaussian(
                 img, sigma=blur_args[0], truncate=blur_args[1]
@@ -52,6 +52,6 @@ def generate_set(
                 continue
 
         tifffile.imwrite(
-            path_file_save, img, imagej=True, resolution=(xres, yres), metadata=mdata
+            path_file_save, img, imagej=True, metadata=metadata, **tags
         )
         current_img += 1

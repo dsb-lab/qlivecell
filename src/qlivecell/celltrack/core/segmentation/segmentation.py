@@ -1,10 +1,12 @@
 from importlib.metadata import version
+from numbers import Real
 
 import numpy as np
 import skimage
 
 from ..tools.cell_tools import extract_plane_masks, outline_from_mask_nb
-from ..tools.tools import get_default_args, printclear, printfancy, progressbar
+from ..tools.tiff_calibration import _physical_value
+from ..tools.tools import get_default_args, printclear, progressbar
 from .segmentation_tools import check3Dmethod
 
 
@@ -245,7 +247,8 @@ def fill_segmentation_args(segmentation_args):
 def check_and_fill_concatenation3D_args(concatenation3D_args):
     new_concatenation3d_args = {
         "do_3Dconcatenation":True,
-        "distance_th_z": 3.0,
+        "distance_th": 3.0,
+        "distance_th_units": "um",
         "relative_overlap": False,
         "use_full_matrix_to_compute_overlap": True,
         "z_neighborhood": 2,
@@ -254,12 +257,28 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         "min_cell_planes": 0,
     }
 
-    for sarg in concatenation3D_args.keys():
-        try:
-            new_concatenation3d_args[sarg] = concatenation3D_args[sarg]
-        except KeyError:
-            raise Exception(
-                "key %s is not a correct argument 3D concatenation method" % sarg
-            )
+    for sarg in concatenation3D_args:
+        if sarg not in new_concatenation3d_args:
+            raise ValueError(f"Unknown 3D concatenation argument {sarg!r}.")
+        new_concatenation3d_args[sarg] = concatenation3D_args[sarg]
 
     return new_concatenation3d_args
+
+
+def resolve_concatenation_distance(args, voxel_size, slices):
+    units = args["distance_th_units"]
+    if not isinstance(units, str) or units not in ("um", "px"):
+        raise ValueError(f'distance_th_units must be "um" or "px", got {units!r}.')
+    threshold = args["distance_th"]
+    if not isinstance(threshold, Real):
+        raise ValueError("distance_th must be finite and positive.")
+
+    lateral_scale = (1., 1.)
+    if units == "um" and slices > 1:
+        lateral_scale = tuple(voxel_size[1:])
+        if None in lateral_scale:
+            raise ValueError(
+                'Concatenation in "um" requires X and Y pixel sizes. '
+                'Supply calibration["voxel_size_um"] or set distance_th_units="px".'
+            )
+    return _physical_value(threshold, 1., "distance_th"), lateral_scale

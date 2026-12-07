@@ -140,21 +140,24 @@ def arboretum_napari(cellSegTrack_instance):
 
     with qt_platform():
         viewer = napari.Viewer(ndisplay=3)
+    z_size, y_size, x_size = cST.calibration["voxel_size_um"]
+    if y_size is not None and x_size is not None and (z_size is not None or cST.slices == 1):
+        scale = (1., z_size if cST.slices > 1 else 1., y_size, x_size)
+        axis_labels = ("frame", "Z (µm)" if cST.slices > 1 else "plane", "Y (µm)", "X (µm)")
+    else:
+        scale = (1., 1., 1., 1.)
+        axis_labels = ("frame", "plane", "Y (px)", "X (px)")
     viewer.add_image(
         cST.hyperstack[:, :, cST.channels_order[0]],
         name="hyperstack",
-        scale=cST.metadata["voxel_size"],
+        scale=scale,
         rgb=False,
     )
 
     tracks_layer = viewer.add_tracks(
         napari_tracks_data,
         name="tracks",
-        scale=(
-            cST.metadata["voxel_size"][0],
-            cST.metadata["voxel_size"][1],
-            cST.metadata["voxel_size"][2],
-        ),
+        scale=scale,
         properties=properties,
         graph=graph,
         color_by="colors",
@@ -162,13 +165,8 @@ def arboretum_napari(cellSegTrack_instance):
     )
 
     points_layer = viewer.add_points(
-        napari_tracks_data[:, 1:]
-        * (
-            1,
-            cST.metadata["voxel_size"][0],
-            cST.metadata["voxel_size"][1],
-            cST.metadata["voxel_size"][2],
-        ),
+        napari_tracks_data[:, 1:],
+        scale=scale,
         size=2,
         name="centers",
         properties=properties,
@@ -177,6 +175,8 @@ def arboretum_napari(cellSegTrack_instance):
         face_color="colors",
         face_colormap=custom_cmap,
     )
+
+    viewer.dims.axis_labels = axis_labels
 
     _, widget = viewer.window.add_plugin_dock_widget(
         plugin_name="napari-arboretum", widget_name="Arboretum"
