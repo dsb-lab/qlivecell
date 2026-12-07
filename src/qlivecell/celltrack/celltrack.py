@@ -789,8 +789,9 @@ class cellSegTrack(object):
                     seg_m_args = self._seg_method_args
                     
             outlines, masks, labels = cell_segmentation3D(
-                stack_seg, self._seg_args, seg_m_args
+                stack_seg, self._seg_args, seg_m_args, reference=self.hyperstack[0]
             )
+            del stack_seg
 
             if self._seg_args["make_isotropic"][0]:
                 outlines = [outlines[i] for i in original_planes]

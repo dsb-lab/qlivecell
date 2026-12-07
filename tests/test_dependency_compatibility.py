@@ -164,7 +164,9 @@ class TestCellposeCompatibility(unittest.TestCase):
         image = np.zeros((2, 8, 9))
 
         self.assertIs(_cellpose_masks(model, image, {}), masks)
-        self.assertIs(model.eval.call_args.args[0], image)
+        (model_image,) = model.eval.call_args.args
+        np.testing.assert_array_equal(model_image, image)
+        self.assertFalse(np.shares_memory(model_image, image))
         self.assertEqual(model.eval.call_args.kwargs, {"channel_axis": 0})
 
     @unittest.skipUnless(find_spec("cellpose"), "requires the optional cellpose extra")

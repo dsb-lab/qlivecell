@@ -10,7 +10,9 @@ from ..tools.tools import get_default_args, printclear, progressbar
 from .segmentation_tools import check3Dmethod
 
 
-def _cellpose_masks(model, image, method_args, *, volume=False):
+def _cellpose_masks(model, image, method_args, *, volume=False, reference=None):
+    if reference is None:
+        reference = image
     args = method_args.copy()
     if volume:
         args["do_3D"] = True
@@ -44,14 +46,20 @@ def _cellpose_masks(model, image, method_args, *, volume=False):
             image = image[channels[0] - 1]
             args["channel_axis"] = None
 
+    # Cellpose can normalize shared float32 inputs in place.
+    if np.shares_memory(image, reference):
+        image = image.copy()
+
     # CellposeModel returns three values. The v2/v3 Cellpose wrapper also
     # returns its diameter estimate. Both put the label mask first.
     return model.eval(image, **args)[0]
 
 
-def cell_segmentation2D_cellpose(img, segmentation_args, segmentation_method_args):
+def cell_segmentation2D_cellpose(img, segmentation_args, segmentation_method_args, *, reference=None):
     """Return the Cellpose YX label raster for this image."""
-    return _cellpose_masks(segmentation_args["model"], img, segmentation_method_args)
+    return _cellpose_masks(
+        segmentation_args["model"], img, segmentation_method_args, reference=reference
+    )
 
 
 def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args):
@@ -72,26 +80,30 @@ def cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_arg
     cellpose = "cellpose" in segmentation_args["method"]
 
     if cellpose:
-        segmentation_function = cell_segmentation2D_cellpose
         channels = segmentation_method_args.get("channels")
         main_ch = channels[0] - 1 if channels is not None else 0
     else:
-        segmentation_function = cell_segmentation2D_stardist
         main_ch = 0
 
     slices = stack.shape[0]
     for z in range(slices):
         progressbar(z + 1, slices)
-        signal = stack[z, main_ch]
-        img = stack[z] if cellpose else signal
+        plane = stack[z]
+        signal = plane[main_ch]
+        img = plane if cellpose else signal
         if blur_args is not None:
             img = skimage.filters.gaussian(
                 img, sigma=blur_args[0], truncate=blur_args[1]
             )
 
-        raster = np.asarray(
-            segmentation_function(img, segmentation_args, segmentation_method_args)
-        )
+        if cellpose:
+            raster = cell_segmentation2D_cellpose(
+                img, segmentation_args, segmentation_method_args, reference=plane
+            )
+        else:
+            raster = cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args)
+        del img
+        raster = np.asarray(raster)
         if raster.shape != signal.shape:
             raise ValueError("2D segmentation must return a matching YX label raster.")
 
@@ -110,22 +122,24 @@ def cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_arg
     return Outlines, Masks, None
 
 
-def cell_segmentation3D_cellpose(stack, segmentation_args, segmentation_method_args):
+def cell_segmentation3D_cellpose(stack, segmentation_args, segmentation_method_args, *, reference=None):
     """Return the Cellpose ZYX label raster for this stack."""
     return _cellpose_masks(
-        segmentation_args["model"], stack, segmentation_method_args, volume=True
+        segmentation_args["model"], stack, segmentation_method_args, volume=True, reference=reference
     )
 
 
-def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_args):
+def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_args, *, reference=None):
     """Return the StarDist ZYX label raster for this stack."""
     model = segmentation_args["model"]
+    if reference is None or np.shares_memory(stack, reference):
+        stack = stack.copy()
     labels, _ = model.predict_instances(stack, **segmentation_method_args)
     printclear()
     return labels
 
 
-def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_args):
+def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_args, *, reference=None):
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
     if "cellpose" in segmentation_args["method"]:
         segmentation_function = cell_segmentation3D_cellpose
@@ -133,7 +147,7 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
         segmentation_function = cell_segmentation3D_stardist
 
     raster = np.asarray(
-        segmentation_function(stack, segmentation_args, segmentation_method_args)
+        segmentation_function(stack, segmentation_args, segmentation_method_args, reference=reference)
     )
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
@@ -150,17 +164,17 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
     return Outlines, Masks, Labels
 
 
-def cell_segmentation3D(stack, segmentation_args, segmentation_method_args):
+def cell_segmentation3D(stack, segmentation_args, segmentation_method_args, *, reference=None):
+    """Segment an observation, treating stack as the reference when omitted."""
     method = segmentation_args["method"]
     if "stardist" in method and segmentation_method_args.get("overlap_label") is not None:
         raise ValueError("StarDist overlap labels are not supported by qlivecell.")
 
     if check3Dmethod(method):
-        segmentation_function = cell_segmentation3D_from3D
-    else:
-        segmentation_function = cell_segmentation3D_from2D
-
-    return segmentation_function(stack, segmentation_args, segmentation_method_args)
+        return cell_segmentation3D_from3D(
+            stack, segmentation_args, segmentation_method_args, reference=reference
+        )
+    return cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_args)
 
 
 def check_segmentation_args(
