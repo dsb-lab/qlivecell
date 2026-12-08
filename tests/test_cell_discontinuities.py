@@ -216,7 +216,7 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
                          metadata={"axes": "ZCYX", "spacing": 2}, resolution=(2, 2))
         np.save(labels / f"{start_source + t}.npy", segmentation)
     obj = cellSegTrack(
-        str(images), str(labels), channels=[0],
+        str(images), str(labels),
         segmentation_args={"compute_center_method": method},
         batch_args={"batch_size": batch_size, "batch_overlap": batch_overlap,
                     "name_format": "t{:04d}", "extension": ".tif"},
@@ -304,7 +304,7 @@ class TestDiscontinuityDeletion(unittest.TestCase):
                         self.assertTrue(np.all(np.diff(list(cell.times)) == 1))
                         for zs in cell.zs:
                             self.assertTrue(np.all(np.diff(list(zs)) == 1))
-                    stack = obj.hyperstack[:, :, obj.channels_order[0]]
+                    stack = obj.hyperstack[:, :, obj.analysis_channel]
                     check_caches(obj.jitcells, stack, "weighted_centroid")
                     foreground = np.zeros((5, 5, 16, 16), dtype="bool")
                     for key in expected:
@@ -349,7 +349,7 @@ class TestDiscontinuityDeletion(unittest.TestCase):
             self.assertEqual(tail.masks[0][0][0, 0], 9)
             self.assertEqual([list(event) for event in obj.apoptotic_events], [[tail.label, 3]])
             self.assertEqual(list(obj.blocked_cells), [tail.label])
-            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.analysis_channel], "weighted_centroid")
 
             obj.update_labels(backup=False)
             tail_label = obj.apoptotic_events[0][0]

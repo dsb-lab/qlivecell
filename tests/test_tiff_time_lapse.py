@@ -59,7 +59,7 @@ class TestTiffTimeLapse(unittest.TestCase):
 
     def tracker(self, source, results, batch_size=6, segmentation_args=None):
         return cellSegTrack(
-            str(source), str(results), channels=[0, 1], segmentation_args=segmentation_args,
+            str(source), str(results), analysis_channel=0, segmentation_args=segmentation_args,
             tracking_args={"method": "hungarian", "distance_units": "px", "z_th_units": "planes"},
             batch_args={"batch_size": batch_size, "batch_overlap": 1},
             plot_args={"channels": [0], "plot_centers": [False, False], "wheel_motor": "regular"},
@@ -93,7 +93,7 @@ class TestTiffTimeLapse(unittest.TestCase):
             results = self.work / f"results-{source.stem}"
             model = ThresholdModel()
             tracker = self.tracker(source, results, segmentation_args={
-                "method": "cellpose3D", "model": model,
+                "method": "cellpose3D", "model": model, "input_channels": [0, 1],
             })
             tracker.cell_segmentation()
             np.testing.assert_array_equal(model.images, self.images)

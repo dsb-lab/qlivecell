@@ -4,11 +4,11 @@ from numba import njit
 from skimage.transform import resize
 
 from ..tools.ct_tools import get_cell_color, set_cell_color
-from ..tools.tools import printfancy
+from ..tools.tools import check_channel_indices, printfancy
 from .plot_iters import CyclicList
 
 
-def check_and_fill_plot_args(plot_args, stack_dims, channels_order):
+def check_and_fill_plot_args(plot_args, stack_dims, channel_count):
     if "plot_layout" not in plot_args.keys():
         plot_args["plot_layout"] = (1, 1)
     if not hasattr(plot_args["plot_layout"], "__iter__"):
@@ -25,8 +25,10 @@ def check_and_fill_plot_args(plot_args, stack_dims, channels_order):
         plot_args["plot_stack_dims"] = stack_dims
     if "plot_centers" not in plot_args.keys():
         plot_args["plot_centers"] = [True, True]
-    if "channels" not in plot_args.keys():
-        plot_args["channels"] = channels_order[:1]
+    if plot_args.get("channels") is None:
+        plot_args["channels"] = list(range(channel_count))
+    else:
+        plot_args["channels"] = check_channel_indices(plot_args["channels"], channel_count, "plot channels")
     plot_args["dim_change"] = plot_args["plot_stack_dims"][0] / stack_dims[-1]
     if "wheel_motor" not in plot_args.keys():
         plot_args["wheel_motor"] = "regular"
@@ -48,9 +50,9 @@ def update_plot_stack(pstackdims, channels, img_for_plotting, plot_stack):
             if norm_factor < 0.01:
                 norm_factor = 1.0
             norm_factor = 1.0
-            plot_stack[:, :, ch_id] = np.rint(
-                (plot_stack_ch / norm_factor) * 255
-            ).astype("uint8")
+            slot = plot_stack[:, :, ch_id % 3]
+            channel = np.rint((plot_stack_ch / norm_factor) * 255).astype("uint8")
+            np.maximum(slot, channel, out=slot)
     else:
         plot_stack_resized = resize(img_for_plotting, pstackdims)
         plot_stack = plot_stack_resized
@@ -108,8 +110,7 @@ def check_stacks_for_plotting(
         ]
         channels = plot_args["channels"]
         if channels is None:
-            # If no plotting channel is specified, the first three in the hyperstack are used for RGB plotting
-            channels = [i for i in range(min(stacks_for_plotting.shape[2], 3))]
+            channels = range(stacks_for_plotting.shape[2])
     stacks_for_plotting = convert_to_8bit_per_channel(stacks_for_plotting, 2)
     plot_args["dim_change"] = plot_args["plot_stack_dims"][0] / stacks.shape[-2]
 
@@ -130,7 +131,9 @@ def check_stacks_for_plotting(
                 (times, slices, *plot_args["plot_stack_dims"]), dtype="uint8"
             )
             for ch_id, ch in enumerate(channels):
-                plot_stacks[:, :, :, :, ch_id] = stacks_for_plotting[:, :, ch, :, :]
+                # Overlay further channels in the three existing RGB slots.
+                slot = plot_stacks[:, :, :, :, ch_id % 3]
+                np.maximum(slot, stacks_for_plotting[:, :, ch, :, :], out=slot)
 
         else:
             plot_stacks = stacks_for_plotting

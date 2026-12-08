@@ -51,12 +51,13 @@ def test_segmentation_preserves_reference_and_native_results(tmp_path, method, b
             return result
 
         def infer(image, axes=None, **kwargs):
+            assert all(previous() is None for previous in inputs)
             index = len(inputs)
             if volume:
-                expected = images[index, :, 1:2] if stardist else images[index]
+                expected = images[index][:, 1:2] if stardist else images[index][:, [1, 0]]
             else:
                 t, z = divmod(index, images.shape[1])
-                expected = images[t, z, 1] if stardist else images[t, z]
+                expected = images[t, z, 1] if stardist else images[t, z, [1, 0]]
                 if blur is not None:
                     expected = gaussian(expected, sigma=blur[0], truncate=blur[1])
                 if stardist:
@@ -72,12 +73,13 @@ def test_segmentation_preserves_reference_and_native_results(tmp_path, method, b
             return model_raster, {}
 
         model = SimpleNamespace(predict_instances=infer) if stardist else SimpleNamespace(eval=infer)
-        segmentation_args = {"method": method, "model": model, "blur": blur}
+        segmentation_args = {"method": method, "model": model, "blur": blur,
+                             "input_channels": [1] if stardist else [1, 0]}
         if method == "stardist3D":
             segmentation_args["axes"] = "ZCYX"
         results = tmp_path / str(mutate)
         tracker = cellSegTrack(source, str(results), segmentation_args=segmentation_args,
-                               channels=[1], batch_args={"batch_size": 1, "batch_overlap": 0},
+                               analysis_channel=1, batch_args={"batch_size": 1, "batch_overlap": 0},
                                concatenation3D_args={"do_3Dconcatenation": False})
 
         with patch("qlivecell.celltrack.core.segmentation.segmentation.skimage.filters.gaussian",
@@ -149,21 +151,18 @@ def test_cellpose_channel_selection_copies_only_when_needed():
         return raster, {}
 
     model = SimpleNamespace(eval=infer)
-    target = "qlivecell.celltrack.core.segmentation.segmentation."
-    with patch(target + "version", return_value="4.2.1.1"), patch(target + "np.take", return_value=selected):
-        assert _cellpose_masks(model, image, {"channels": [2, 1]}) is raster
+    assert _cellpose_masks(model, selected, {}, reference=image) is raster
     np.testing.assert_array_equal(image, original)
 
     def infer_single(model_image, **kwargs):
-        assert model_image.shape == (8, 9)
-        np.testing.assert_array_equal(model_image, original[1])
+        assert model_image.shape == (1, 8, 9)
+        np.testing.assert_array_equal(model_image, original[1:2])
         assert not np.shares_memory(model_image, image)
         model_image.fill(0)
         return raster, {}
 
     model.eval = infer_single
-    with patch(target + "version", return_value="3.0.4"):
-        assert _cellpose_masks(model, image, {"channels": [2, 0]}) is raster
+    assert _cellpose_masks(model, image[1:2], {}, reference=image) is raster
     np.testing.assert_array_equal(image, original)
 
 

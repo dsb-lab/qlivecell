@@ -205,14 +205,14 @@ def test_axis_normalization_reaches_segmentation_tracking_and_batches(tmp_path, 
         calls.append(image.copy())
         return (labels,)
 
-    tracker = cellSegTrack(str(source), str(tmp_path / "results"), channels=[1],
-                           segmentation_args={"method": "cellpose3D",
+    tracker = cellSegTrack(str(source), str(tmp_path / "results"), analysis_channel=1,
+                           segmentation_args={"method": "cellpose3D", "input_channels": [0, 1],
                                               "model": SimpleNamespace(eval=evaluate)},
                            tracking_args={"distance_th": 7.5, "distance_th_units": "px",
                                           "z_th": 2, "z_th_units": "planes"},
                            batch_args=batch_args)
     assert tracker.total_times == 4
-    np.testing.assert_array_equal(tracker.hyperstack, expected[:1, :, 1:2])
+    np.testing.assert_array_equal(tracker.hyperstack, expected[:1])
     if "axes" in batch_args:
         with pytest.raises(ValueError, match="when constructing"):
             tracker.load(load_ct_info=False, batch_args={"axes": "TZCYX"})

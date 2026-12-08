@@ -1,4 +1,4 @@
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from numbers import Real
 
 import numpy as np
@@ -14,45 +14,49 @@ def _cellpose_masks(model, image, method_args, *, volume=False, reference=None):
     if reference is None:
         reference = image
     args = method_args.copy()
+    channel_axis = 1 if volume else 0
+    z_axis = 0 if volume else None
+    if args.get("channel_axis") not in (None, channel_axis) or args.get("z_axis") not in (None, z_axis):
+        raise ValueError("Cellpose axes must match the selected CYX plane or ZCYX volume.")
+    args["channel_axis"] = channel_axis
     if volume:
+        args["z_axis"] = z_axis
         args["do_3D"] = True
-        if args.get("z_axis") is None:
-            args["z_axis"] = 0
-
-    channel_axis = 1 if volume else 0  # ZCYX volume or CYX plane
-    if args.get("channel_axis") is None and image.ndim == (4 if volume else 3):
-        args["channel_axis"] = channel_axis
-
-    channels = args.pop("channels", None)
-    if channels is not None and int(version("cellpose").split(".")[0]) >= 4:
-        # Cellpose-SAM ignores legacy channel numbers. Select them on the
-        # qlivecell input before handing the channels to Cellpose.
-        first, second = channels
-        input_axis = args.get("channel_axis")
-        if input_axis is None:
-            if first not in (0, 1) or second:
-                raise ValueError("Cellpose channel selection exceeds the input channels")
-        elif first == 0:
-            image = image.mean(axis=input_axis, keepdims=True)
-        else:
-            indices = [first - 1]
-            if second:
-                indices.append(second - 1)
-            image = np.take(image, indices, axis=input_axis)
-    elif channels is not None:
-        args["channels"] = channels
-        if not volume and channels[-1] == 0:
-            # Preserve historical single-channel selection on v2/v3.
-            image = image[channels[0] - 1]
-            args["channel_axis"] = None
+    elif args.get("do_3D"):
+        raise ValueError("Use cellpose3D for direct 3D segmentation.")
 
     # Cellpose can normalize shared float32 inputs in place.
     if np.shares_memory(image, reference):
         image = image.copy()
-
-    # CellposeModel returns three values. The v2/v3 Cellpose wrapper also
-    # returns its diameter estimate. Both put the label mask first.
     return model.eval(image, **args)[0]
+
+
+def _cellpose_args(model, channel_count, method_args):
+    try:
+        major = int(version("cellpose").split(".")[0])
+    except PackageNotFoundError:
+        # Keep the eval protocol usable with a model supplied without Cellpose.
+        major = 4
+    if major == 3:
+        nchan = getattr(model, "nchan", 2)
+        if not isinstance(nchan, int):
+            nchan = 2
+        if nchan != 2 and channel_count != nchan:
+            raise ValueError(f"This Cellpose 3 model requires {nchan} input channels.")
+        if nchan == 2 and not 1 <= channel_count <= 2:
+            raise ValueError("Cellpose 3 models with two input slots require one or two selected channels.")
+        return dict(method_args, channels=None)
+    if major != 4:
+        raise ValueError("Supported Cellpose generations are 3 and 4.")
+    if not 1 <= channel_count <= 3:
+        raise ValueError("Cellpose 4 requires one to three selected input channels.")
+    return method_args
+
+
+def _stardist_args(method_args, axes):
+    if method_args.get("axes") not in (None, axes):
+        raise ValueError(f"StarDist axes must match the selected input layout {axes}.")
+    return dict(method_args, axes=axes)
 
 
 def cell_segmentation2D_cellpose(img, segmentation_args, segmentation_method_args, *, reference=None):
@@ -67,42 +71,41 @@ def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_arg
     from csbdeep.utils import normalize
 
     model = segmentation_args["model"]
-    labels, _ = model.predict_instances(normalize(img), **segmentation_method_args)
+    axes = "YX" if img.ndim == 2 else "CYX"
+    args = _stardist_args(segmentation_method_args, axes)
+    labels, _ = model.predict_instances(normalize(img, axis=(-2, -1)), **args)
     printclear()
     return labels
 
 
-def cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_args):
+def cell_segmentation3D_from2D(
+    stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
+):
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
     Masks = []
     blur_args = segmentation_args["blur"]
     cellpose = "cellpose" in segmentation_args["method"]
 
-    if cellpose:
-        channels = segmentation_method_args.get("channels")
-        main_ch = channels[0] - 1 if channels is not None else 0
-    else:
-        main_ch = 0
-
     slices = stack.shape[0]
     for z in range(slices):
         progressbar(z + 1, slices)
-        plane = stack[z]
-        signal = plane[main_ch]
-        img = plane if cellpose else signal
+        plane = stack[z] if channel_selection is None else stack[z, channel_selection]
+        signal = reference[z, analysis_channel]
+        img = plane[0] if not cellpose and plane.shape[0] == 1 else plane
         if blur_args is not None:
+            channel_axis = 0 if not cellpose and img.ndim == 3 else None
             img = skimage.filters.gaussian(
-                img, sigma=blur_args[0], truncate=blur_args[1]
+                img, sigma=blur_args[0], truncate=blur_args[1], channel_axis=channel_axis
             )
 
         if cellpose:
             raster = cell_segmentation2D_cellpose(
-                img, segmentation_args, segmentation_method_args, reference=plane
+                img, segmentation_args, segmentation_method_args, reference=reference[z]
             )
         else:
             raster = cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args)
-        del img
+        del img, plane
         raster = np.asarray(raster)
         if raster.shape != signal.shape:
             raise ValueError("2D segmentation must return a matching YX label raster.")
@@ -134,7 +137,8 @@ def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_a
     model = segmentation_args["model"]
     if reference is None or np.shares_memory(stack, reference):
         stack = stack.copy()
-    labels, _ = model.predict_instances(stack, **segmentation_method_args)
+    args = _stardist_args(segmentation_method_args, "ZCYX")
+    labels, _ = model.predict_instances(stack, **args)
     printclear()
     return labels
 
@@ -164,17 +168,32 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
     return Outlines, Masks, Labels
 
 
-def cell_segmentation3D(stack, segmentation_args, segmentation_method_args, *, reference=None):
-    """Segment an observation, treating stack as the reference when omitted."""
+def cell_segmentation3D(
+    stack, segmentation_args, segmentation_method_args, *, reference=None, analysis_channel=0, channel_selection=None,
+):
+    """Segment selected ZCYX channels and measure intensity on the native reference."""
+    if reference is None:
+        reference = stack
     method = segmentation_args["method"]
-    if "stardist" in method and segmentation_method_args.get("overlap_label") is not None:
-        raise ValueError("StarDist overlap labels are not supported by qlivecell.")
+    model = segmentation_args["model"]
+    channel_count = stack.shape[1] if channel_selection is None else len(channel_selection)
+    if "stardist" in method:
+        if segmentation_method_args.get("overlap_label") is not None:
+            raise ValueError("StarDist overlap labels are not supported by qlivecell.")
+        expected = getattr(getattr(model, "config", None), "n_channel_in", None)
+        if isinstance(expected, (int, np.integer)) and channel_count != expected:
+            raise ValueError(f"This StarDist model requires {expected} input channels, got {channel_count}.")
+    else:
+        segmentation_method_args = _cellpose_args(model, channel_count, segmentation_method_args)
 
     if check3Dmethod(method):
         return cell_segmentation3D_from3D(
             stack, segmentation_args, segmentation_method_args, reference=reference
         )
-    return cell_segmentation3D_from2D(stack, segmentation_args, segmentation_method_args)
+    return cell_segmentation3D_from2D(
+        stack, segmentation_args, segmentation_method_args,
+        reference=reference, analysis_channel=analysis_channel, channel_selection=channel_selection,
+    )
 
 
 def check_segmentation_args(
@@ -198,21 +217,18 @@ def fill_segmentation_args(segmentation_args):
     new_segmentation_args = {
         "method": None,
         "model": None,
+        "input_channels": None,
         "blur": None,
         "make_isotropic": [False, 1.0],
         "compute_center_method": "weighted_centroid",
     }
     if segmentation_method is None:
+        new_segmentation_args["input_channels"] = segmentation_args.get("input_channels")
         return new_segmentation_args, dict()
 
     if "cellpose" in segmentation_method:
-        new_segmentation_args = {
-            "method": None,
-            "model": None,
-            "blur": None,
-            "make_isotropic": [False, 1.0],
-            "compute_center_method": "weighted_centroid",
-        }
+        if "channels" in segmentation_args:
+            raise ValueError("Use segmentation_args['input_channels'] for source channel selection.")
         model = segmentation_args["model"]
         if model is None:
             seg_method_args = {}
@@ -220,13 +236,6 @@ def fill_segmentation_args(segmentation_args):
             seg_method_args = get_default_args(model.eval)
 
     elif "stardist" in segmentation_method:
-        new_segmentation_args = {
-            "method": None,
-            "model": None,
-            "blur": None,
-            "make_isotropic": [False, 1.0],
-            "compute_center_method": "weighted_centroid",
-        }
         model = segmentation_args["model"]
         if model is None:
             seg_method_args = {}
@@ -234,7 +243,7 @@ def fill_segmentation_args(segmentation_args):
             seg_method_args = get_default_args(model.predict_instances)
 
     if "cellpose" in segmentation_method:
-        seg_method_args.setdefault("channels", None)
+        seg_method_args.pop("channels", None)
 
     for sarg in segmentation_args.keys():
         if sarg in new_segmentation_args.keys():

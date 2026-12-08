@@ -97,7 +97,7 @@ from .core.tools.save_tools import (load_CT_info, read_split_times,
                                     substitute_labels)
 from .core.tools.stack_tools import (construct_RGB, isotropize_hyperstack,
                                      isotropize_stack, isotropize_stackRGB)
-from .core.tools.tools import (check_and_fill_error_correction_args,
+from .core.tools.tools import (check_and_fill_error_correction_args, check_channel_indices,
                                check_or_create_dir, copytree, correct_path,
                                get_default_args, mask_from_outline,
                                printclear, printfancy, progressbar, fill_channels,
@@ -146,10 +146,10 @@ class cellSegTrack(object):
         error_correction_args=None,
         plot_args=None,
         batch_args=None,
-        channels=None,
-        save_cells=True,
         *,
+        save_cells=True,
         calibration=None,
+        analysis_channel=None,
     ):
         segmentation_args = segmentation_args or {}
         concatenation3D_args = concatenation3D_args or {}
@@ -157,7 +157,6 @@ class cellSegTrack(object):
         error_correction_args = error_correction_args or {}
         plot_args = plot_args or {}
         batch_args = batch_args or {}
-        channels = channels or [0]
         
         print()
         print("###############           INIT ON BATCH MODE          ################")
@@ -165,8 +164,6 @@ class cellSegTrack(object):
         # Basic arguments
 
         self.save_cells = True
-        self.channels = np.sort(channels)
-        self.channels_order = np.array(channels)
         self.path_to_data = os.path.abspath(pthtodata)
 
         # Directory in which to save results. If folder does not exist, it will be created on pthtosave
@@ -191,6 +188,7 @@ class cellSegTrack(object):
             plot_args,
             batch_args,
             calibration,
+            analysis_channel,
         )
         check_or_create_dir(self.path_to_save)
         check_or_create_dir(self.path_to_backup)
@@ -208,6 +206,7 @@ class cellSegTrack(object):
         plot_args,
         batch_args,
         calibration,
+        analysis_channel,
     ):
         # check and fill segmentation arguments
         check_segmentation_args(
@@ -275,7 +274,6 @@ class cellSegTrack(object):
             "axes": layouts[:1] if all(layout == layouts[0] for layout in layouts) else layouts,
             "native_dtypes": [dtypes[0].name] if all(native == dtypes[0] for native in dtypes)
                              else [native.name for native in dtypes],
-            "analysis_channel": int(self.channels_order[0]),
             "rescale": rescale,
         }
         self.slices = shape[1]
@@ -286,6 +284,28 @@ class cellSegTrack(object):
         saved_info = None
         if os.path.isfile(self.path_to_save + "info.json"):
             saved_info = load_CT_info(self.path_to_save)
+            if analysis_channel is None:
+                if not isinstance(saved_info.source, dict):
+                    raise ValueError("Saved results have no source association in info.json.")
+                analysis_channel = saved_info.source.get("analysis_channel")
+                if analysis_channel is None:
+                    raise ValueError("Source association mismatch for analysis_channel in info.json.")
+
+        channel_count = shape[2]
+        if analysis_channel is None:
+            if channel_count > 1:
+                raise ValueError("Specify analysis_channel for a new multichannel experiment.")
+            analysis_channel = 0
+        self.analysis_channel = check_channel_indices([analysis_channel], channel_count, "analysis_channel")[0]
+        self._source["analysis_channel"] = self.analysis_channel
+
+        input_channels = self._seg_args["input_channels"]
+        if input_channels is None and channel_count == 1:
+            input_channels = [0]
+        if input_channels is not None:
+            self._seg_args["input_channels"] = check_channel_indices(input_channels, channel_count, "input_channels")
+
+        if saved_info is not None:
             self._check_saved_source(saved_info)
             # Re-entering the saved single timestamp adds no interval constraint.
             if (self.total_times == 1 and saved_info.calibration["time_interval_s"] is not None
@@ -309,7 +329,6 @@ class cellSegTrack(object):
         self.hyperstack = read_split_times(
             self.path_to_data,
             range(0, 1),
-            channels=self.channels,
             axes=self._batch_args["axes"],
             dtype=self._batch_args["dtype"],
             intensity_range=self._batch_args["intensity_range"],
@@ -332,7 +351,7 @@ class cellSegTrack(object):
 
         # check and fill plot arguments
         self._plot_args = check_and_fill_plot_args(
-            plot_args, (self.stack_dims[0], self.stack_dims[1]), self.channels_order
+            plot_args, self.stack_dims, channel_count
         )
         
         # check and fill batch arguments
@@ -555,7 +574,6 @@ class cellSegTrack(object):
         self.hyperstack = read_split_times(
             self.path_to_data,
             self.batch_times_list_global,
-            # channels=self.channels,
             channels=None,
             axes=self._batch_args["axes"],
             dtype=self._batch_args["dtype"],
@@ -612,7 +630,7 @@ class cellSegTrack(object):
         stack = self.hyperstack[
             :,
             :,
-            self.channels_order[0],
+            self.analysis_channel,
             :,
             :,
         ]
@@ -727,6 +745,12 @@ class cellSegTrack(object):
         if os.path.isfile(self.path_to_save + "info.json"):
             self._check_saved_calibration(load_CT_info(self.path_to_save))
 
+        input_channels = self._seg_args["input_channels"]
+        if input_channels is None:
+            raise ValueError("Specify segmentation_args['input_channels'] for multichannel segmentation.")
+        first_channel = input_channels[0]
+        contiguous = input_channels == list(range(first_channel, first_channel + len(input_channels)))
+
         concat_distance = None
         if not self.segment3D and self._conc3D_args["do_3Dconcatenation"]:
             concat_distance = resolve_concatenation_distance(
@@ -752,46 +776,46 @@ class cellSegTrack(object):
             self.hyperstack = read_split_times(
                 self.path_to_data,
                 range(t, t + 1),
-                # channels=self.channels,
-                channels=None,
                 axes=self._batch_args["axes"],
                 dtype=self._batch_args["dtype"],
                 intensity_range=self._batch_args["intensity_range"],
                 image_files=self.image_files,
             )
 
-            stack_seg = self.hyperstack[0]
+            reference = self.hyperstack[0]
+            channel_selection = None
+            if contiguous:
+                stack_seg = reference[:, first_channel:first_channel + len(input_channels)]
+            elif self.segment3D:
+                stack_seg = reference[:, input_channels]
+            else:
+                stack_seg = reference
+                channel_selection = input_channels
             if self._seg_args["make_isotropic"][0]:
                 stack_seg, original_planes = isotropize_stackRGB(
                     stack_seg, self.calibration["voxel_size_um"],
                     isotropic_fraction=self._seg_args["make_isotropic"][1],
                 )
 
-            if "stardist" in self._seg_args["method"]:
-                stack_seg = stack_seg[
-                    :, self.channels_order[0] : self.channels_order[0] + 1, :, :
-                ]
-                seg_m_args = self._seg_method_args
+            seg_m_args = self._seg_method_args
             
             # In long movies, cells decrease significantly in size and the diameter argument
             # needs to be adjusted accordingly. This allows for a range of values to be used
             # without a major setback on the performance.
-            if "cellpose" in self._seg_args["method"]:
-                if hasattr(self._seg_method_args.get("diameter"), "__iter__"):
-                    seg_m_args = deepcopy(self._seg_method_args)
-                    if len(self._seg_method_args['diameter'])==self.total_times:
-                        diam_range = self._seg_method_args['diameter']
-                        seg_m_args['diameter'] = diam_range[t]
-                    else:
-                        diam_range = np.linspace(self._seg_method_args['diameter'][0], self._seg_method_args['diameter'][-1], self.total_times)
-                        seg_m_args['diameter'] = np.rint(diam_range[t]).astype("int64")
+            if "cellpose" in self._seg_args["method"] and hasattr(self._seg_method_args.get("diameter"), "__iter__"):
+                seg_m_args = deepcopy(self._seg_method_args)
+                if len(self._seg_method_args['diameter'])==self.total_times:
+                    diam_range = self._seg_method_args['diameter']
+                    seg_m_args['diameter'] = diam_range[t]
                 else:
-                    seg_m_args = self._seg_method_args
+                    diam_range = np.linspace(self._seg_method_args['diameter'][0], self._seg_method_args['diameter'][-1], self.total_times)
+                    seg_m_args['diameter'] = np.rint(diam_range[t]).astype("int64")
                     
             outlines, masks, labels = cell_segmentation3D(
-                stack_seg, self._seg_args, seg_m_args, reference=self.hyperstack[0]
+                stack_seg, self._seg_args, seg_m_args, reference=reference,
+                analysis_channel=self.analysis_channel, channel_selection=channel_selection,
             )
-            del stack_seg
+            del stack_seg, reference
 
             if self._seg_args["make_isotropic"][0]:
                 outlines = [outlines[i] for i in original_planes]
@@ -799,7 +823,7 @@ class cellSegTrack(object):
                 labels = [labels[i] for i in original_planes]
 
             if not self.segment3D:
-                stack = self.hyperstack[0, :, self.channels_order[0], :, :]
+                stack = self.hyperstack[0, :, self.analysis_channel, :, :]
                 # outlines and masks are modified in place
                 if concat_distance is not None:
                     labels = concatenate_to_3D(
@@ -822,7 +846,7 @@ class cellSegTrack(object):
                 self.hyperstack[
                     :,
                     :,
-                    self.channels_order[0],
+                    self.analysis_channel,
                     :,
                     :,
                 ],
@@ -921,7 +945,7 @@ class cellSegTrack(object):
 
             Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)
             TLabels, TOutlines, TMasks, TCenters = get_labels_centers(
-                IMGS[:, :, self.channels_order[0], :, :], Labels, Outlines, Masks
+                IMGS[:, :, self.analysis_channel, :, :], Labels, Outlines, Masks
             )
 
             if self._track_args["method"] == "greedy":
@@ -997,7 +1021,7 @@ class cellSegTrack(object):
         stack = self.hyperstack[
                         :,
                         :,
-                        self.channels_order[0],
+                        self.analysis_channel,
                         :,
                         :,
                     ]
@@ -1439,7 +1463,7 @@ class cellSegTrack(object):
         stack = self.hyperstack[
             :,
             :,
-            self.channels_order[0],
+            self.analysis_channel,
             :,
             :,
         ]
@@ -1499,7 +1523,7 @@ class cellSegTrack(object):
         stack = self.hyperstack[
             :,
             :,
-            self.channels_order[0],
+            self.analysis_channel,
             :,
             :,
         ]
@@ -1818,7 +1842,7 @@ class cellSegTrack(object):
         stack = self.hyperstack[
             :,
             :,
-            self.channels_order[0],
+            self.analysis_channel,
             :,
             :,
         ]
@@ -2035,7 +2059,7 @@ class cellSegTrack(object):
         joined = construct_jitCell_from_Cell(
             create_cell(0, [[z]], [t], [[outline]], [[mask]])
         )
-        stack = self.hyperstack[:, :, self.channels_order[0], :, :]
+        stack = self.hyperstack[:, :, self.analysis_channel, :, :]
         update_jitcell(joined, stack, self._seg_args["compute_center_method"])
 
         # Preflight deletion, fragmentation and the joined label before editing.
@@ -2114,7 +2138,7 @@ class cellSegTrack(object):
             self.max_label = max_label
 
         self.nactions += 1
-        stack = self.hyperstack[:, :, self.channels_order[0], :, :]
+        stack = self.hyperstack[:, :, self.analysis_channel, :, :]
 
         for cell2, tid_cell2 in donors:
             zs_cell2 = cell2.zs[tid_cell2]
@@ -2229,7 +2253,7 @@ class cellSegTrack(object):
             stack = self.hyperstack[
                 :,
                 :,
-                self.channels_order[0],
+                self.analysis_channel,
                 :,
                 :,
             ]
@@ -2306,7 +2330,7 @@ class cellSegTrack(object):
         stack = self.hyperstack[
             :,
             :,
-            self.channels_order[0],
+            self.analysis_channel,
             :,
             :,
         ]
@@ -2645,7 +2669,7 @@ class cellSegTrack(object):
             plot_args = self._plot_args
 
         #  Plotting Attributes
-        self._plot_args = check_and_fill_plot_args(plot_args, self.hyperstack.shape[3:], self.channels_order)
+        self._plot_args = check_and_fill_plot_args(plot_args, self.stack_dims, self.hyperstack.shape[2])
         self._plot_args["plot_masks"] = True
 
         self.plot_stacks = check_stacks_for_plotting(

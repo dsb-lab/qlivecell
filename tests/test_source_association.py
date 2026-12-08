@@ -50,8 +50,8 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
 
     results = tmp_path / "results"
     manual = {"voxel_size_um": [1.5, .30, .20], "elapsed_times_s": [4, 34, 69, 99, 132]}
-    tracker = cellSegTrack(str(source), str(results), channels=[1, 0], calibration=manual,
-                           segmentation_args={"method": "cellpose3D",
+    tracker = cellSegTrack(str(source), str(results), analysis_channel=1, calibration=manual,
+                           segmentation_args={"method": "cellpose3D", "input_channels": [0, 1],
                                               "model": SimpleNamespace(eval=evaluate)},
                            tracking_args={"distance_th": 7.5, "distance_th_units": "px",
                                           "z_th": 2, "z_th_units": "planes"},
@@ -82,7 +82,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
         shutil.copytree(source, relocated)
     else:
         shutil.copyfile(source, relocated)
-    reopened = cellSegTrack(str(relocated), str(results), channels=[1],
+    reopened = cellSegTrack(str(relocated), str(results),
                             batch_args={"name_format": "frame{}", "dtype": "uint8",
                                         "intensity_range": (0, 65535)})
     reopened.load(batch_args={"batch_size": 3, "batch_overlap": 2})
@@ -138,7 +138,7 @@ def test_incompatible_source_is_rejected_before_result_access(tmp_path, director
     if change == "axes":
         args["axes"] = "ZCYX" if directory else "TZCYX"
     results = tmp_path / "results"
-    tracker = cellSegTrack(str(source), str(results), batch_args=args)
+    tracker = cellSegTrack(str(source), str(results), batch_args=args, analysis_channel=0)
     save_CT_info(tracker.CT_info, tracker.path_to_save)
     raster = np.zeros((2, 8, 12), dtype=np.uint16)
     raster[:, 2:5, 3:6] = 1
@@ -172,7 +172,7 @@ def test_incompatible_source_is_rejected_before_result_access(tmp_path, director
     if change == "native dtype":
         tifffile.imwrite(replacement[-1], frames[-1].astype(np.uint32) + 1,
                          photometric="minisblack", metadata={"axes": "ZCYX"})
-    channels = [1] if change == "analysis channel" else [0]
+    analysis_channel = 1 if change == "analysis channel" else 0
     with patch.object(celltrack, "resolve_image_files", wraps=celltrack.resolve_image_files) as resolve:
         if change == "order":
             ordered, indices = celltrack.resolve_image_files(str(second), args["name_format"])
@@ -181,7 +181,7 @@ def test_incompatible_source_is_rejected_before_result_access(tmp_path, director
                 patch.object(np, "save", side_effect=AssertionError("wrote a raster")), \
                 patch.object(celltrack, "save_CT_info", side_effect=AssertionError("wrote metadata")):
             with pytest.raises(ValueError, match=message):
-                cellSegTrack(str(second), str(results), channels=channels, batch_args=args)
+                cellSegTrack(str(second), str(results), analysis_channel=analysis_channel, batch_args=args)
     assert {file: file.read_bytes() for file in saved} == saved
     assert [file.read_bytes() for file in files] == source_bytes
 

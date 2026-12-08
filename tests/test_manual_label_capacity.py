@@ -87,7 +87,7 @@ class TestManualLabelCapacity(unittest.TestCase):
                             for mask, boundary in zip(masks, outlines):
                                 mask[:, axis] += 4
                                 boundary[:, axis] += 4
-                        update_jitcell(cell, obj.hyperstack[:, :, obj.channels_order[0]],
+                        update_jitcell(cell, obj.hyperstack[:, :, obj.analysis_channel],
                                        obj._seg_args["compute_center_method"])
                     obj.append_cell_from_cell(first)
                     edit = lambda: obj.append_cell_from_cell(candidate)

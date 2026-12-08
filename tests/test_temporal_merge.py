@@ -84,7 +84,7 @@ def test_gui_temporal_merge_preserves_observations(tracker, labels, first):
     assert observations(obj.jitcells) == original
     assert annotations(obj) == ([[labels[0], first + 1]], [])
     assert obj.nactions == nactions + 1
-    check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+    check_caches(obj.jitcells, obj.hyperstack[:, :, obj.analysis_channel], "weighted_centroid")
     if first:
         assert obj.label_correspondance_T[-1].tolist() == [[labels[-1], labels[0]]]
 

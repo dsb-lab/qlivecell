@@ -66,16 +66,17 @@ write the same `tensorflow` package files. qlivecell detects the overlapping
 installs at import. StarDist also needs a model checkpoint, which
 `StarDist2D.from_pretrained(...)` downloads on first use. [TensorFlow installation guide](https://www.tensorflow.org/install/pip) · [CUDA 13 wheels](https://pypi.org/project/tensorflow-cuda13/)
 
-Cellpose `2.x` and `3.x` use their legacy channel configuration. With
-Cellpose `4.x`, use `models.CellposeModel`. The model receives channels in
-input order by default. To select channels explicitly, pass a legacy channel
-pair in `segmentation_args`. qlivecell applies that selection before
-inference because Cellpose 4 ignores the old `channels` parameter. Cellpose 4
-uses different checkpoints and
-model architectures, so upgrading the model can change masks. Use
-`gpu=False` for CPU inference. For GPU inference, install the PyTorch
-build for your driver and platform before adding qlivecell's `cellpose`
-extra, then verify `torch.cuda.is_available()`. The TensorFlow extras
+Use the `cellpose` extra for Cellpose 4 or `cellpose3` for Cellpose 3
+in separate environments. Both are optional. The verified common
+Python version is 3.12. Cellpose 3.1.1.2 requires NumPy below 2.1.
+Use `models.CellposeModel` and choose source channels with
+`segmentation_args["input_channels"]`. For default Cellpose 3
+models, select the primary source channel first and optionally
+the auxiliary nuclear channel second. Cellpose 4 accepts one to
+three channels in the order supplied. Use `gpu=False` for CPU
+inference. For GPU inference, select a PyTorch build for your
+driver and platform before installing the Cellpose extra, and
+verify `torch.cuda.is_available()`. The TensorFlow extras
 configure StarDist's runtime. [Cellpose settings](https://cellpose.readthedocs.io/en/latest/settings.html) · [PyTorch installation](https://pytorch.org/get-started/locally/)
 
 ### Linux display troubleshooting
@@ -109,12 +110,14 @@ The minimal workflow with **qlivecell** consists of:
 
 ```python
 from qlivecell import cellSegTrack
+from stardist.models import StarDist2D
 
+model = StarDist2D.from_pretrained('2D_versatile_fluo')
 cST = cellSegTrack(
     "path/to/image_data",
     "path/to/output",
-    channels=[0], 
-    segmentation_args={...},
+    analysis_channel=0,
+    segmentation_args={'method': 'stardist2D', 'model': model, 'input_channels': [0]},
     concatenation3D_args={...},
     tracking_args={...},
     error_correction_args={...},
@@ -132,6 +135,19 @@ cST.run()
 # cST.plot()
 
 ```
+
+Each selection uses zero-based source channel indices.
+Set `input_channels` explicitly when segmenting multichannel
+images and set `analysis_channel` for a new multichannel
+experiment. The analysis channel supplies native intensity
+measurements, including the current 2D intensity gate.
+Single-channel defaults select channel 0. When reopening results
+without inference, omit the model input channels and reuse the
+recorded analysis channel. An explicitly different analysis
+channel is rejected. `plot_args["channels"]` only controls
+display and defaults to all source channels. With more than three
+display channels, the correction GUI overlays additional channels
+in the existing RGB slots in order.
 
 ### TIFF filenames and time indices
 

@@ -19,7 +19,8 @@ model = StarDist2D.from_pretrained('2D_versatile_fluo')
 
 segmentation_args={
     'method': 'stardist2D', 
-    'model': model, 
+    'model': model,
+    'input_channels': [0],
     'blur': [1,1], 
     # 'n_tiles': (2,2),
 }
@@ -74,7 +75,7 @@ cST = cellSegTrack(
     error_correction_args=error_correction_args,
     plot_args=plot_args,
     batch_args=batch_args,
-    channels=[0]
+    analysis_channel=0
 )
 
 cST.run()

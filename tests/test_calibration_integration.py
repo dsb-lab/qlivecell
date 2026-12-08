@@ -243,8 +243,8 @@ def test_lineage_viewer_uses_zyx_scale_with_a_native_fallback(slices, voxel_size
     colors = SimpleNamespace(get_map=lambda: ([], []), get_control=lambda label: 0)
     cell = SimpleNamespace(label=1, times=[0], centers=[[0, 4, 3]])
     tracker = SimpleNamespace(calibration={"voxel_size_um": voxel_size}, slices=slices,
-                              hyperstack=data, channels_order=[0], jitcells=[cell], mitotic_events=[],
-                              _plot_args={"labels_colors": colors})
+                              hyperstack=data, jitcells=[cell], mitotic_events=[],
+                              _plot_args={"labels_colors": colors, "channels": [0]})
     layers = []
     viewer = SimpleNamespace(dims=SimpleNamespace(),
                              window=SimpleNamespace(add_plugin_dock_widget=lambda **k: (None, None)))

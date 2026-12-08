@@ -147,12 +147,13 @@ def arboretum_napari(cellSegTrack_instance):
     else:
         scale = (1., 1., 1., 1.)
         axis_labels = ("frame", "plane", "Y (px)", "X (px)")
-    viewer.add_image(
-        cST.hyperstack[:, :, cST.channels_order[0]],
-        name="hyperstack",
-        scale=scale,
-        rgb=False,
-    )
+    for channel in cST._plot_args["channels"]:
+        viewer.add_image(
+            cST.hyperstack[:, :, channel],
+            name=f"Channel {channel}",
+            scale=scale,
+            rgb=False,
+        )
 
     tracks_layer = viewer.add_tracks(
         napari_tracks_data,

@@ -104,7 +104,7 @@ class TestAnnotatedCellDeletion(unittest.TestCase):
             self.assertEqual(list(obj.unique_labels_T[2]), [1])
             self.assertEqual(obj.PACP.list_of_cells, [])
             self.assertNotEqual(obj.PACP.current_state, "del")
-            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.analysis_channel], "weighted_centroid")
 
     def test_multiselection_completes_all_deletions(self):
         with tempfile.TemporaryDirectory(prefix="qlivecell-annotation-selection-") as directory:
@@ -128,7 +128,7 @@ class TestAnnotatedCellDeletion(unittest.TestCase):
             for cell in obj.jitcells:
                 self.assertFalse(cell._rem)
                 self.assertGreater(len(cell.times), 0)
-            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.analysis_channel], "weighted_centroid")
 
     def test_deleting_final_observations_removes_empty_cell(self):
         with tempfile.TemporaryDirectory(prefix="qlivecell-annotation-empty-") as directory:
@@ -178,7 +178,7 @@ class TestAnnotatedCellDeletion(unittest.TestCase):
             for cell in obj.jitcells:
                 if cell.label != 1:
                     self.assertNotIn(1, list(cell.times))
-            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]], "weighted_centroid")
+            check_caches(obj.jitcells, obj.hyperstack[:, :, obj.analysis_channel], "weighted_centroid")
 
 
 if __name__ == "__main__":

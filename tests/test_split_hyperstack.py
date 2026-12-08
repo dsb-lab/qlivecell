@@ -145,10 +145,10 @@ def test_split_movie_reloads_in_batches(tmp_path, dtype):
         for t in range(4):
             np.save(results / f"{t}.npy", labels)
 
-        tracker = cellSegTrack(str(source), str(results), channels=[1],
+        tracker = cellSegTrack(str(source), str(results), analysis_channel=1,
                                batch_args={"batch_size": 3, "batch_overlap": 1})
         assert tracker.total_times == 4
-        np.testing.assert_array_equal(tracker.hyperstack, image[:1, :, 1:2])
+        np.testing.assert_array_equal(tracker.hyperstack, image[:1])
         assert tracker.hyperstack.dtype == image.dtype
         save_CT_info(tracker.CT_info, tracker.path_to_save)
         tracker.load(load_ct_info=False)

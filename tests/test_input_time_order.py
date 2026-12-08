@@ -43,7 +43,7 @@ def test_directory_order_matches_source_paths(tmp_path, names, name_format, sour
     assert selected.dtype == images.dtype
     np.testing.assert_array_equal(selected, images[times][:, :, channels])
 
-    tracker = cellSegTrack(str(source), str(tmp_path / "results"), channels=[0, 1],
+    tracker = cellSegTrack(str(source), str(tmp_path / "results"), analysis_channel=0,
                            batch_args={"name_format": name_format})
     assert tracker.total_times == len(names)
     np.testing.assert_array_equal(tracker.hyperstack, images[:1])
@@ -98,7 +98,7 @@ def test_single_tiff_keeps_positions_on_normalized_time_axis(tmp_path, extension
     selected = read_split_times(str(movie), [5, 1, 5], channels=[1])
     np.testing.assert_array_equal(selected, images[[5, 1, 5], :, 1:2])
 
-    tracker = cellSegTrack(str(movie), str(tmp_path / "results"), channels=[0, 1])
+    tracker = cellSegTrack(str(movie), str(tmp_path / "results"), analysis_channel=0)
     assert tracker.total_times == len(images)
     np.testing.assert_array_equal(tracker.hyperstack, images[:1])
     assert tracker.image_files is None
@@ -134,8 +134,8 @@ def test_resolved_paths_used_through_tracking_and_reopen(tmp_path, convert):
     if convert:
         args.update(dtype="uint8", intensity_range=(0, 1020))
     with patch.object(os, "scandir", wraps=os.scandir) as scans:
-        tracker = cellSegTrack(str(source), str(results), channels=[0, 1],
-                               segmentation_args={"method": "cellpose3D",
+        tracker = cellSegTrack(str(source), str(results), analysis_channel=0,
+                               segmentation_args={"method": "cellpose3D", "input_channels": [0, 1],
                                                   "model": SimpleNamespace(eval=evaluate)},
                                tracking_args={"distance_th": 7.5, "distance_th_units": "px",
                                               "z_th": 2, "z_th_units": "planes"},
@@ -157,7 +157,7 @@ def test_resolved_paths_used_through_tracking_and_reopen(tmp_path, convert):
             np.testing.assert_array_equal(tracker.hyperstack, expected[times])
         assert sum(call.args == (str(source),) for call in scans.call_args_list) == 1
 
-    reopened = cellSegTrack(str(source), str(results), channels=[0, 1], batch_args=args)
+    reopened = cellSegTrack(str(source), str(results), batch_args=args)
     reopened.load()
     reopened.set_batch(batch_number=1, plotting=False)
     assert reopened.image_files == tracker.image_files

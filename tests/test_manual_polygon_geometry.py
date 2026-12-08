@@ -345,7 +345,7 @@ def test_both_append_methods_derive_outlines_and_center_caches(manual_tracker, m
             for zid, mask in enumerate(masks):
                 np.testing.assert_array_equal(cell.masks[tid][zid], mask)
                 np.testing.assert_array_equal(cell.outlines[tid][zid], reference_boundary(mask))
-        check_caches([cell], obj.hyperstack[:, :, obj.channels_order[0]], method)
+        check_caches([cell], obj.hyperstack[:, :, obj.analysis_channel], method)
 
 
 @pytest.mark.parametrize("single_time", [False, True])

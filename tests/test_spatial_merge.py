@@ -39,7 +39,7 @@ def verify_cells(obj, frames):
     for cell in obj.jitcells:
         for zs in cell.zs:
             assert len(zs) == len(set(zs))
-    check_caches(obj.jitcells, obj.hyperstack[:, :, obj.channels_order[0]],
+    check_caches(obj.jitcells, obj.hyperstack[:, :, obj.analysis_channel],
                  obj._seg_args["compute_center_method"])
 
 

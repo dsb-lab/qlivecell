@@ -49,7 +49,7 @@ def close_and_reopen(obj, expected, events):
     assert pending(obj.label_correspondance_T_subs) == {}
 
     reopened = cellSegTrack(
-        obj.path_to_data, obj.path_to_save, channels=[0],
+        obj.path_to_data, obj.path_to_save,
         batch_args=obj._batch_args, plot_args=obj._plot_args,
     )
     reopened.load()

@@ -72,8 +72,8 @@ class TestMatplotlibCompatibility(unittest.TestCase):
         self.assertEqual(slider.valtext.get_text(), "(5-5)/5")
 
     def test_linear_colormap_can_be_used_for_labels(self):
-        args = check_and_fill_plot_args({"masks_cmap": "viridis"}, (16, 16), [0])
-        linear = check_and_fill_plot_args({"masks_cmap": "jet"}, (16, 16), [0])
+        args = check_and_fill_plot_args({"masks_cmap": "viridis"}, (16, 16), 1)
+        linear = check_and_fill_plot_args({"masks_cmap": "jet"}, (16, 16), 1)
         self.assertEqual(len(args["labels_colors"]), 256)
         self.assertEqual(len(linear["labels_colors"]), 256)
 
@@ -121,41 +121,30 @@ class TestQtPlatform(unittest.TestCase):
 
 
 class TestCellposeCompatibility(unittest.TestCase):
-    @patch(
-        "qlivecell.celltrack.core.segmentation.segmentation.version",
-        return_value="4.2.1.1",
-    )
-    def test_cellpose_4_selects_channels_before_eval(self, _version):
+    def test_cellpose_volume_receives_selected_channels_and_axes(self):
         model = Mock()
         masks = np.full((5, 8, 9), 6, dtype=np.uint16)
         model.eval.return_value = masks, None, None
-        stack = np.arange(5 * 3 * 8 * 9).reshape(5, 3, 8, 9)
-        args = {"channels": [3, 1], "do_3D": False}
+        stack = np.arange(5 * 2 * 8 * 9).reshape(5, 2, 8, 9)
+        args = {"do_3D": False}
 
         self.assertIs(_cellpose_masks(model, stack, args, volume=True), masks)
         (image,) = model.eval.call_args.args
-        np.testing.assert_array_equal(image, stack[:, [2, 0]])
-        self.assertEqual(
-            model.eval.call_args.kwargs,
-            {
-                "channel_axis": 1,
-                "z_axis": 0,
-                "do_3D": True,
-            },
-        )
-        self.assertEqual(args, {"channels": [3, 1], "do_3D": False})
+        np.testing.assert_array_equal(image, stack)
+        self.assertEqual(model.eval.call_args.kwargs,
+                         {"channel_axis": 1, "z_axis": 0, "do_3D": True})
+        self.assertEqual(args, {"do_3D": False})
 
-    @patch(
-        "qlivecell.celltrack.core.segmentation.segmentation.version", return_value="3.1"
-    )
-    def test_legacy_cellpose_accepts_four_results_and_single_channel(self, _version):
+    @patch("qlivecell.celltrack.core.segmentation.segmentation.version", return_value="3.1.1.2")
+    def test_cellpose_3_uses_the_preselected_channel_without_a_pair(self, _version):
         model = Mock()
-        masks = np.full((8, 9), 6, dtype=np.uint16)
-        model.eval.return_value = masks, None, None, 30
-        image = np.arange(3 * 8 * 9).reshape(3, 8, 9)
-
-        self.assertIs(_cellpose_masks(model, image, {"channels": [2, 0]}), masks)
-        np.testing.assert_array_equal(model.eval.call_args.args[0], image[1])
+        model.nchan = 2
+        image = np.full((1, 1, 8, 9), 20, dtype=np.uint16)
+        model.eval.return_value = np.full((8, 9), 6, dtype=np.uint16), None, None, 30
+        args = {"method": "cellpose2D", "model": model, "blur": None}
+        cell_segmentation3D(image, args, {})
+        np.testing.assert_array_equal(model.eval.call_args.args[0], image[0])
+        self.assertEqual(model.eval.call_args.kwargs, {"channel_axis": 0, "channels": None})
 
     def test_cellpose_without_channels_receives_cyx(self):
         model = Mock()

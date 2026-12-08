@@ -89,6 +89,19 @@ def correct_path(path):
     return path
 
 
+def check_channel_indices(channels, channel_count, name):
+    if not isinstance(channels, (list, tuple, range, np.ndarray)):
+        raise ValueError(f"{name} must be a non-empty sequence of source channel indices.")
+    if (isinstance(channels, np.ndarray) and channels.ndim != 1) or len(channels) == 0:
+        raise ValueError(f"{name} must be a non-empty sequence of source channel indices.")
+    for channel in channels:
+        if (isinstance(channel, (bool, np.bool_))
+                or not isinstance(channel, (int, np.integer))
+                or not 0 <= channel < channel_count):
+            raise ValueError(f"{name} must use integer source channel indices between 0 and {channel_count - 1}.")
+    return [int(channel) for channel in channels]
+
+
 def check_and_fill_error_correction_args(error_correction_args):
     new_error_correction_args = {
         "backup_steps": 10,

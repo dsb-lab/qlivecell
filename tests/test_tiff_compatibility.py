@@ -48,7 +48,7 @@ def test_incompatible_directory_rejected_before_decode_and_stacking(
     args = dict(naming, **options)
     with patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded a TIFF")):
         with pytest.raises(ValueError, match=message) as error:
-            cellSegTrack(str(source), str(results), channels=[0], batch_args=args)
+            cellSegTrack(str(source), str(results), analysis_channel=0, batch_args=args)
     assert "t0011.tif" in str(error.value)
     assert list(results.glob("*.npy")) == [saved]
     assert saved.read_bytes() == original
@@ -172,10 +172,10 @@ def test_compatible_headers_through_tracking_and_reopen(tmp_path, mode):
     with patch.object(os, "scandir", wraps=os.scandir) as scans, \
             patch.object(tifffile.TiffFile, "__init__", record_open), \
             patch.object(tifffile.TiffFile, "asarray", record_decode):
-        tracker = cellSegTrack(str(source), str(results), channels=[0, 1], batch_args=args,
+        tracker = cellSegTrack(str(source), str(results), analysis_channel=0, batch_args=args,
                                tracking_args={"distance_th": 7.5, "distance_th_units": "px",
                                               "z_th": 2, "z_th_units": "planes"},
-                               segmentation_args={"method": "cellpose3D",
+                               segmentation_args={"method": "cellpose3D", "input_channels": [0, 1],
                                                   "model": SimpleNamespace(eval=evaluate)})
         assert decodes == {filenames[0]: 1}
         assert opens - decodes == Counter(filenames)
@@ -193,7 +193,7 @@ def test_compatible_headers_through_tracking_and_reopen(tmp_path, mode):
         assert sum(call.args == (str(source),) for call in scans.call_args_list) == 1
         assert opens - decodes == Counter(filenames)
 
-    reopened = cellSegTrack(str(source), str(results), channels=[0, 1], batch_args=args)
+    reopened = cellSegTrack(str(source), str(results), batch_args=args)
     reopened.load()
     reopened.set_batch(batch_number=1, plotting=False)
     assert reopened.image_files == [str(source / name) for name in filenames]

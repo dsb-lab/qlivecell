@@ -67,7 +67,8 @@ def test_stardist_without_overlap_markers(segmentation_data, method, method_args
     outlines, masks, labels = cell_segmentation3D(stack, args, method_args)
 
     assert model.predict_instances.call_count == (len(stack) if is_2d else 1)
-    assert all(call.kwargs == method_args for call in model.predict_instances.call_args_list)
+    expected_args = dict(method_args, axes="YX" if is_2d else "ZCYX")
+    assert all(call.kwargs == expected_args for call in model.predict_instances.call_args_list)
     assert [len(plane) for plane in outlines] == [1, 1]
     assert [len(plane) for plane in masks] == [1, 1]
     assert labels == (None if is_2d else [[0], [0]])

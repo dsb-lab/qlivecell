@@ -36,7 +36,7 @@ class TestTimeNavigation(unittest.TestCase):
                 tifffile.imwrite(str(movie), obj.hyperstack, imagej=True,
                                  metadata={"axes": "TZCYX", "spacing": 2}, resolution=(2, 2))
                 results = Path(directory) / "single-labels"
-                single = cellSegTrack(str(movie), str(results), channels=[0],
+                single = cellSegTrack(str(movie), str(results),
                                       batch_args=obj._batch_args, plot_args=obj._plot_args)
                 for raster in Path(obj.path_to_save).glob("*.npy"):
                     copyfile(raster, results / raster.name)
