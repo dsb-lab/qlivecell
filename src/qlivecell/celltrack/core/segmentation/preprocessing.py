@@ -1,9 +1,12 @@
+from functools import partial
 from numbers import Real
 
 import numpy as np
 
 from .gaussian import check_gaussian_args, gaussian
+from .gaussian_background import check_gaussian_background_args, gaussian_background
 from .median import check_median_args, median
+from .rolling_ball import check_rolling_ball_args, rolling_ball
 
 
 def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None), spatial_shape=None,
@@ -19,7 +22,8 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         `stardist_normalizer`, `pmin` and `pmax` default to 3 and 99.8
         with `0 <= pmin < pmax <= 100`. The boolean `clip` defaults to
         False. Filter parameters are validated by `check_gaussian_args`
-        and `check_median_args`.
+        and `check_median_args`. Background subtraction settings are validated
+        by `check_rolling_ball_args` and `check_gaussian_background_args`.
     voxel_size : tuple of float or None, optional
         Resolved voxel sizes in micrometres in ZYX order. None marks unknown
         spacing on an axis. The default has unknown spacing on every axis.
@@ -33,8 +37,9 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
     -------
     list of dict
         Independent settings dictionaries in the specified order. Repeated
-        operations are retained. Filters with no active axis
-        are omitted as identities. The caller's configuration is unchanged.
+        operations are retained. Gaussian and median steps with no active
+        axis are omitted as identities. Rolling ball requires a neighbouring
+        spatial sample. The caller's configuration is unchanged.
 
     Raises
     ------
@@ -48,7 +53,8 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
 
     operations = []
     for args in preprocessing_args:
-        if not isinstance(args, dict) or args.get("method") not in ("stardist_normalizer", "gaussian", "median"):
+        if not isinstance(args, dict) or args.get("method") not in (
+                "stardist_normalizer", "gaussian", "median", "rolling_ball", "gaussian_background"):
             raise ValueError("Each preprocessing operation must specify a supported method.")
         if args["method"] == "gaussian":
             operation = check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic)
@@ -60,6 +66,12 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
             operation = check_median_args(args, voxel_size, spatial_shape, make_isotropic)
             if any(operation["radius"]):
                 operations.append(operation)
+            continue
+        if args["method"] == "rolling_ball":
+            operations.append(check_rolling_ball_args(args, voxel_size, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "gaussian_background":
+            operations.append(check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotropic))
             continue
         unknown = args.keys() - {"method", "scope", "pmin", "pmax", "clip"}
         if unknown:
@@ -125,7 +137,7 @@ def stardist_normalizer(image, scope, pmin, pmax, clip):
     return normalize(image, pmin, pmax, axis=axes, clip=clip)
 
 
-def preprocess_image(image, operations):
+def preprocess_image(image, operations, *, _kernels=None):
     """Run validated preprocessing operations on an already selected image.
 
     Parameters
@@ -135,6 +147,8 @@ def preprocess_image(image, operations):
     operations : sequence of dict
         Settings returned by `check_preprocessing_args`. Each step consumes
         the output of the preceding step, including repeated operations.
+    _kernels : dict or None, optional
+        Temporary kernel workspace shared when an observation is streamed.
 
     Returns
     -------
@@ -147,18 +161,27 @@ def preprocess_image(image, operations):
     Raises
     ------
     ValueError
-        If an operation has no implementation in this executor or median
-        filtering encounters invalid image values or padding.
+        If an operation is unsupported or filtering encounters invalid image
+        values or padding.
     TypeError
         If filtering encounters an unsupported image dtype.
+    FloatingPointError
+        If background subtraction overflows its working dtype.
     """
     for args in operations:
         if args["method"] == "stardist_normalizer":
             image = stardist_normalizer(image, args["scope"], args["pmin"], args["pmax"], args["clip"])
         elif args["method"] == "gaussian":
             image = gaussian(image, args["scope"], args["sigma"], args["truncate"], args["mode"], args["cval"])
+        elif args["method"] == "gaussian_background":
+            image = gaussian_background(image, args["scope"], args["sigma"], args["truncate"],
+                                        args["mode"], args["cval"], args["clip"])
         elif args["method"] == "median":
             image = median(image, args["scope"], args["radius"], args["mode"], args["cval"])
+        elif args["method"] == "rolling_ball":
+            if _kernels is None:
+                _kernels = {}
+            image = rolling_ball(image, args["scope"], args["radius"], args["kernel_height"], _kernels)
         else:
             raise ValueError(f"Unsupported preprocessing method {args['method']!r}.")
     return image
@@ -198,15 +221,21 @@ def preprocess_planes(stack, channels, operations):
     Raises
     ------
     ValueError
-        If an operation is unsupported or median filtering encounters
+        If an operation is unsupported or filtering encounters
         invalid image values or padding.
     TypeError
         If filtering encounters an unsupported image dtype.
+    FloatingPointError
+        If background subtraction overflows its working dtype.
 
     See Also
     --------
     csbdeep.utils.normalize_mi_ma : Apply precomputed percentile bounds.
     """
+    process = preprocess_image
+    if any(args["method"] == "rolling_ball" for args in operations):
+        process = partial(preprocess_image, _kernels={})
+
     last_volume = -1
     for index, args in enumerate(operations):
         if args["scope"] == "volume":
@@ -222,7 +251,7 @@ def preprocess_planes(stack, channels, operations):
             if channels is not None:
                 stack = stack[:, channels]
                 channels = None
-            stack = preprocess_image(stack, operations[:end])
+            stack = process(stack, operations[:end])
         operations = operations[last_volume + 1:]
 
     if stream_normalization:
@@ -238,5 +267,5 @@ def preprocess_planes(stack, channels, operations):
         plane = stack[z] if channels is None else stack[z, channels]
         if stream_normalization:
             plane = normalize_mi_ma(plane, bounds[0], bounds[1], clip=clip)
-        yield preprocess_image(plane, operations)
+        yield process(plane, operations)
         del plane

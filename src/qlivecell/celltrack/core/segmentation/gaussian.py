@@ -98,7 +98,7 @@ def check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic):
                 truncate=float(truncate), mode=mode, cval=float(cval))
 
 
-def gaussian(image, scope, sigma, truncate, mode, cval):
+def gaussian(image, scope, sigma, truncate, mode, cval, *, output_dtype=None):
     """Smooth selected fluorescence channels with a spatial Gaussian.
 
     Parameters
@@ -117,13 +117,16 @@ def gaussian(image, scope, sigma, truncate, mode, cval):
         SciPy boundary extension on filtered axes.
     cval : float
         Padding value in the input intensity units for constant mode.
+    output_dtype : numpy.dtype or None, optional
+        Floating working and output dtype. None uses the ordinary Gaussian
+        filtering policy. Background subtraction can request higher precision.
 
     Returns
     -------
     numpy.ndarray
-        Filtered array with the same shape. Boolean and up-to-16-bit integer
-        inputs produce float32. Wider integers produce float64. Float16 is
-        promoted to float32, and float32 and float64 retain their precision.
+        Filtered array with the same shape. By default, boolean and up-to-16-bit
+        integer inputs produce float32. Wider integers produce float64. Float16
+        is promoted to float32, and float32 and float64 retain their precision.
 
     Raises
     ------
@@ -135,7 +138,7 @@ def gaussian(image, scope, sigma, truncate, mode, cval):
     The operation preserves the intensity scale and leaves the input intact.
     Float64 cannot represent every 64-bit integer exactly. SciPy stores
     intermediate passes in the floating output buffer. For float16 input
-    the owned float32 conversion is reused as that buffer.
+    the owned floating conversion is reused as that buffer.
 
     See Also
     --------
@@ -149,13 +152,14 @@ def gaussian(image, scope, sigma, truncate, mode, cval):
     # SciPy stores intermediate passes in the output dtype.
     dtype = image.dtype
     if dtype.kind in "bui":
-        output = np.float32 if dtype.itemsize <= 2 else np.float64
+        default = np.float32 if dtype.itemsize <= 2 else np.float64
+        output = default if output_dtype is None else output_dtype
     elif dtype.kind == "f" and dtype.itemsize <= 8:
         if dtype.itemsize == 2:
-            image = image.astype(np.float32)
+            image = image.astype(np.float32 if output_dtype is None else output_dtype)
             output = image
         else:
-            output = dtype
+            output = dtype if output_dtype is None else output_dtype
     else:
         raise TypeError(f"Unsupported image dtype for gaussian: {dtype}.")
     return gaussian_filter(image, sigma, output=output, truncate=truncate, mode=mode, cval=cval)

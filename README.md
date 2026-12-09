@@ -275,6 +275,132 @@ preprocessing_args = [
 ]
 ```
 
+#### Rolling ball background subtraction
+
+`rolling_ball` estimates a background beneath bright fluorescence features
+using scikit-image, then subtracts that estimate in the input intensity
+units. It estimates each channel independently in YX (`"plane"`) or ZYX
+(`"volume"`). It operates on one observation at a time.
+
+```python
+preprocessing_args = [
+    {"method": "rolling_ball", "radius": 6.0, "radius_units": "um",
+     "scope": "plane", "kernel_height": 50.0},
+]
+```
+
+Specify `radius`, `scope`, and the positive `kernel_height`. A scalar
+radius applies to every spatial axis. A sequence gives spatial semi-axes
+in YX or ZYX order. The default `radius_units="um"` divides the radius
+by the calibrated spacing on each relevant axis. Use `"px"` for native
+sample steps. Fractional semi-axes retain their geometry on the sampled
+grid. A 6 µm radius at `(1.5, 0.3, 0.2)` µm gives native semi-axes
+`(4, 20, 30)` and a full kernel of shape `(9, 41, 61)`. A zero-radius,
+subpixel, or singleton axis contributes only its central offset and is
+valid when another axis includes a neighbour. A positive physical radius
+can still yield centre-only support when it is smaller than the sampling
+intervals or the image dimensions exclude its neighbours. A centre-only
+kernel would estimate each pixel as its own background and erase the
+entire segmentation input on subtraction, so qlivecell raises an error.
+Positive physical radii on nonsingleton axes require calibration. Active Z
+processing requires the native Z grid when legacy isotropization is enabled.
+
+`kernel_height` is the cap apex height in the numerical intensity units
+at this step. If intensities are multiplied by a positive factor, multiply
+the height by the same factor for an equivalent correction. A spatial
+radius alone gives no intensity scale. The heights in these examples
+illustrate a possible detector-count scale and depend on the dataset.
+Broad bright features can become part of the estimated background.
+An isolated dark pixel can depress the fitted background nearby.
+
+The result uses float64 arithmetic and preserves the intensity scale.
+Input arrays remain intact. The residual is neither clipped nor normalized.
+The operation rejects nonfinite inputs and integers outside `[-2**53, 2**53]`.
+Fractional precision still decreases at large intensity offsets. Subtraction
+overflow raises an exception. Only in-bounds neighbors constrain the cap.
+Scikit-image works on one spatial channel at a time and allocates padding
+and a background buffer. The cost grows with the spatial kernel size.
+Large anisotropic volume kernels can be expensive. In independent 2D
+inference, a plane-only pipeline prepares one plane at a time.
+
+To explicitly smooth before background subtraction and normalize after it:
+
+```python
+preprocessing_args = [
+    {"method": "gaussian", "sigma": 0.8, "sigma_units": "px", "scope": "plane"},
+    {"method": "rolling_ball", "radius": 12, "radius_units": "px",
+     "scope": "plane", "kernel_height": 50.0},
+    {"method": "stardist_normalizer", "scope": "volume"},
+]
+```
+
+If normalization comes first, choose a height in the normalized units.
+
+#### Gaussian background subtraction
+
+`gaussian_background` estimates a low-frequency background with the
+same Gaussian filter as `gaussian` and returns the input minus that
+estimate. Ordinary Gaussian filtering returns the smooth estimate itself.
+Each selected channel and observation is treated independently. Specify
+`"plane"` for YX neighborhoods or `"volume"` for ZYX neighborhoods.
+
+```python
+preprocessing_args = [
+    {"method": "gaussian_background", "sigma": 6.0, "sigma_units": "um",
+     "scope": "plane", "truncate": 4.0, "mode": "reflect", "clip": False},
+]
+```
+
+`sigma` and `scope` are required. A positive scalar sigma applies to every
+spatial axis in scope. A sequence gives nonnegative sigmas in YX or ZYX
+order. `sigma_units` defaults to `"um"`. Physical sigmas use the corresponding
+resolved voxel sizes, so 6 µm at `(1.5, 0.3, 0.2)` µm in volume scope gives
+`(4, 20, 30)` native sample steps. Select `"px"` to specify sample steps
+directly. A zero sigma or singleton axis is inactive, and active Z filtering
+requires the native Z grid under legacy isotropization. At least one
+nonsingleton axis must have effective smoothing. SciPy's discrete radius is
+`int(truncate * sigma + 0.5)` in native steps. At least one axis must include
+a nonzero neighbouring weight. An identity estimate would subtract each
+pixel from itself, so qlivecell raises an error for that configuration.
+
+The boundary modes and `cval` match `gaussian`. The default mode is
+`"reflect"`, and `truncate` defaults to 4.0. Only `"constant"` accepts a
+finite `cval`, which defaults to zero. Boundary padding influences the
+estimated background near edges. The Gaussian average includes foreground
+signal. Broad objects can be attenuated, and bright structures can leave
+negative residuals nearby. Sigma determines the spatial scale of the
+estimate and should be chosen for the structures and background in the
+image.
+
+The residual uses the input intensity units and can extend outside the
+original range. `clip=False` is the default and preserves negative values.
+`clip=True` sets negative values to zero. Neither mode normalizes or offsets
+the image. Boolean, 8-bit integer and float16 inputs use float32 unless the
+boundary mode is `"constant"`. All other supported cases use float64. Wider
+precision avoids losing small residuals during background estimation for
+inputs with larger numerical ranges. Float64 still loses precision when
+the residual is very small relative to a large offset. Inputs with NaN,
+infinity, or 64-bit integers outside `[-2**53, 2**53]` are rejected, and an
+unrepresentable background or residual raises an error.
+
+Subtraction and optional clipping reuse the independent Gaussian output.
+The native reference is preserved. Independent 2D inference prepares one
+plane at a time for plane-only pipelines. Volume steps can require an
+entire selected observation, and large sigmas increase filtering cost.
+
+For example, first remove isolated noise with median filtering, then
+subtract the Gaussian background and calculate volume normalization bounds
+from the residual. Each step uses its own settings.
+
+```python
+preprocessing_args = [
+    {"method": "median", "radius": 1, "radius_units": "px", "scope": "plane"},
+    {"method": "gaussian_background", "sigma": 8, "sigma_units": "px",
+     "scope": "plane", "clip": True},
+    {"method": "stardist_normalizer", "scope": "volume"},
+]
+```
+
 ### TIFF filenames and time indices
 
 `cellSegTrack` accepts a single TIFF containing the experiment or a directory
