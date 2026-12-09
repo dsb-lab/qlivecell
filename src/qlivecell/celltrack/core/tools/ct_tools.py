@@ -141,7 +141,7 @@ def numba_delete(arr, idx):
 
 @njit()
 def set_cell_color(
-    cell_stack, points, cell_times, cell_zs, color, dim_change, times, z
+    cell_stack, points, cell_times, cell_zs, color, scale_yx, times, z
 ):
     for tid in nb.prange(len(cell_times)):
         tc = cell_times[tid]
@@ -153,9 +153,9 @@ def set_cell_color(
                     for pid in nb.prange(len(outline)):
                         pid = nb.int64(pid)
                         p = outline[pid]
-                        x = np.int64(np.floor(p[1] * dim_change))
-                        y = np.int64(np.floor(p[0] * dim_change))
-                        cell_stack[tc, zc, x, y] = color
+                        row = np.int64(np.floor(p[1] * scale_yx[0]))
+                        col = np.int64(np.floor(p[0] * scale_yx[1]))
+                        cell_stack[tc, zc, row, col] = color
 
 
 def get_cell_color(jitcell, labels_colors, alpha, blocked_cells):
@@ -173,7 +173,7 @@ def compute_point_stack(
     jitcells,
     times,
     unique_labs,
-    dim_change,
+    scale_yx,
     labels_colors,
     blocked_cells=[],
     alpha=1,
@@ -209,7 +209,7 @@ def compute_point_stack(
             jitcell.times,
             jitcell.zs,
             color,
-            dim_change,
+            scale_yx,
             times,
             -1,
         )

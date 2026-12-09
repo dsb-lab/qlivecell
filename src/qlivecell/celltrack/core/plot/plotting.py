@@ -65,7 +65,7 @@ def convert_to_8bit_per_channel(image, channel_axis=2):
     Parameters
     ----------
     image : ndarray
-        Input array of any shape, e.g. (T, Z, C, X, Y).
+        Input array of any shape, e.g. (T, Z, C, Y, X).
     channel_axis : int
         Axis index corresponding to channels.
     
@@ -112,9 +112,12 @@ def check_stacks_for_plotting(
         if channels is None:
             channels = range(stacks_for_plotting.shape[2])
     stacks_for_plotting = convert_to_8bit_per_channel(stacks_for_plotting, 2)
-    plot_args["dim_change"] = plot_args["plot_stack_dims"][0] / stacks.shape[-2]
+    display_yx = tuple(plot_args["plot_stack_dims"][:2])
+    native_yx = stacks.shape[-2:]
+    plot_args["mask_scale_yx"] = tuple(display / native for display, native in zip(display_yx, native_yx))
+    plot_args["dim_change"] = plot_args["mask_scale_yx"][0]
 
-    if plot_args["dim_change"] != 1:
+    if display_yx != native_yx:
         plot_stacks = np.zeros(
             (times, slices, *plot_args["plot_stack_dims"]), dtype="uint8"
         )

@@ -217,20 +217,90 @@ def test_training_export_preserves_selected_channel(tmp_path):
     assert calibration["time_interval_s"] is None
 
 
-@pytest.mark.parametrize("channels", [(), (3,)])
-def test_correction_viewer_labels_native_display_dimensions(channels):
-    stack = np.zeros((2, 3, 5, 6, *channels), dtype=np.uint8)
-    panel = SimpleNamespace(_plot_stack=stack, _napari_masks_stack=np.zeros((2, 3, 5, 6, 3)),
-                            update_3Dviewer3D=lambda: None)
-    layers = []
-    viewer = SimpleNamespace(dims=SimpleNamespace(),
-                             add_image=lambda data, **kwargs: layers.append(kwargs))
-    napari = SimpleNamespace(Viewer=lambda **kwargs: viewer)
-    with patch.dict(sys.modules, {"napari": napari}), patch.object(PA, "qt_platform", nullcontext):
-        PA.PlotActionCT.viewer3D(panel)
-    assert all("scale" not in layer for layer in layers)
-    assert len(viewer.dims.axis_labels) == stack.ndim
-    assert viewer.dims.axis_labels[2:4] == ("display Y (px)", "display X (px)")
+@pytest.mark.parametrize("slices,spacing,display_yx,channels,native_scale,display_scale,origin,units", [
+    (3, (1, 1, 1), (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "µm"),
+    (32, (8, 1, 1), (8, 12), [0], (1, 8, 1, 1), (1, 8, 1, 1), (0, 0, 0, 0), "µm"),
+    (3, (8, 2, 3), (4, 6), [0, 1], (1, 8, 2, 3), (1, 8, 4, 6), (0, 0, 1, 1.5), "µm"),
+    (3, (8, 2, 3), (8, 4), [0], (1, 8, 2, 3), (1, 8, 2, 9), (0, 0, 0, 3), "µm"),
+    (3, (8, 2, 3), (4, 4), [0, 1], (1, 8, 2, 3), (1, 8, 4, 9), (0, 0, 1, 3), "µm"),
+    (3, (None, None, None), (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "px"),
+    (3, (None, 2, 3), (4, 4), [0], (1, 1, 1, 1), (1, 1, 2, 3), (0, 0, .5, 1), "px"),
+    (3, (8, None, 3), (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "px"),
+    (1, (None, 2, 3), (4, 4), [0], (1, 1, 2, 3), (1, 1, 4, 9), (0, 0, 1, 3), "µm"),
+])
+def test_correction_viewer_aligns_native_masks_and_display_images(
+    monkeypatch, slices, spacing, display_yx, channels, native_scale, display_scale, origin, units
+):
+    from qlivecell.celltrack.core.plot.plotting import check_stacks_for_plotting
+    from qlivecell.celltrack.core.tools.cell_tools import extract_jitcells_from_label_stack
+
+    napari = pytest.importorskip("napari")
+    viewer = napari.components.ViewerModel(ndisplay=3)
+    monkeypatch.setattr(napari, "Viewer", lambda **kwargs: viewer)
+    monkeypatch.setattr(napari, "current_viewer", lambda: viewer)
+    z = min(slices - 1, 1)
+    labels = np.zeros((2, slices, 8, 12), dtype=np.uint16)
+    labels[:, z, 2:6, 3:9] = 1
+    cells = extract_jitcells_from_label_stack(labels)
+    stack = np.stack((labels * 210, labels * 127), axis=2)
+    plot_args = {"channels": channels, "plot_stack_dims": display_yx,
+                 "labels_colors": [(1., 0., 0.)]}
+    plot_stack = check_stacks_for_plotting(None, stack, plot_args, 2, slices)
+    panel = PA.PlotActionCT.__new__(PA.PlotActionCT)
+    panel._native_yx = (8, 12)
+    panel._plot_stack = plot_stack
+    panel.calibration = {"voxel_size_um": spacing}
+    panel.CTplot_masks = True
+    panel.CTplot_args = plot_args
+    panel.CTblocked_cells = []
+    panel.jitcells_selected = cells
+    panel.viewer3D()
+
+    images = panel._napari_image_layers
+    masks = panel._napari_mask_layers
+    assert len(images) == (3 if len(channels) > 1 else 1)
+    assert viewer.dims.axis_labels == (
+        "frame", "Z (µm)" if slices > 1 and units == "µm" else "plane",
+        f"Y ({units})", f"X ({units})",
+    )
+    for layer in images:
+        assert layer.ndim == 4 and np.shares_memory(layer.data, plot_stack)
+        np.testing.assert_allclose(layer.scale, display_scale)
+        np.testing.assert_allclose(layer.translate, origin)
+    for layer in masks:
+        assert layer.ndim == 4 and layer.data.shape == labels.shape
+        np.testing.assert_allclose(layer.scale, native_scale)
+        np.testing.assert_allclose(layer.translate, 0)
+    np.testing.assert_array_equal(masks[0].data > 0, labels > 0)
+    # Independently derive the physical edges and a shared interior point.
+    for layer in (images[0], masks[0]):
+        lower = layer.data_to_world((-0.5,) * 4)
+        upper = layer.data_to_world(np.asarray(layer.data.shape) - 0.5)
+        np.testing.assert_allclose(lower, -0.5 * np.asarray(native_scale))
+        np.testing.assert_allclose(upper, (np.asarray(labels.shape) - 0.5) * native_scale)
+    point = tuple(np.array((0, z, 3, 5)) * native_scale)
+    assert masks[0].data[0, z, 3, 5] == 255
+    display_index = tuple(np.rint(images[0].world_to_data(point)).astype(int))
+    assert images[0].data[display_index] > 170
+    assert np.shares_memory(masks[0].data, panel._napari_masks_stack)
+
+    panel.CTplot_masks = False
+    panel._pre_labs_z_to_plot = []
+    panel._napari_masks_dirty = True
+    panel.update_3Dviewer3D()
+    assert not masks[0].data.any()
+
+    panel.CTplot_masks = True
+    panel._plot_stack = plot_stack[:1]
+    panel.jitcells_selected = extract_jitcells_from_label_stack(labels[:1])
+    panel.update_3Dviewer3D(update_plot_stacks=True)
+    for layer in images:
+        assert layer.data.shape == (1, slices, *display_yx)
+        np.testing.assert_allclose(layer.scale, display_scale)
+        np.testing.assert_allclose(layer.translate, origin)
+    np.testing.assert_array_equal(masks[0].data > 0, labels[:1] > 0)
+    np.testing.assert_allclose(masks[0].scale, native_scale)
+    viewer.layers.clear()
 
 
 @pytest.mark.parametrize("slices,voxel_size,scale,labels", [

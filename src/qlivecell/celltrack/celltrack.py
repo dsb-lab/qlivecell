@@ -1169,6 +1169,8 @@ class cellSegTrack(object):
         )
         self._get_number_of_conflicts()
         self._get_cell_labels()
+        if hasattr(self, "PACP"):
+            self.PACP._napari_masks_dirty = True
 
     def update_labels(self, backup=True):
         if backup:
@@ -1287,7 +1289,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -1300,7 +1302,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -1367,7 +1369,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=labs,
@@ -1379,7 +1381,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=labs,
@@ -1388,9 +1390,13 @@ class cellSegTrack(object):
         )
 
         self.nactions += 1
+        if hasattr(self, "PACP"):
+            self.PACP._napari_masks_dirty = True
 
     def unblock_cells(self):
         del self.blocked_cells[:]
+        if hasattr(self, "PACP"):
+            self.PACP._napari_masks_dirty = True
 
     def _find_mask_overlap(self, pixels, t, z, excluded=()):
         """Find an owner of a shared pixel in a sorted array of flat indices."""
@@ -1701,7 +1707,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(ts),
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -1713,7 +1719,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(ts),
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -1861,7 +1867,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(np.unique(Ts).astype("int64")),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -1874,7 +1880,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(np.unique(Ts).astype("int64")),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -1951,7 +1957,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=new_labs,
@@ -1963,7 +1969,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=new_labs,
@@ -1991,7 +1997,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -2004,7 +2010,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -2087,7 +2093,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List([t]),
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2098,7 +2104,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List([t]),
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2202,7 +2208,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             redraw_times,
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2213,7 +2219,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             redraw_times,
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2293,7 +2299,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2304,7 +2310,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2384,7 +2390,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2395,7 +2401,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2483,7 +2489,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2494,7 +2500,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels,
-            self._plot_args["dim_change"],
+            self._plot_args["mask_scale_yx"],
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,

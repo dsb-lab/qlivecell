@@ -97,10 +97,11 @@ class PlotAction:
 
 
         self._masks_stack = CT._masks_stack
-        self._napari_masks_stack = self._masks_stack[:, :, :, :, :3].copy()
         self._plot_stack = CT.plot_stacks
 
         self._3d_on = False
+        self._native_yx = CT.stack_dims
+        self._napari_masks_dirty = True
         
         if CT._plot_args["wheel_motor"] == "regular":
             
@@ -224,7 +225,6 @@ class PlotAction:
         self.jitcells = CT.jitcells
         self.jitcells_selected = CT.jitcells_selected
         self._masks_stack = CT._masks_stack
-        self._napari_masks_stack = self._masks_stack[:, :, :, :, :3].copy()
         self._plot_stack = CT.plot_stacks
 
         self.CTlist_of_cells = CT.list_of_cells
@@ -931,19 +931,7 @@ class PlotActionCT(PlotAction):
                 jitcell.times,
                 jitcell.zs,
                 color,
-                self.CTplot_args["dim_change"],
-                times_to_plot,
-                zs_to_plot,
-            )
-            color_napari = color[:3] * (color[-1] / 255)
-            color_napari = color_napari.astype("uint8")
-            set_cell_color(
-                self._napari_masks_stack,
-                jitcell.masks,
-                jitcell.times,
-                jitcell.zs,
-                color_napari,
-                self.CTplot_args["dim_change"],
+                self.CTplot_args["mask_scale_yx"],
                 times_to_plot,
                 zs_to_plot,
             )
@@ -984,24 +972,13 @@ class PlotActionCT(PlotAction):
                 jitcell.times,
                 jitcell.zs,
                 color,
-                self.CTplot_args["dim_change"],
+                self.CTplot_args["mask_scale_yx"],
                 times_to_plot,
                 zs_to_plot,
             )
 
-            color_napari = color[:3] * (color[-1] / 255)
-            color_napari = color_napari.astype("uint8")
-            set_cell_color(
-                self._napari_masks_stack,
-                jitcell.masks,
-                jitcell.times,
-                jitcell.zs,
-                color_napari,
-                self.CTplot_args["dim_change"],
-                times_to_plot,
-                zs_to_plot,
-            )
-
+        if len(new_labs_z_to_plot) or len(labs_z_to_remove):
+            self._napari_masks_dirty = True
         self._pre_labs_z_to_plot = labs_z_to_plot
 
         # DEPRECATED self.selected_cells.set(fontsize=width_or_height / scale1)
@@ -1145,6 +1122,7 @@ class PlotActionCT(PlotAction):
         self.reploting()
 
     def switch_masks(self, masks=None):
+        self._napari_masks_dirty = True
         if masks is None:
             if self.CTplot_masks is None:
                 self.CTplot_masks = True
@@ -1167,19 +1145,7 @@ class PlotActionCT(PlotAction):
                 jitcell.times,
                 jitcell.zs,
                 color,
-                self.CTplot_args["dim_change"],
-                jitcell.times,
-                -1,
-            )
-            color_napari = color[:3] * (color[-1] / 255)
-            color_napari = color_napari.astype("uint8")
-            set_cell_color(
-                self._napari_masks_stack,
-                jitcell.masks,
-                jitcell.times,
-                jitcell.zs,
-                color_napari,
-                self.CTplot_args["dim_change"],
+                self.CTplot_args["mask_scale_yx"],
                 jitcell.times,
                 -1,
             )
@@ -1651,52 +1617,143 @@ class PlotActionCT(PlotAction):
         self.update()
         self.reploting()
 
-    def viewer3D(self):
-        import napari
+    def _napari_transforms(self):
+        """Return the native and display scales, display origin, and axis labels.
 
-        self._3d_on = True
+        Returns
+        -------
+        native_scale, display_scale, display_origin, axis_labels : tuple
+            TZYX transforms. Time uses batch-local observation indices.
+            Complete spatial calibration supplies micrometres. With incomplete
+            calibration, all spatial axes use native sample indices.
+        """
+        z_size, y_size, x_size = self.calibration["voxel_size_um"]
+        single_plane = self._plot_stack.shape[1] == 1
+        if y_size is not None and x_size is not None and (z_size is not None or single_plane):
+            native_scale = (1.0, 1.0 if single_plane else z_size, y_size, x_size)
+            axis_labels = ("frame", "plane" if single_plane else "Z (µm)", "Y (µm)", "X (µm)")
+        else:
+            native_scale = (1.0, 1.0, 1.0, 1.0)
+            axis_labels = ("frame", "plane", "Y (px)", "X (px)")
+        ny, nx = self._native_yx
+        dy, dx = self._plot_stack.shape[2:4]
+        display_y = native_scale[2] * ny / dy
+        display_x = native_scale[3] * nx / dx
+        display_scale = (*native_scale[:2], display_y, display_x)
+        # resize() maps the two grids by pixel edges. Shift the displayed centers.
+        display_origin = (0.0, 0.0, (display_y - native_scale[2]) / 2,
+                          (display_x - native_scale[3]) / 2)
+        return native_scale, display_scale, display_origin, axis_labels
+
+    def _refresh_napari_masks(self):
+        """Rasterize the current visible masks in native TZYX RGB coordinates."""
+        self._napari_masks_stack.fill(0)
+        if self.CTplot_masks:
+            for cell in self.jitcells_selected:
+                color = get_cell_color(cell, self.CTplot_args["labels_colors"], 1, self.CTblocked_cells)
+                color = np.rint(color[:3] * 255).astype("uint8")
+                set_cell_color(self._napari_masks_stack, cell.masks, cell.times,
+                               cell.zs, color, (1.0, 1.0), cell.times, -1)
+        else:
+            for lab, z, t in self._pre_labs_z_to_plot:
+                cell = self._CTget_cell(lab)
+                if cell is None:
+                    continue
+                if self.current_state in ("Del", "blo", "Com"):
+                    times, z = cell.times, -1
+                else:
+                    if self.current_state in ("mit", "apo"):
+                        t -= self.global_times_list[0]
+                    times = List([t])
+                color = get_cell_color(cell, self.CTplot_args["labels_colors"], 1, self.CTblocked_cells)
+                color = np.rint(color[:3] * 255).astype("uint8")
+                set_cell_color(self._napari_masks_stack, cell.masks, cell.times,
+                               cell.zs, color, (1.0, 1.0), times, z)
+        self._napari_masks_dirty = False
+
+    def viewer3D(self):
+        """Open calibrated Napari image and mask layers for the loaded batch.
+
+        Notes
+        -----
+        Display images are TZYX or TZYX RGB. Split RGB display slots into
+        separate TZYX layers. Mask colors are rasterized from native sparse
+        masks on the native grid. Calibrated transforms align both grids,
+        including after XY display resizing.
+        """
+        import napari
 
         with qt_platform():
             self.napari_viewer = napari.Viewer(ndisplay=3)
-        self.napari_viewer.add_image(
+
+        native_scale, display_scale, origin, labels = self._napari_transforms()
+        multichannel = self._plot_stack.ndim == 5
+        image_layers = self.napari_viewer.add_image(
             self._plot_stack,
             name="hyperstack",
             rgb=False,
+            channel_axis=-1 if multichannel else None,
+            colormap=["red", "green", "blue"] if multichannel else "gray",
+            scale=display_scale,
+            translate=origin,
         )
-        self.napari_viewer.add_image(
+        self._napari_image_layers = image_layers if multichannel else [image_layers]
+
+        self._napari_masks_stack = np.zeros(
+            (*self._plot_stack.shape[:2], *self._native_yx, 3), dtype="uint8"
+        )
+        self._refresh_napari_masks()
+        self._napari_mask_layers = self.napari_viewer.add_image(
             self._napari_masks_stack,
             name="masks",
             channel_axis=-1,
+            rgb=False,
             colormap=["red", "green", "blue"],
             rendering="iso",
+            opacity=0.3,
+            contrast_limits=[0, 255],
+            iso_threshold=0.0,
+            scale=native_scale,
         )
-
-        axis_labels = ("frame", "plane", "display Y (px)", "display X (px)")
-        if self._plot_stack.ndim == 5:
-            axis_labels += ("display channel",)
-        self.napari_viewer.dims.axis_labels = axis_labels
-        self.update_3Dviewer3D()
+        self.napari_viewer.dims.axis_labels = labels
+        self._3d_on = True
 
     def update_3Dviewer3D(self, update_plot_stacks=False):
+        """Refresh rendered masks and, when requested, the batch image layers.
+
+        Parameters
+        ----------
+        update_plot_stacks : bool, optional
+            Replace the images and native mask buffer for the loaded batch.
+            Recompute the display transform if the displayed XY grid changed.
+        """
         import napari
 
-        if napari.current_viewer() == None:
+        if napari.current_viewer() is None or not self.napari_viewer.layers:
             self._3d_on = False
             return
 
-        l = 0
-        for layer in self.napari_viewer.layers:
-            if "masks" in layer.name:
-                layer.data = self._napari_masks_stack[:, :, :, :, l]
-                layer.rendering = "iso"
-                layer.opacity = 0.3
-                layer.contrast_limits = [0, 255]
-                layer.iso_threshold = 0.0
-                l += 1
+        if update_plot_stacks:
+            native_scale, display_scale, origin, labels = self._napari_transforms()
+            for channel, layer in enumerate(self._napari_image_layers):
+                layer.data = self._plot_stack if self._plot_stack.ndim == 4 else self._plot_stack[..., channel]
+                layer.scale = display_scale
+                layer.translate = origin
+            self._napari_masks_stack = np.zeros(
+                (*self._plot_stack.shape[:2], *self._native_yx, 3), dtype="uint8"
+            )
+            self._napari_masks_dirty = True
 
-            if update_plot_stacks:
-                if "hyperstack" in layer.name:
-                    layer.data = self._plot_stack
+        if self._napari_masks_dirty:
+            self._refresh_napari_masks()
+            for channel, layer in enumerate(self._napari_mask_layers):
+                if update_plot_stacks:
+                    layer.data = self._napari_masks_stack[..., channel]
+                    layer.scale = native_scale
+                else:
+                    layer.refresh()
+        if update_plot_stacks:
+            self.napari_viewer.dims.axis_labels = labels
 
     def visualization(self):
         self._reset_CP()
