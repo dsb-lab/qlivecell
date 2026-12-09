@@ -192,6 +192,44 @@ dictionary. The tested Cellpose 3 and 4 releases override
 3D inference. Choose preprocessing and model settings together if
 you want to avoid scaling twice.
 
+#### Min-max normalization
+
+`minmax_normalizer` subtracts the observed minimum and divides by the
+observed range. Each nonconstant region maps to [0, 1]. A constant
+region maps to zero, including blank fluorescence channels.
+
+```python
+preprocessing_args = [
+    {"method": "minmax_normalizer", "scope": "volume"},
+]
+```
+
+Specify `"plane"` for YX bounds independently per plane and channel or
+`"volume"` for ZYX bounds independently per channel. Both scopes process
+one observation at a time, require no calibration, and work with
+independent 2D and direct 3D segmentation. A volume normalization that
+ends the volume-dependent part of a 2D pipeline computes bounds once
+from the preceding operations and applies them plane by plane.
+
+Boolean, integers through 16 bits, float16 and float32 produce float32.
+Wider integers through 64 bits and float64 produce float64. Wide
+integer samples are subtracted before floating conversion so that narrow
+ranges near the integer limits retain their contrast. Very wide ranges
+can merge nearby normalized values through floating-point rounding.
+NaN, infinity and unsupported dtypes are rejected. There is no
+denominator epsilon.
+
+An isolated high or low intensity can compress the contrast of the
+remaining pixels. Independent scaling across planes or observations can
+erase relative brightness differences, and weak noise can fill the range
+in a nearly blank image. Use normalized intensities for temporary
+segmentation preparation and use native counts for intensity analysis.
+Fixed detector-range conversion uses the same fixed bounds regardless of
+the observed intensities. Percentile normalization uses chosen percentiles
+and can be less sensitive to isolated extremes. Cellpose's own
+normalization remains independently configurable. In some cases, it
+makes an additional min-max step largely redundant.
+
 #### Gaussian filtering
 
 `gaussian` smooths each selected channel independently using SciPy.
@@ -397,6 +435,76 @@ preprocessing_args = [
     {"method": "median", "radius": 1, "radius_units": "px", "scope": "plane"},
     {"method": "gaussian_background", "sigma": 8, "sigma_units": "px",
      "scope": "plane", "clip": True},
+    {"method": "stardist_normalizer", "scope": "volume"},
+]
+```
+
+#### White top-hat filtering
+
+`white_tophat` subtracts a flat grayscale opening from the input.
+Erosion first takes the minimum under a footprint and dilation then
+takes the maximum of the eroded image. This can extract thin or small
+bright features from a smoothly varying background. Broad objects that
+contain the footprint can be attenuated, while bright outliers can
+remain in the residual. Dark pits can bias the local opening. Neither
+the footprint radius nor its numerical effect is equivalent to a
+rolling ball radius or Gaussian sigma.
+
+```python
+preprocessing_args = [
+    {"method": "white_tophat", "radius": 6.0, "radius_units": "um",
+     "scope": "plane", "mode": "reflect"},
+]
+```
+
+`radius` is required. A nonnegative finite scalar sets every spatial
+semi-axis. A sequence follows YX order in plane scope or ZYX order in
+volume scope. The default `radius_units="um"` divides each half-width
+by its calibrated spacing. For example, 6 µm at spacing
+`(1.5, 0.3, 0.2)` gives native semi-axes `(4, 20, 30)`. Select
+`radius_units="px"` for native pixel or Z-plane steps. Fractional
+semi-axes are supported. The centred Boolean ellipse or ellipsoid
+includes offsets for which the sum of squared offset-to-semi-axis
+ratios is at most one. Membership uses the supplied decimal values.
+Singleton and sub-sample axes contribute only the centre. A footprint
+with no neighbouring sample is rejected. Lateral filtering is allowed
+with legacy isotropization. A physical Z radius or a native Z radius
+of at least one step is rejected on a non-singleton isotropized axis.
+
+`mode` defaults to `"reflect"` and also accepts `"nearest"`,
+`"mirror"`, `"wrap"` and `"constant"`. Only constant mode accepts
+`cval` (defaults to zero). Padding is used in each pass and can
+affect the residual near edges. The first four modes give
+nonnegative residuals. An elevated constant `cval` can give negative
+edge residuals, which are kept. Padding must be finite and fit the
+input dtype. For integer and Boolean inputs it must be exactly
+representable as an integer both in the input dtype and in float64's
+contiguous exact integer range.
+
+Output retains the input intensity units and shape. Unsigned inputs
+keep their dtype outside constant mode. Boolean inputs give uint8
+outside constant mode. Signed input and integer or Boolean constant
+mode give the next wider signed integer, up to int64. Float16 gives
+float32, while float32 and float64 retain their dtype. NaNs, infinities
+and 64-bit integers outside `[-2**53, 2**53]` are rejected. A floating
+residual that overflows its dtype raises an error. There is no implicit
+clipping or normalization.
+
+Processing leaves the native image intact and is independent by
+channel and time. A plane-only pipeline with independent 2D inference
+prepares one plane at a time. SciPy allocates erosion and backend
+workspaces. Large footprints, particularly 3D ones, can be expensive.
+Oversized reflected or periodic windows may use extra boundary padding
+to preserve the requested geometry.
+
+The following parameters are illustrative. Gaussian smoothing precedes
+the opening, then normalization uses volume-wide bounds from the residual.
+
+```python
+preprocessing_args = [
+    {"method": "gaussian", "sigma": 0.8, "sigma_units": "px", "scope": "plane"},
+    {"method": "white_tophat", "radius": (2, 4), "radius_units": "px",
+     "scope": "plane"},
     {"method": "stardist_normalizer", "scope": "volume"},
 ]
 ```
@@ -875,13 +983,58 @@ rasters and `info.json` for reopening and editing experiments.
 
 ## Examples
 
-The scripts under [examples/artifitial_data](examples/artifitial_data) generate
-synthetic 2D and 3D OME-TIFF time series and run StarDist segmentation,
-tracking, and manual curation. Run the generator for the desired dimensionality
-before the matching tracking script. The generators require an output
-directory without TIFFs. To regenerate, choose a fresh directory and point
-the matching tracking script to it, with a separate results directory.
-Existing TIFF datasets remain usable as input.
+- **2D time lapse** · [Generate images](examples/artifitial_data/generate_2D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_2D.py)
+- **3D time lapse** · [Generate volumes](examples/artifitial_data/generate_3D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_3D.py)
+- **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb)
+- **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
+
+The tracking scripts use Cellpose-SAM v2. The 3D script segments planes and
+concatenates sections across Z. Reuse an existing TIFF series or run the
+matching generator in a directory without TIFFs, then point the example
+at that directory. Use a separate results directory for a fresh tracking run.
+
+| Preprocessing operation | Scientific purpose | Example notebook |
+|---|---|---|
+| StarDist normalization | Percentile-based intensity scaling | [stardist_normalizer.ipynb](examples/preprocessing/stardist_normalizer.ipynb) |
+| Min-max normalization | Scaling by observed intensity extrema | [minmax_normalizer.ipynb](examples/preprocessing/minmax_normalizer.ipynb) |
+| Gaussian | Spatial smoothing of high-frequency noise | [gaussian.ipynb](examples/preprocessing/gaussian.ipynb) |
+| Median | Removal of impulsive intensity outliers | [median.ipynb](examples/preprocessing/median.ipynb) |
+| Rolling ball | Diffuse additive background subtraction | [rolling_ball.ipynb](examples/preprocessing/rolling_ball.ipynb) |
+| Gaussian background | Low-frequency additive background subtraction | [gaussian_background.ipynb](examples/preprocessing/gaussian_background.ipynb) |
+| White top-hat | Morphological subtraction of broad bright structures | [white_tophat.ipynb](examples/preprocessing/white_tophat.ipynb) |
+
+Launch JupyterLab or Jupyter Notebook from the repository root. Open a notebook
+with a Python kernel that has the current qlivecell checkout, IPython,
+ipykernel, and Matplotlib. The Cellpose segmentation notebook and all seven
+preprocessing notebooks use the `cellpose` extra (Cellpose 4 with PyTorch and
+the [`cpsam_v2` checkpoint](https://cellpose.readthedocs.io/en/latest/models.html)).
+The StarDist notebook uses the `stardist` extra, one TensorFlow runtime
+from [Installation](#installation), and the
+[`2D_versatile_fluo` checkpoint](https://github.com/stardist/stardist#pretrained-models-for-2d).
+Select **Restart Kernel and Run All**. Each model uses an available accelerator
+when possible. Set `use_gpu=False` in the model cell for CPU inference.
+
+The original `AGM_2Dexample` series remains the input for the 2D tracking
+and curation script. To create the separate teaching series, run
+`python examples/artifitial_data/generate_challenging_2D_agent_based_data.py`
+from the repository root with the qlivecell environment active. It writes
+six 400 × 400 frames to `examples/artifitial_data/data/AGM_2Dexample_challenging`.
+The generator requires a fresh destination. Simulator seed 2026 and
+fluorescence seed 2027 control the agent geometry and unequal cell brightness,
+respectively. The accompanying `dataset.json` records the parameters.
+
+The challenging-data notebooks use frame 5 or frame 4. They read the original counts,
+geometric labels and a separate overlap mask. Labels describe fluorescent
+disk membership before optical blur. The evaluation omits shared pixels
+and matches instances one to one at IoU ≥ 0.50. The TIFFs use native pixels
+and have no physical or temporal calibration. The preprocessing notebooks add
+editable, reproducible degradations such as readout noise, impulse defects,
+intensity rescaling or additive background. They compare three parameter
+settings and report the effects on intensities and segmentation separately.
+Choose settings for your own feature sizes, sampling and intensity scale.
+The min-max notebook uses frame 608 from the original `AGM_2Dexample`
+series. It compares scaling methods and agreement with the clean-image
+prediction because that frame has no matching reference masks.
 
 ---
 

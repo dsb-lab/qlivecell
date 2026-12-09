@@ -6,7 +6,9 @@ import numpy as np
 from .gaussian import check_gaussian_args, gaussian
 from .gaussian_background import check_gaussian_background_args, gaussian_background
 from .median import check_median_args, median
+from .minmax import _apply_minmax, _minmax_bounds, minmax_normalizer
 from .rolling_ball import check_rolling_ball_args, rolling_ball
+from .white_tophat import check_white_tophat_args, white_tophat
 
 
 def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None), spatial_shape=None,
@@ -21,15 +23,17 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         explicit `scope` of `"plane"` or `"volume"`. For
         `stardist_normalizer`, `pmin` and `pmax` default to 3 and 99.8
         with `0 <= pmin < pmax <= 100`. The boolean `clip` defaults to
-        False. Filter parameters are validated by `check_gaussian_args`
+        False. `minmax_normalizer` accepts only `method` and `scope`.
+        Filter parameters are validated by `check_gaussian_args`
         and `check_median_args`. Background subtraction settings are validated
-        by `check_rolling_ball_args` and `check_gaussian_background_args`.
+        by `check_rolling_ball_args`, `check_gaussian_background_args` and
+        `check_white_tophat_args`.
     voxel_size : tuple of float or None, optional
         Resolved voxel sizes in micrometres in ZYX order. None marks unknown
         spacing on an axis. The default has unknown spacing on every axis.
     spatial_shape : tuple of int or None, optional
         Observation dimensions in ZYX order. When known, these dimensions
-        allow singleton axes to be excluded from Gaussian filtering.
+        allow singleton axes to be excluded from spatial filtering.
     make_isotropic : bool, optional
         Whether legacy Z resampling precedes preprocessing. Defaults to False.
 
@@ -38,8 +42,8 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
     list of dict
         Independent settings dictionaries in the specified order. Repeated
         operations are retained. Gaussian and median steps with no active
-        axis are omitted as identities. Rolling ball requires a neighbouring
-        spatial sample. The caller's configuration is unchanged.
+        axis are omitted as identities. Rolling ball and white top-hat
+        require a neighbouring spatial sample. The caller's configuration is unchanged.
 
     Raises
     ------
@@ -54,7 +58,8 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
     operations = []
     for args in preprocessing_args:
         if not isinstance(args, dict) or args.get("method") not in (
-                "stardist_normalizer", "gaussian", "median", "rolling_ball", "gaussian_background"):
+                "stardist_normalizer", "minmax_normalizer", "gaussian", "median", "rolling_ball",
+                "gaussian_background", "white_tophat"):
             raise ValueError("Each preprocessing operation must specify a supported method.")
         if args["method"] == "gaussian":
             operation = check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic)
@@ -73,6 +78,18 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         if args["method"] == "gaussian_background":
             operations.append(check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotropic))
             continue
+        if args["method"] == "white_tophat":
+            operations.append(check_white_tophat_args(args, voxel_size, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "minmax_normalizer":
+            unknown = args.keys() - {"method", "scope"}
+            if unknown:
+                raise ValueError(f"Unknown minmax_normalizer arguments: {unknown!r}.")
+            if args.get("scope") not in ("plane", "volume"):
+                raise ValueError("minmax_normalizer requires scope='plane' or scope='volume'.")
+            operations.append(args.copy())
+            continue
+
         unknown = args.keys() - {"method", "scope", "pmin", "pmax", "clip"}
         if unknown:
             raise ValueError(f"Unknown stardist_normalizer arguments: {unknown!r}.")
@@ -148,7 +165,7 @@ def preprocess_image(image, operations, *, _kernels=None):
         Settings returned by `check_preprocessing_args`. Each step consumes
         the output of the preceding step, including repeated operations.
     _kernels : dict or None, optional
-        Temporary kernel workspace shared when an observation is streamed.
+        Temporary kernel and footprint workspace shared within an observation.
 
     Returns
     -------
@@ -171,6 +188,8 @@ def preprocess_image(image, operations, *, _kernels=None):
     for args in operations:
         if args["method"] == "stardist_normalizer":
             image = stardist_normalizer(image, args["scope"], args["pmin"], args["pmax"], args["clip"])
+        elif args["method"] == "minmax_normalizer":
+            image = minmax_normalizer(image, args["scope"])
         elif args["method"] == "gaussian":
             image = gaussian(image, args["scope"], args["sigma"], args["truncate"], args["mode"], args["cval"])
         elif args["method"] == "gaussian_background":
@@ -182,6 +201,10 @@ def preprocess_image(image, operations, *, _kernels=None):
             if _kernels is None:
                 _kernels = {}
             image = rolling_ball(image, args["scope"], args["radius"], args["kernel_height"], _kernels)
+        elif args["method"] == "white_tophat":
+            if _kernels is None:
+                _kernels = {}
+            image = white_tophat(image, args["scope"], args["radius"], args["mode"], args["cval"], _kernels)
         else:
             raise ValueError(f"Unsupported preprocessing method {args['method']!r}.")
     return image
@@ -211,12 +234,13 @@ def preprocess_planes(stack, channels, operations):
     -----
     A plane-only pipeline processes one selected plane at a time. If the
     sequence has a volume step, first complete any required prefix on a
-    selected observation. When the last volume step is percentile
+    selected observation. When the last volume step is percentile or min-max
     normalization, compute its bounds on that prefix once per channel
     and apply them to each plane. Otherwise materialize that volume
     step's output. Subsequent plane operations follow in order. The
     input stack is unchanged and each local plane reference is released
-    when iteration advances.
+    when iteration advances. Rolling ball kernels and white top-hat
+    footprints are reused within the observation.
 
     Raises
     ------
@@ -233,7 +257,7 @@ def preprocess_planes(stack, channels, operations):
     csbdeep.utils.normalize_mi_ma : Apply precomputed percentile bounds.
     """
     process = preprocess_image
-    if any(args["method"] == "rolling_ball" for args in operations):
+    if any(args["method"] in ("rolling_ball", "white_tophat") for args in operations):
         process = partial(preprocess_image, _kernels={})
 
     last_volume = -1
@@ -241,10 +265,11 @@ def preprocess_planes(stack, channels, operations):
         if args["scope"] == "volume":
             last_volume = index
 
-    stream_normalization = False
+    stream_normalization = None
     if last_volume >= 0:
         args = operations[last_volume]
-        stream_normalization = args["method"] == "stardist_normalizer"
+        if args["method"] in ("stardist_normalizer", "minmax_normalizer"):
+            stream_normalization = args["method"]
         # Materialize through the last volume step unless its normalization can be streamed.
         end = last_volume if stream_normalization else last_volume + 1
         if end > 0:
@@ -254,7 +279,7 @@ def preprocess_planes(stack, channels, operations):
             stack = process(stack, operations[:end])
         operations = operations[last_volume + 1:]
 
-    if stream_normalization:
+    if stream_normalization == "stardist_normalizer":
         from csbdeep.utils import normalize_mi_ma
 
         selected = range(stack.shape[1]) if channels is None else channels
@@ -262,10 +287,20 @@ def preprocess_planes(stack, channels, operations):
         for i, channel in enumerate(selected):
             bounds[:, i, 0, 0] = np.percentile(stack[:, channel], (args["pmin"], args["pmax"]))
         clip = args["clip"]
+    elif stream_normalization == "minmax_normalizer":
+        if channels is None:
+            minimum, maximum = _minmax_bounds(stack, (0, 2, 3))
+            minimum, maximum = minimum[0], maximum[0]
+        else:
+            bounds = {channel: _minmax_bounds(stack[:, channel], None) for channel in dict.fromkeys(channels)}
+            minimum = np.array([bounds[channel][0].item() for channel in channels], dtype=stack.dtype)[:, None, None]
+            maximum = np.array([bounds[channel][1].item() for channel in channels], dtype=stack.dtype)[:, None, None]
 
     for z in range(stack.shape[0]):
         plane = stack[z] if channels is None else stack[z, channels]
-        if stream_normalization:
+        if stream_normalization == "stardist_normalizer":
             plane = normalize_mi_ma(plane, bounds[0], bounds[1], clip=clip)
+        elif stream_normalization == "minmax_normalizer":
+            plane = _apply_minmax(plane, minimum, maximum)
         yield process(plane, operations)
         del plane
