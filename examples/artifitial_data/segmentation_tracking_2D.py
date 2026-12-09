@@ -23,8 +23,13 @@ segmentation_args={
     'method': 'stardist2D',
     'model': model,
     'input_channels': [0],
-    'blur': [1,1],
 }
+
+preprocessing_args = [
+    {'method': 'gaussian', 'sigma': 1, 'sigma_units': 'px', 'scope': 'plane',
+     'truncate': 1, 'mode': 'nearest'},
+    {'method': 'stardist_normalizer', 'scope': 'plane'},
+]
 
 concatenation3D_args = {
     'do_3Dconcatenation': False
@@ -61,6 +66,7 @@ cST = cellSegTrack(
     path_data,
     path_save,
     segmentation_args=segmentation_args,
+    preprocessing_args=preprocessing_args,
     concatenation3D_args=concatenation3D_args,
     tracking_args=tracking_args,
     calibration={"voxel_size_um": (None, 1, 1)},  # YX from generate_2D_agent_based_data.py

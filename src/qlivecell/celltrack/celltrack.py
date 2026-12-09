@@ -41,6 +41,7 @@ from .core.plot.qt_platform import qt_platform
 from .core.plot.plot_iters import plotRound
 from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z)
+from .core.segmentation.preprocessing import check_preprocessing_args
 from .core.segmentation.segmentation import (
     cell_segmentation3D, check_and_fill_concatenation3D_args,
     check_segmentation_args, fill_segmentation_args, resolve_concatenation_distance)
@@ -150,6 +151,7 @@ class cellSegTrack(object):
         save_cells=True,
         calibration=None,
         analysis_channel=None,
+        preprocessing_args=None,
     ):
         segmentation_args = segmentation_args or {}
         concatenation3D_args = concatenation3D_args or {}
@@ -189,6 +191,7 @@ class cellSegTrack(object):
             batch_args,
             calibration,
             analysis_channel,
+            preprocessing_args,
         )
         check_or_create_dir(self.path_to_save)
         check_or_create_dir(self.path_to_backup)
@@ -207,6 +210,7 @@ class cellSegTrack(object):
         batch_args,
         calibration,
         analysis_channel,
+        preprocessing_args=None,
     ):
         # check and fill segmentation arguments
         check_segmentation_args(
@@ -221,7 +225,6 @@ class cellSegTrack(object):
         self._seg_args, self._seg_method_args = fill_segmentation_args(
             segmentation_args
         )
-
         # check and fill tracking arguments
         check_tracking_args(tracking_args, available_tracking=["greedy", "hungarian"])
         self._track_args = fill_tracking_args(tracking_args)
@@ -324,6 +327,11 @@ class cellSegTrack(object):
             except ValueError as exc:
                 raise ValueError(f"{self.path_to_data}: {exc}") from exc
             self.calibration = saved_info.calibration
+
+        self._preprocessing_args = check_preprocessing_args(
+            preprocessing_args, voxel_size=self.calibration["voxel_size_um"],
+            spatial_shape=(self.slices, *self.stack_dims), make_isotropic=self._seg_args["make_isotropic"][0],
+        )
 
         # Read the stacks
         self.hyperstack = read_split_times(
@@ -814,6 +822,7 @@ class cellSegTrack(object):
             outlines, masks, labels = cell_segmentation3D(
                 stack_seg, self._seg_args, seg_m_args, reference=reference,
                 analysis_channel=self.analysis_channel, channel_selection=channel_selection,
+                preprocessing_args=self._preprocessing_args,
             )
             del stack_seg, reference
 

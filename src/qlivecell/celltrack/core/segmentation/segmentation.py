@@ -2,11 +2,11 @@ from importlib.metadata import PackageNotFoundError, version
 from numbers import Real
 
 import numpy as np
-import skimage
 
 from ..tools.cell_tools import extract_plane_masks, outline_from_mask_nb
 from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
+from .preprocessing import preprocess_image, preprocess_planes
 from .segmentation_tools import check3Dmethod
 
 
@@ -24,6 +24,13 @@ def _cellpose_masks(model, image, method_args, *, volume=False, reference=None):
         args["do_3D"] = True
     elif args.get("do_3D"):
         raise ValueError("Use cellpose3D for direct 3D segmentation.")
+
+    # Native boolean handling mutates Cellpose's shared defaults.
+    normalize = args.get("normalize")
+    if isinstance(normalize, bool):
+        args["normalize"] = {"normalize": normalize}
+    elif isinstance(normalize, dict):
+        args["normalize"] = {"normalize": True, **normalize}
 
     # Cellpose can normalize shared float32 inputs in place.
     if np.shares_memory(image, reference):
@@ -66,45 +73,41 @@ def cell_segmentation2D_cellpose(img, segmentation_args, segmentation_method_arg
     )
 
 
-def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args):
+def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args, *, reference=None):
     """Return the StarDist YX label raster for this image."""
-    from csbdeep.utils import normalize
-
     model = segmentation_args["model"]
     axes = "YX" if img.ndim == 2 else "CYX"
     args = _stardist_args(segmentation_method_args, axes)
-    labels, _ = model.predict_instances(normalize(img, axis=(-2, -1)), **args)
+    if reference is None or np.shares_memory(img, reference):
+        img = img.copy()
+    labels, _ = model.predict_instances(img, **args)
     printclear()
     return labels
 
 
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
+    preprocessing_args,
 ):
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
     Masks = []
-    blur_args = segmentation_args["blur"]
     cellpose = "cellpose" in segmentation_args["method"]
 
     slices = stack.shape[0]
-    for z in range(slices):
+    planes = preprocess_planes(stack, channel_selection, preprocessing_args)
+    for z, plane in enumerate(planes):
         progressbar(z + 1, slices)
-        plane = stack[z] if channel_selection is None else stack[z, channel_selection]
         signal = reference[z, analysis_channel]
         img = plane[0] if not cellpose and plane.shape[0] == 1 else plane
-        if blur_args is not None:
-            channel_axis = 0 if not cellpose and img.ndim == 3 else None
-            img = skimage.filters.gaussian(
-                img, sigma=blur_args[0], truncate=blur_args[1], channel_axis=channel_axis
-            )
-
         if cellpose:
             raster = cell_segmentation2D_cellpose(
                 img, segmentation_args, segmentation_method_args, reference=reference[z]
             )
         else:
-            raster = cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_args)
+            raster = cell_segmentation2D_stardist(
+                img, segmentation_args, segmentation_method_args, reference=reference[z]
+            )
         del img, plane
         raster = np.asarray(raster)
         if raster.shape != signal.shape:
@@ -170,12 +173,16 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
 
 def cell_segmentation3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, analysis_channel=0, channel_selection=None,
+    preprocessing_args=(),
 ):
     """Segment selected ZCYX channels and measure intensity on the native reference."""
     if reference is None:
         reference = stack
     method = segmentation_args["method"]
     model = segmentation_args["model"]
+    volume = check3Dmethod(method)
+    if volume:
+        stack = preprocess_image(stack, preprocessing_args)
     channel_count = stack.shape[1] if channel_selection is None else len(channel_selection)
     if "stardist" in method:
         if segmentation_method_args.get("overlap_label") is not None:
@@ -186,13 +193,14 @@ def cell_segmentation3D(
     else:
         segmentation_method_args = _cellpose_args(model, channel_count, segmentation_method_args)
 
-    if check3Dmethod(method):
+    if volume:
         return cell_segmentation3D_from3D(
             stack, segmentation_args, segmentation_method_args, reference=reference
         )
     return cell_segmentation3D_from2D(
         stack, segmentation_args, segmentation_method_args,
         reference=reference, analysis_channel=analysis_channel, channel_selection=channel_selection,
+        preprocessing_args=preprocessing_args,
     )
 
 
@@ -218,7 +226,6 @@ def fill_segmentation_args(segmentation_args):
         "method": None,
         "model": None,
         "input_channels": None,
-        "blur": None,
         "make_isotropic": [False, 1.0],
         "compute_center_method": "weighted_centroid",
     }

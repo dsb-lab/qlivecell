@@ -1,4 +1,3 @@
-from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock, create_autospec
 
@@ -54,7 +53,6 @@ def test_stardist_overlap_label_rejected_before_inference_or_save(
     assert list(results.glob("*.npy")) == [saved]
 
 
-@pytest.mark.skipif(find_spec("csbdeep") is None, reason="requires the StarDist adapter dependencies")
 @pytest.mark.parametrize("method", ["stardist2D", "stardist3D"])
 @pytest.mark.parametrize("method_args", [{}, {"overlap_label": None}], ids=["omitted", "none"])
 def test_stardist_without_overlap_markers(segmentation_data, method, method_args):
@@ -62,7 +60,7 @@ def test_stardist_without_overlap_markers(segmentation_data, method, method_args
     is_2d = method == "stardist2D"
     model = Mock()
     model.predict_instances.return_value = (raster[0] if is_2d else raster), {}
-    args = {"method": method, "model": model, "blur": None}
+    args = {"method": method, "model": model}
 
     outlines, masks, labels = cell_segmentation3D(stack, args, method_args)
 

@@ -118,6 +118,7 @@ cST = cellSegTrack(
     "path/to/output",
     analysis_channel=0,
     segmentation_args={'method': 'stardist2D', 'model': model, 'input_channels': [0]},
+    preprocessing_args=[{'method': 'stardist_normalizer', 'scope': 'plane'}],
     concatenation3D_args={...},
     tracking_args={...},
     error_correction_args={...},
@@ -148,6 +149,131 @@ channel is rejected. `plot_args["channels"]` only controls
 display and defaults to all source channels. With more than three
 display channels, the correction GUI overlays additional channels
 in the existing RGB slots in order.
+
+### Optional image preprocessing
+
+Pass `preprocessing_args` to `cellSegTrack` as a list of operations in
+execution order. Omit it or use `[]` for direct model input after channel
+selection. Each operation consumes the previous output, including when
+you repeat an operation with different settings. The operations below
+are included in the base installation and work with StarDist and Cellpose.
+
+Preprocessing works on selected channels in their configured order,
+including repeated indices. It processes one time point at a time.
+Specify `"plane"` to work independently on YX planes or `"volume"` to
+work across ZYX. Either scope works with independent 2D and direct 3D
+inference. Native intensity measurements and reopening use the reference
+images. Reopening and ordinary batch navigation reuse saved labels.
+
+#### Percentile normalization
+
+`stardist_normalizer` scales each channel independently using CSBDeep's
+lower and upper spatial percentiles. Use plane scope for separate
+bounds on each Z slice or volume scope for shared bounds across Z.
+
+```python
+preprocessing_args = [
+    {"method": "stardist_normalizer", "scope": "plane", "pmin": 3, "pmax": 99.8, "clip": False},
+]
+```
+
+`pmin` defaults to 3 and `pmax` to 99.8. Both must be in [0, 100], with
+`pmin` smaller than `pmax`. The output is float32. Values outside the
+percentile bounds can fall outside [0, 1]. Set `clip=True` to clip
+them to that interval. Finite constant regions with equal representable
+bounds map to zero. Non-finite values can propagate through the scaling.
+The example reproduces the former implicit StarDist2D normalization.
+
+Preprocessing and native model normalization run independently.
+A supplied StarDist `normalizer` still runs after preprocessing.
+Cellpose's native `normalize` argument accepts its usual boolean or
+dictionary. The tested Cellpose 3 and 4 releases override
+`"norm3D": False` when normalization is enabled for direct multi-plane
+3D inference. Choose preprocessing and model settings together if
+you want to avoid scaling twice.
+
+#### Gaussian filtering
+
+`gaussian` smooths each selected channel independently using SciPy.
+The example below filters each plane before calculating volume-wide
+normalization bounds from the filtered pixels.
+
+```python
+preprocessing_args = [
+    {"method": "gaussian", "sigma": 0.5, "sigma_units": "um", "scope": "plane"},
+    {"method": "stardist_normalizer", "scope": "volume"},
+]
+```
+
+Set `scope` explicitly. A positive scalar `sigma` applies to YX for
+`"plane"` or ZYX for `"volume"`. A per-axis `sigma` follows that order
+and accepts zeros to leave individual axes unfiltered. An all-zero
+sequence leaves the image and its dtype intact. Micrometres are the
+default and require voxel sizes for the filtered axes. Use `"px"`
+for native sampling units, with pixels along Y and X and planes along
+Z. Singleton axes are unfiltered. Each selected channel is filtered
+independently, and the intensity scale is preserved.
+
+The defaults are `truncate=4.0` and `mode="reflect"`. You can also use
+`"nearest"`, `"mirror"`, `"wrap"` or `"constant"`. With constant
+padding, `cval` defaults to zero in the image's intensity units.
+The output is float32 for integers up to 16 bits and for float16 or
+float32 input. Wider integers and float64 input produce float64.
+Some 64-bit integers cannot be represented exactly as float64.
+To reproduce the examples' earlier spatial kernel use
+`sigma=1`, `sigma_units="px"`, `scope="plane"`, `truncate=1` and
+`mode="nearest"`. This filter preserves the original intensity scale.
+
+Direct 3D applies preprocessing after any requested isotropization.
+For that combination Gaussian filtering is limited to the lateral
+axes, whose sampling is preserved by the existing resampler.
+
+#### Median filtering
+
+`median` replaces each sample with the middle value of an odd, centred
+rectangular neighbourhood. It can remove isolated bright or dark pixels
+while retaining a sharp edge. Each channel is filtered independently.
+Specify `"plane"` for YX rectangles on each Z slice or `"volume"` for
+ZYX boxes.
+
+```python
+preprocessing_args = [
+    {"method": "median", "radius": 0.5, "radius_units": "um", "scope": "plane"},
+]
+```
+
+`radius` is the half-width on each axis. A scalar applies to all axes
+of the selected scope. A sequence follows YX or ZYX order. The default
+`radius_units="um"` uses the resolved voxel sizes. Each half-width is
+divided by its spacing and floored using the supplied decimal values.
+For example, 0.6 µm with spacing `(1.5, 0.3, 0.2)` gives native radii
+`(0, 2, 3)`. The window sizes are `2 * radius + 1`, or `(1, 5, 7)`
+in this example. A half-width smaller than the spacing skips that axis.
+Positive physical radii on non-singleton axes require calibration.
+Choose `radius_units="px"` for whole native samples, meaning pixels in
+Y and X and planes in Z. A zero sample radius skips an axis and an
+all-zero sample radius leaves the input intact. Singleton axes are
+unfiltered. With legacy isotropization, use lateral radii only.
+
+Boundary modes match Gaussian filtering. Reflect is the default.
+Constant mode accepts `cval` in the input intensity units and defaults
+to zero. Integer images require an exactly representable integer
+padding value. Floating padding is rounded to the input dtype.
+Median filtering preserves dtype and intensity scale. Float16 uses a
+float32 working buffer. Active filtering rejects NaNs and 64-bit
+integers outside the contiguous exact float64 interval
+[-2^53, 2^53]. Infinities are ordered floating-point samples.
+Large neighbourhoods can be expensive in SciPy.
+
+For example, calculating volume-wide normalization bounds after
+plane median filtering uses the filtered planes:
+
+```python
+preprocessing_args = [
+    {"method": "median", "radius": (1, 2), "radius_units": "px", "scope": "plane"},
+    {"method": "stardist_normalizer", "scope": "volume"},
+]
+```
 
 ### TIFF filenames and time indices
 

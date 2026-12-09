@@ -141,7 +141,7 @@ class TestCellposeCompatibility(unittest.TestCase):
         model.nchan = 2
         image = np.full((1, 1, 8, 9), 20, dtype=np.uint16)
         model.eval.return_value = np.full((8, 9), 6, dtype=np.uint16), None, None, 30
-        args = {"method": "cellpose2D", "model": model, "blur": None}
+        args = {"method": "cellpose2D", "model": model}
         cell_segmentation3D(image, args, {})
         np.testing.assert_array_equal(model.eval.call_args.args[0], image[0])
         self.assertEqual(model.eval.call_args.kwargs, {"channel_axis": 0, "channels": None})
@@ -168,7 +168,6 @@ class TestCellposeCompatibility(unittest.TestCase):
         args = {
             "method": "cellpose2D",
             "model": model,
-            "blur": None,
         }
 
         outlines, masks, labels = cell_segmentation3D(plane[None], args, {})

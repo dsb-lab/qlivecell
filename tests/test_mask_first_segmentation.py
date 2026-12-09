@@ -1,4 +1,3 @@
-from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -30,8 +29,6 @@ METHODS = ("cellpose2D", "cellpose3D", "stardist2D", "stardist3D")
 
 
 def fixed_model(raster, method):
-    if method.startswith("stardist") and find_spec("csbdeep") is None:
-        pytest.skip("requires the StarDist adapter dependencies")
     model = Mock()
     outputs = [raster] if method.endswith("3D") else raster
     inference = model.predict_instances if method.startswith("stardist") else model.eval
@@ -295,8 +292,6 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
     if method == "cellpose2D":
         model.eval.side_effect = [(plane, {}) for frame in model_raster for plane in frame]
     else:
-        if find_spec("csbdeep") is None:
-            pytest.skip("requires the StarDist adapter dependencies")
         model.predict_instances.side_effect = [(frame, {}) for frame in model_raster]
     concat_args = {}
     tracking_args = {"method": tracking}

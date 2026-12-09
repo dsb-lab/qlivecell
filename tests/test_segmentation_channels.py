@@ -1,5 +1,4 @@
 import json
-from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -9,6 +8,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.plot.plotting import check_stacks_for_plotting
+from qlivecell.celltrack.core.segmentation.preprocessing import check_preprocessing_args
 from qlivecell.celltrack.core.segmentation.segmentation import cell_segmentation3D
 from qlivecell.celltrack.core.tools.save_tools import load_CT_info
 from qlivecell.celltrack.core.tracking.tracking_tools import get_labels_centers
@@ -83,17 +83,25 @@ def test_model_analysis_and_display_channels_are_independent(tmp_path, channel_m
     assert source.read_bytes() == source_bytes
 
 
-def test_existing_plane_gate_uses_native_analysis_signal():
+@pytest.mark.parametrize("filtering", [
+    [], [dict(method="gaussian", scope="plane", sigma=1, sigma_units="px")],
+    [dict(method="median", scope="plane", radius=1, radius_units="px")],
+])
+def test_existing_plane_gate_uses_native_analysis_signal(filtering):
     native = np.zeros((1, 3, 8, 12), dtype=np.uint16)
     native[0, 1, 2, 2:4] = 100
     native[0, 2, 6, 8] = 100
+    native[0, 0, 2, 2:4] = 100
     source = native[:, :1]
     raster = np.zeros((8, 12), dtype=np.uint16)
     raster[2, 2:4] = 1
     infer = Mock(return_value=(raster,))
-    args = {"method": "cellpose2D", "model": SimpleNamespace(eval=infer), "blur": None}
-    _, kept, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=1)
-    _, removed, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=2)
+    args = {"method": "cellpose2D", "model": SimpleNamespace(eval=infer)}
+    operations = check_preprocessing_args(filtering)
+    _, kept, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=1,
+                                     preprocessing_args=operations)
+    _, removed, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=2,
+                                        preprocessing_args=operations)
     np.testing.assert_array_equal(kept[0][0], [[2, 2], [3, 2]])
     assert removed == [[]]
     np.testing.assert_array_equal(infer.call_args_list[0].args[0], infer.call_args_list[1].args[0])
@@ -186,10 +194,6 @@ def test_single_channel_defaults(tmp_path):
     ("stardist2D", [2]), ("stardist2D", [2, 0]), ("stardist3D", [1]), ("stardist3D", [2, 2]),
 ])
 def test_stardist_uses_configured_channel_count_and_axes(tmp_path, channel_movie, method, channels):
-    if method == "stardist2D" and find_spec("csbdeep") is None:
-        pytest.skip("requires the StarDist adapter dependencies")
-    if method == "stardist2D":
-        from csbdeep.utils import normalize
     source, images = channel_movie
     volume = method.endswith("3D")
     raster = np.zeros((2, 8, 12) if volume else (8, 12), dtype=np.uint16)
@@ -204,8 +208,7 @@ def test_stardist_uses_configured_channel_count_and_axes(tmp_path, channel_movie
             expected, axes = images[i][:, channels], "ZCYX"
         else:
             t, z = divmod(i, 2)
-            raw = images[t, z, channels]
-            expected = np.stack([normalize(plane) for plane in raw])
+            expected = images[t, z, channels]
             axes = "CYX"
             if len(channels) == 1:
                 expected, axes = expected[0], "YX"
