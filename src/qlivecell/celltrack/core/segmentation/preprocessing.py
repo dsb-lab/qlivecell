@@ -28,6 +28,7 @@ from .minmax import _apply_minmax, _minmax_bounds, minmax_normalizer
 from .photobleaching import check_photobleaching_args, photobleaching_correction
 from .rolling_ball import check_rolling_ball_args, rolling_ball
 from .robust_zscore import robust_zscore_normalizer
+from .spatial_resampling import SPATIAL_METHODS, check_spatial_resampling_args
 from .stripes import check_stripe_args, stripe_removal
 from .total_variation import check_total_variation_args, total_variation
 from .unsharp_mask import check_unsharp_mask_args, unsharp_mask
@@ -36,7 +37,8 @@ from .zscore import _apply_zscore, _zscore_channel_stats, zscore_normalizer
 
 
 def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None), spatial_shape=None,
-                             make_isotropic=False, total_times=None, input_channels=None, channel_count=None):
+                             make_isotropic=False, total_times=None, input_channels=None, channel_count=None,
+                             segment3D=None):
     """Resolve the ordered preprocessing settings before model inference.
 
     Parameters
@@ -84,6 +86,9 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         Native model input order for background target mapping.
     channel_count : int or None, optional
         Native channel count when known.
+    segment3D : bool or None, optional
+        Whether inference is direct 3D. A spatial operation, if present,
+        must be the last step. Volume resampling requires direct 3D.
 
     Returns
     -------
@@ -104,7 +109,14 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         raise ValueError("preprocessing_args must be a list of operation dictionaries.")
 
     operations = []
-    for args in preprocessing_args:
+    for index, args in enumerate(preprocessing_args):
+        if isinstance(args, dict) and args.get("method") in SPATIAL_METHODS:
+            if index != len(preprocessing_args) - 1:
+                raise ValueError("A single spatial preprocessing operation must be last.")
+            if make_isotropic:
+                raise ValueError("Spatial preprocessing cannot be combined with legacy make_isotropic.")
+            operations.append(check_spatial_resampling_args(args, voxel_size, spatial_shape, segment3D))
+            continue
         if not isinstance(args, dict) or args.get("method") not in (
                 "stardist_normalizer", "minmax_normalizer", "zscore_normalizer", "gaussian",
                 "median", "rolling_ball",

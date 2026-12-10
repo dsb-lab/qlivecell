@@ -1,16 +1,10 @@
-import os
 from src.cytodonut.cytodonut import *
-
-import sys
-sys.path.insert(0, "/home/pablo/Desktop/PhD/projects/CellTracking")
-sys.path.insert(0, "/home/pablo/Desktop/PhD/projects/EmbryoSegmentation")
 
 from CellTracking import load_cells
 from embryosegmentation import load_ES
 
-home = os.path.expanduser('~')
-path_data=home+'/Desktop/PhD/projects/Data/gastruloids/joshi/competition/lightsheet/movies_registered/'
-path_save=home+'/Desktop/PhD/projects/Data/gastruloids/joshi/competition/lightsheet/CellTrackObjects/'
+path_data='path/to/registered_images/'
+path_save='path/to/tracking_results/'
 
 file = get_file_name(path_data, 0)
 

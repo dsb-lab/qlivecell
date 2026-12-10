@@ -18,15 +18,16 @@ order changes both the statistics and the units of any intensity-dependent
 parameter. Model-native normalization is configured separately. Keep the
 native reference for visualization, manual correction and biological
 intensity measurements. Intensity-only operations preserve the pixel grid.
-Any future geometry-changing operation needs an explicit mapping back to
-the native image and labels.
+Spatial preprocessing can change the temporary model grid. Returned
+labels are reconstructed on the native image grid before mask extraction.
 
 For operations applied independently to each selected fluorescence
 channel and observation, `scope="plane"`
 reduces or filters YX separately for each Z. `scope="volume"` processes ZYX
 per channel. Both scopes can prepare independent 2D or direct 3D inference.
 The pipeline works with CYX planes or ZCYX observations. Direct 3D uses a
-full prepared observation. The independent 2D executor streams plane-only
+full prepared observation. Spatial transformations operate only as the
+last step and have their own scope requirements. The independent 2D executor streams plane-only
 operations and can stream a final volume-dependent percentile, min-max or
 Z-score operation. Earlier steps in that path can materialize a selected
 intermediate volume. Future operations described below have no catalogue
@@ -34,10 +35,10 @@ API or streaming guarantees yet.
 
 ## Classification of preprocessing operations
 
-The catalogue includes currently available and prospective preprocessing
-operations. Each method description explains its availability and scientific
-purpose. Categories reflect primary function, and some methods serve more
-than one purpose.
+The preprocessing milestone includes 31 available operations. Calibrated,
+paired-channel and temporal background subtraction share the same operation.
+The catalogue marks blocked and deferred methods in their descriptions.
+Categories reflect primary function, and some methods serve more than one purpose.
 
 | Category | Operation |
 |---|---|
@@ -885,24 +886,107 @@ back for comparison with native labels.
 
 ### Isotropization
 
-**Awaiting a native-grid instance policy.** Resamples anisotropic
-voxels toward equal physical spacing to make spatial scales comparable
-for 3D models. The existing legacy direct-3D isotropization option
-remains outside the modular catalogue. Interpolation can smooth axial
-structure without improving acquired resolution and may greatly increase
-voxel count. Preserving sample centers requires an explicit physical
-grid and a return mapping for native masks.
+**Implemented as `isotropization`.** Request a scalar
+`target_spacing_um` on all spatial axes in the chosen scope. Native
+spacing must be known on those axes. Use volume scope for direct 3D
+segmentation or plane scope for equality in YX only.
+
+```python
+preprocessing_args = [
+    dict(method="gaussian", scope="volume", sigma=0.5),
+    dict(method="isotropization", scope="volume", target_spacing_um=0.7),
+]
+```
+
+With native ZYX spacing (2.4, 0.7, 1.1) µm, requesting 0.7 µm
+primarily upsamples Z and X. Requesting 1.1 µm upsamples Z, downsamples
+Y and leaves X at its original sampling. Choose the largest native
+spacing to shrink the higher-sampled axes, the smallest to enlarge
+the lower-sampled axes, or an explicit value between or outside them.
+The achieved spacings are close to the request and can differ slightly
+after integer dimension rounding. Interpolation does not improve the
+optical acquisition resolution. It can substantially increase model
+input size. The native voxel calibration stays available for measurements.
+[Notebook](isotropization.ipynb)
 
 ### Spatial resampling
 
-**Awaiting a native-grid instance policy.** Changes spacing or grid for model
-compatibility, which can include non-isotropic zoom. Antialias when
-reducing intensity-image resolution. Integer labels need an explicit
-discrete geometry policy. Even nearest-neighbor downsampling can lose
-thin structures. Resampling consumes memory for the new grid and can
-alter boundaries. Choose plane or volume interpolation according to
-the desired physical sampling.
-[scikit-image resampling](https://scikit-image.org/docs/stable/api/skimage.transform.html#skimage.transform.resize)
+**Implemented as `spatial_resampling`.** Specify exactly one of
+`scale` and `target_spacing_um`. Each accepts a positive scalar or
+a sequence in YX or ZYX order for the selected scope. Scale is working
+samples per native sample, so 2 increases sampling and 0.5 decreases
+it. A physical target requires native calibration of the transformed
+axes. Both modes use the same implementation as isotropization.
+
+```python
+preprocessing_args = [
+    dict(method="spatial_resampling", scope="plane", scale=(1.5, 1.25)),
+]
+```
+
+Select at most one spatial operation and put it last in
+`preprocessing_args`. Native backgrounds, spatial weights, correction
+arrays and other intensity steps run before it. Plane scope transforms
+YX, including independent 2D inference on a time series or on planes of
+a 3D stack. Plane scope also supports direct 3D inference with unchanged
+Z sampling. Volume scope transforms ZYX and requires direct 3D
+segmentation with at least two native and working Z planes. Neither
+mode resamples T or C. The modular methods cannot be combined with
+the existing `segmentation_args["make_isotropic"]` option.
+
+For each axis with `N` native samples, the working size `M` is the
+nearest integer to `N * scale`, with half ties rounded up and at least
+one sample. Physical requests use native spacing divided by the target
+as the scale. The outer voxel faces keep their locations. The working
+spacing is native spacing multiplied by `N/M`. With the first native
+center at zero and `step = N/M`, working center `i` maps to native index
+`(i + 0.5) * step - 0.5`. The physical origin of the working centers
+is half the difference between the working and native spacings.
+
+Intensity interpolation is bilinear or trilinear using SciPy, with
+nearest edge extension. The prefilter on shrinking axes is a reflected
+Gaussian of sigma `(step - 1)/2` in native samples. Intensities retain
+their units, while interpolation can change their range and distribution.
+Changed grids use float32 for Boolean, integers through 16 bits and
+float16/32. Wider samples use float64. Inputs must be finite and integer
+inputs must lie within ±2**53 for exact conversion. Positive factors
+that round back to the same shape leave the original model input and
+size handling in place.
+
+After inference, each native center selects its nearest working label.
+Ties choose the larger working index. Labels stay integer, and returned
+arrays use the native dimensions. An observation with completely
+unrepresented instances emits one warning with their count and the
+dense observation index. Those instances are discarded. If every
+instance disappears, an empty native result is valid. Aliasing can
+change area, volume, connectivity or contact. Disconnected surviving
+samples of the same label remain a single instance. No morphology
+repair is applied by the resampler.
+
+With an actual grid change, qlivecell defers Cellpose's positive
+`min_size` cutoff to the native result. It counts pixels per mask in
+independent 2D and voxels over the complete instance in direct 3D.
+Instances exactly at the minimum survive. Ordinary size filtering is
+separate from disappearance and has no disappearance warning. The
+existing native intensity check for 2D and the 3D concatenation
+`min_cell_planes` policy still apply. StarDist has no corresponding
+`min_size` parameter here. Model-specific detection and postprocessing
+limits still act during inference. Cellpose diameter and its optional
+axial factor describe the model grid when supplied. For unequal YX
+spacing an axial factor is only a scalar approximation. Set these
+parameters with the working grid in mind.
+
+The native reference is retained for tracking, visualization and
+quantitative intensity measurements. Upsampling multiplies the model
+input size by the product of the working-to-native axis ratios.
+Independent 2D streams planes where the preceding intensity steps
+allow. Direct 3D needs the selected observation and its working volume.
+Shrinking can allocate a temporary filtered channel. Inverse mapping
+keeps one native label raster and uses label-identification scratch on
+the working and native grids. The existing single-file TIFF reader may
+still decode its entire series when requesting an observation. Spatial
+processing itself does not materialize a transformed movie.
+[Notebook](spatial_resampling.ipynb) · [SciPy affine transform](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.affine_transform.html)
 
 ## Channel transformations
 
@@ -977,9 +1061,10 @@ select the same qlivecell Python kernel and run the cells in order.
 A fresh kernel avoids carrying settings or model state between demonstrations.
 
 Each notebook defines its scene, units and editable model settings.
-For the same three image conditions it runs StarDist2D (`2D_versatile_fluo`)
-and Cellpose-SAM (`cpsam_v2`) through qlivecell. Use a kernel with the
-`stardist` and `cellpose` extras. StarDist loads the local model folder
+The 2D comparisons use StarDist2D (`2D_versatile_fluo`) and
+Cellpose-SAM (`cpsam_v2`) through qlivecell. The isotropization notebook
+builds its own volume and uses direct 3D Cellpose only. Use a kernel
+with the corresponding extras. StarDist loads the local model folder
 under `~/.keras/models/StarDist2D` by default. Adjust `star_models`
 if the checkpoint is cached elsewhere. Cellpose 4 reads the
 `cpsam_v2` checkpoint from its usual local cache at
@@ -997,6 +1082,8 @@ comparison. See each notebook for the model-specific results.
 
 | Notebook | Imaging condition and Cellpose observation |
 |---|---|
+| [Spatial resampling](spatial_resampling.ipynb) | Native, upsampled and downsampled 2D inference. Compare the returned masks on the same simulated truth and inspect instance-loss and size controls. |
+| [Isotropization](isotropization.ipynb) | Anisotropic volume and two explicit target spacings. Compare direct 3D inference and native-grid instance geometry. |
 | [StarDist percentile normalization](stardist_normalizer.ipynb) | Gain change with bright tail defects. The selected percentiles recovered clean-reference instances and improved detection against simulated labels. |
 | [Min-max normalization](minmax_normalizer.ipynb) | Positive affine scaling and extreme values on a challenging synthetic plane. Compare adaptive normalization with fixed reference anchors and use the aligned geometric labels. |
 | [Z-score normalization](zscore_normalizer.ipynb) | Affine gain and offset with a separate clipping control. The experiment compares standardized values and tests redundancy with Cellpose's own channel normalization. |

@@ -4,14 +4,13 @@ from CellTracking import CellTracking
 from CellTracking import save_cells, load_cells, save_CT, load_CT, read_img_with_resolution
 import os
 import numpy as np
-home = os.path.expanduser('~')
-path_data=home+'/Desktop/PhD/projects/Data/gastruloids/joshi/competition/n2/movies/'
-path_save=home+'/Desktop/PhD/projects/Data/gastruloids/joshi/competition/n2/CellTrackObjects/'
+path_data='path/to/movies/'
+path_save='path/to/tracking_results/'
 
-path_roi=home+'/Desktop/PhD/projects/Data/gastruloids/joshi/competition/'
+path_roi='path/to/rois/'
 
 files = os.listdir(path_data)
-file = 'CompetitionGastruloid_n2_F3(150)+A12-8(25)_24h_1.tif'
+file = 'movie.tif'
 embcode=file.split('.')[0]
 
 from read_roi import read_roi_zip

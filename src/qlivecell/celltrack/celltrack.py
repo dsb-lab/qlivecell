@@ -333,6 +333,7 @@ class cellSegTrack(object):
             preprocessing_args, voxel_size=self.calibration["voxel_size_um"],
             spatial_shape=(self.slices, *self.stack_dims), make_isotropic=self._seg_args["make_isotropic"][0],
             total_times=self.total_times, input_channels=self._seg_args["input_channels"], channel_count=channel_count,
+            segment3D=check3Dmethod(self._seg_args["method"]) if self._seg_args["method"] is not None else None,
         )
 
         if rescale is not None and any(op.get("source_channels") is not None for op in self._preprocessing_args):

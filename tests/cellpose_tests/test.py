@@ -8,14 +8,14 @@ from cellpose import models
 from cellpose.io import imread
 from utils_ct import *
 
-pth = "/home/pablo/Desktop/PhD/projects/Data/blastocysts/movies/2h_claire_ERK-KTR_MKATE2/registered/"
+pth = "path/to/registered_images/"
 files = os.listdir(pth)
 
 emb = 14
 IMGS = [imread(pth + f)[:, :, 1, :, :] for f in files[emb : emb + 1]]
 model = models.CellposeModel(
     gpu=False,
-    pretrained_model="/home/pablo/Desktop/PhD/projects/Data/blastocysts/movies/2h_claire_ERK-KTR_MKATE2/cell_tracking/training_set_expanded_nuc/models/blasto",
+    pretrained_model="path/to/cellpose_model",
 )
 # model  = models.Cellpose(gpu=True, model_type='nuclei')
 

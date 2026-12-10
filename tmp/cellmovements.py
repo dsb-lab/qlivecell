@@ -141,9 +141,9 @@
     #     fullpath = pth+file
         
     #     if verbose:
-    #         subprocess.run(['/opt/Fiji.app/ImageJ-linux64', '--ij2', '--console', '-macro', '/home/pablo/Desktop/PhD/projects/CellTracking/utils/imj_3D.ijm', fullpath])
+    #         subprocess.run(['ImageJ-linux64', '--ij2', '--console', '-macro', 'path/to/imj_3D.ijm', fullpath])
     #     else:
-    #         subprocess.run(['/opt/Fiji.app/ImageJ-linux64', '--ij2', '--console', '-macro', '/home/pablo/Desktop/PhD/projects/CellTracking/utils/imj_3D.ijm', fullpath], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    #         subprocess.run(['ImageJ-linux64', '--ij2', '--console', '-macro', 'path/to/imj_3D.ijm', fullpath], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     #     if not keep:
     #         subprocess.run(["rm", fullpath])

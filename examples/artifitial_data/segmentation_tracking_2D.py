@@ -11,8 +11,6 @@ path_cwd = Path(__file__).resolve().parent
 path_data = path_cwd / "data" / "AGM_2Dexample"
 path_save = path_cwd / "segtrack" / "2Dexample-run"
 
-# path_data = "/home/pcasani@csat.local/Desktop/postdoc/LabernadieLab/Data/Julie/MOCHI/P16_TL_9h_6h_after_NK_seeding.tif"
-# path_save = "/home/pcasani@csat.local/Desktop/postdoc/LabernadieLab/Data/Julie/MOCHI/P16_TL_9h_6h_after_NK_seeding_results"
 # Cellpose 4 segments each YX plane using source channel 0.
 model = models.CellposeModel(gpu=True, pretrained_model="cpsam_v2")
 assert Path(model.pretrained_model).resolve().name == "cpsam_v2", "Cellpose must load cpsam_v2."

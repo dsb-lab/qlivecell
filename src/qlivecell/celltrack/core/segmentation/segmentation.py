@@ -8,6 +8,7 @@ from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
 from .preprocessing import preprocess_image, preprocess_planes
 from .segmentation_tools import check3Dmethod
+from .spatial_resampling import SPATIAL_METHODS, resample_image, restore_native_labels, warn_spatial_loss
 
 
 def _cellpose_masks(model, image, method_args, *, volume=False, reference=None):
@@ -87,19 +88,22 @@ def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_arg
 
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
-    preprocessing_args, time_index=None,
+    preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
 ):
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
     Masks = []
     cellpose = "cellpose" in segmentation_args["method"]
 
+    lost = 0
     slices = stack.shape[0]
     planes = preprocess_planes(stack, channel_selection, preprocessing_args, time_index=time_index,
                                native_reference=reference)
     for z, plane in enumerate(planes):
         progressbar(z + 1, slices)
         signal = reference[z, analysis_channel]
+        if spatial_shape is not None:
+            plane = resample_image(plane, spatial_shape)
         img = plane[0] if not cellpose and plane.shape[0] == 1 else plane
         if cellpose:
             raster = cell_segmentation2D_cellpose(
@@ -111,8 +115,11 @@ def cell_segmentation3D_from2D(
             )
         del img, plane
         raster = np.asarray(raster)
-        if raster.shape != signal.shape:
+        if raster.shape != (signal.shape if spatial_shape is None else spatial_shape):
             raise ValueError("2D segmentation must return a matching YX label raster.")
+        if spatial_shape is not None:
+            raster, plane_lost = restore_native_labels(raster, signal.shape, min_size=min_size)
+            lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
         min_signal = 0.05 * np.max(signal) if masks else 0
@@ -126,6 +133,7 @@ def cell_segmentation3D_from2D(
         Masks.append(retained_masks)
         Outlines.append(outlines)
 
+    warn_spatial_loss(lost, time_index, "2D")
     return Outlines, Masks, None
 
 
@@ -147,7 +155,10 @@ def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_a
     return labels
 
 
-def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_args, *, reference=None):
+def cell_segmentation3D_from3D(
+    stack, segmentation_args, segmentation_method_args, *, reference=None, native_shape=None,
+    min_size=0, time_index=None,
+):
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
     if "cellpose" in segmentation_args["method"]:
         segmentation_function = cell_segmentation3D_cellpose
@@ -159,6 +170,9 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
     )
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
+    if native_shape is not None:
+        raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
+        warn_spatial_loss(lost, time_index, "3D")
 
     Outlines = []
     Masks = []
@@ -182,6 +196,20 @@ def cell_segmentation3D(
     method = segmentation_args["method"]
     model = segmentation_args["model"]
     volume = check3Dmethod(method)
+    spatial_shape = None
+    native_shape = (stack.shape[0], *stack.shape[-2:]) if volume else stack.shape[-2:]
+    if preprocessing_args and preprocessing_args[-1]["method"] in SPATIAL_METHODS:
+        spatial = preprocessing_args[-1]
+        preprocessing_args = preprocessing_args[:-1]
+        if spatial["scope"] == "volume" and not volume:
+            raise ValueError("Volume spatial preprocessing requires direct 3D segmentation.")
+        shape = spatial["shape"]
+        if native_shape[-len(shape):] != spatial["native_shape"]:
+            raise ValueError("Spatial preprocessing requires the configured native grid.")
+        if volume and spatial["scope"] == "plane":
+            shape = (stack.shape[0], *shape)
+        if shape != native_shape:
+            spatial_shape = shape
     if volume:
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
     channel_count = stack.shape[1] if channel_selection is None else len(channel_selection)
@@ -197,14 +225,27 @@ def cell_segmentation3D(
     else:
         segmentation_method_args = _cellpose_args(model, channel_count, segmentation_method_args)
 
+    min_size = 0
+    if spatial_shape is not None and "cellpose" in method:
+        if "min_size" in segmentation_method_args:
+            min_size = segmentation_method_args["min_size"]
+        else:
+            min_size = get_default_args(model.eval).get("min_size", 0)
+        if min_size > 0:
+            # Cellpose would otherwise apply this input-grid cutoff before reconstruction.
+            segmentation_method_args = dict(segmentation_method_args, min_size=-1)
     if volume:
+        if spatial_shape is not None:
+            stack = resample_image(stack, spatial_shape)
         return cell_segmentation3D_from3D(
-            stack, segmentation_args, segmentation_method_args, reference=reference
+            stack, segmentation_args, segmentation_method_args, reference=reference,
+            native_shape=native_shape if spatial_shape is not None else None,
+            min_size=min_size, time_index=time_index,
         )
     return cell_segmentation3D_from2D(
         stack, segmentation_args, segmentation_method_args,
         reference=reference, analysis_channel=analysis_channel, channel_selection=channel_selection,
-        preprocessing_args=preprocessing_args, time_index=time_index,
+        preprocessing_args=preprocessing_args, time_index=time_index, spatial_shape=spatial_shape, min_size=min_size,
     )
 
 

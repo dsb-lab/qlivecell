@@ -8,7 +8,7 @@ from cellpose.io import imread
 from sklearn.datasets import make_gaussian_quantiles
 from utils_ct import *
 
-pth = "/home/pablo/Desktop/PhD/projects/Data/blastocysts/movies/2h_claire_ERK-KTR_MKATE2/original/"
+pth = "path/to/original_images/"
 files = os.listdir(pth)
 
 # IMGS   = [imread(pth+f)[:,:,1,:,:] for f in files]
@@ -16,7 +16,6 @@ imgs = IMGS[1]
 times = range(24)
 slices = range(30)
 zidxs = np.unravel_index(range(30), (5, 6))
-# model  = models.CellposeModel(pretrained_model='/home/pablo/Desktop/PhD/projects/Data/blastocysts/movies/2h_claire_ERK-KTR_MKATE2/cell_tracking/training_set_expanded_nuc/models/CP_20220714_191312')
 model = models.Cellpose(model_type="nuclei")
 
 fig, ax = plt.subplots(5, 6, figsize=(15, 15))

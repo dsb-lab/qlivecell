@@ -1,11 +1,9 @@
-import os
 from CellTracking import generate_set
 
-home = os.path.expanduser('~')
-paths_data=[home+'/Desktop/PhD/projects/Data/gastruloids/joshi/competition/Casp3/movies/']
+paths_data=['path/to/movies/']
 
-path_save_train_data=home+'/Desktop/PhD/projects/Data/gastruloids/cellpose/train_sets/joshi/Casp3/'
-path_save_test_data =home+'/Desktop/PhD/projects/Data/gastruloids/cellpose/test_sets/joshi/Casp3/'
+path_save_train_data='path/to/training_images/'
+path_save_test_data ='path/to/test_images/'
 
 max_train_imgs = 20
 max_test_imgs  = 5

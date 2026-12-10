@@ -180,6 +180,11 @@ with independent source and target selection. The same operation accepts a
 [temporal minimum or exact percentile](examples/preprocessing/README.md#temporal-background-subtraction).
 [Total variation](examples/preprocessing/README.md#total-variation) denoises
 individual planes or volumes with the Chambolle solver.
+Optional [spatial resampling](examples/preprocessing/README.md#spatial-resampling)
+or [isotropization](examples/preprocessing/README.md#isotropization) goes
+last in `preprocessing_args`. The model uses the requested working grid.
+qlivecell reconstructs integer labels on the native image before measuring
+or tracking cells.
 The [notebook guide](examples/preprocessing/README.md#notebook-index) lists
 the data generation commands, checkpoints and execution prerequisites.
 
@@ -295,9 +300,9 @@ To reproduce the examples' earlier spatial kernel use
 `sigma=1`, `sigma_units="px"`, `scope="plane"`, `truncate=1` and
 `mode="nearest"`. This filter preserves the original intensity scale.
 
-Direct 3D applies preprocessing after any requested isotropization.
-For that combination Gaussian filtering is limited to the lateral
-axes, whose sampling is preserved by the existing resampler.
+The legacy `make_isotropic` option runs before intensity preprocessing.
+That combination limits Gaussian filtering to the lateral axes. Modular
+spatial preprocessing runs after native-grid intensity filtering.
 
 #### Median filtering
 
@@ -1055,6 +1060,8 @@ at that directory. Use a separate results directory for a fresh tracking run.
 | Deconvolution | Richardson–Lucy restoration with a calibrated PSF | [deconvolution.ipynb](examples/preprocessing/deconvolution.ipynb) |
 | Channel combinations | Weighted sum into one model input channel | [channel_combination.ipynb](examples/preprocessing/channel_combination.ipynb) |
 | Spectral unmixing | Calibrated linear separation of fluorophore contributions | [spectral_unmixing.ipynb](examples/preprocessing/spectral_unmixing.ipynb) |
+| Spatial resampling | Explicit interpolation grid with native-grid label reconstruction | [spatial_resampling.ipynb](examples/preprocessing/spatial_resampling.ipynb) |
+| Isotropization | Explicit isotropic spacing for anisotropic model inputs | [isotropization.ipynb](examples/preprocessing/isotropization.ipynb) |
 
 Launch JupyterLab or Jupyter Notebook from the repository root. Open a notebook
 with a Python kernel that has the current qlivecell checkout, IPython,
@@ -1062,7 +1069,7 @@ ipykernel, and Matplotlib. The preprocessing notebooks use both the
 `cellpose` and `stardist` extras, with the
 [`cpsam_v2` checkpoint](https://cellpose.readthedocs.io/en/latest/models.html)
 and the [`2D_versatile_fluo` checkpoint](https://github.com/stardist/stardist#pretrained-models-for-2d).
-The two single-model notebooks each use the corresponding extra.
+The isotropization notebook uses direct 3D Cellpose.
 See [Installation](#installation) for the TensorFlow runtime.
 Select **Restart Kernel and Run All**. The preprocessing notebooks use
 CPU for StarDist by default. Set Cellpose's `use_gpu=False` for CPU inference.
@@ -1142,9 +1149,11 @@ intensity-weighted centers, visualization, and manual corrections use the
 reference hyperstack. Reopening uses the saved masks and reference images
 without regenerating preprocessed images.
 
-M3 will investigate filtering, normalization, background subtraction,
-isotropization, and other relevant preprocessing operations. M10 will provide
-for persisting the selected operations, parameters, and execution order.
+The preprocessing milestone includes 31 available operations, including native-grid
+intensity corrections, spatial resampling, and isotropization. The
+[preprocessing catalogue](examples/preprocessing/README.md) records limitations
+and future operations. M10 will address persistence of operation parameters
+and execution order.
 
 ### M4 tracking roadmap
 
