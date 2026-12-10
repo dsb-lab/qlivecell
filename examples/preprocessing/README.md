@@ -21,8 +21,8 @@ intensity measurements. Intensity-only operations preserve the pixel grid.
 Any future geometry-changing operation needs an explicit mapping back to
 the native image and labels.
 
-The eight implemented operations work independently on each selected
-fluorescence channel and one observation at a time. Explicit `scope="plane"`
+For operations applied independently to each selected fluorescence
+channel and observation, `scope="plane"`
 reduces or filters YX separately for each Z. `scope="volume"` processes ZYX
 per channel. Both scopes can prepare independent 2D or direct 3D inference.
 The pipeline works with CYX planes or ZCYX observations. Direct 3D uses a
@@ -862,11 +862,22 @@ preprocessing_args = [
 
 ## Notebook index
 
-Each notebook defines its scene, units and model settings. Differences in
-degradation, initial images and references prevent ranking operations
-directly from these examples.
+Each notebook defines its scene, units and editable model settings.
+For the same three image conditions it runs StarDist2D (`2D_versatile_fluo`)
+and Cellpose-SAM (`cpsam_v2`) through qlivecell. Use a kernel with the
+`stardist` and `cellpose` extras. StarDist loads the local model folder
+under `~/.keras/models/StarDist2D` by default. Adjust `star_models`
+if the checkpoint is cached elsewhere.
 
-| Notebook | Imaging condition and main observation |
+The primary comparison uses a P3–P99.8 input map for StarDist and
+Cellpose's adaptive P1–P99 normalization. Each model uses its own
+clean prediction for recovery. Simulated labels, where available,
+let the two models be compared on the same truth. Differences
+in degradation and input scenes prevent ranking the operations
+directly from these examples. The index notes describe the Cellpose
+comparison. See each notebook for the model-specific results.
+
+| Notebook | Imaging condition and Cellpose observation |
 |---|---|
 | [StarDist percentile normalization](stardist_normalizer.ipynb) | Gain change with bright tail defects. The selected percentiles recovered clean-reference instances and improved detection against simulated labels. |
 | [Min-max normalization](minmax_normalizer.ipynb) | Positive affine scaling and extreme values on the original synthetic plane. The outliers compressed the central range. Cellpose masks stayed identical after min-max with its native normalization enabled. Matching geometric labels are unavailable for this plane. |
@@ -909,8 +920,7 @@ Precision is $TP/(TP+FP)$, recall is $TP/(TP+FN)$, and
 $F_1=2TP/(2TP+FP+FN)$. Matched-object IoU measures mask overlap among
 successful matches. Counts and overlap describe different errors.
 
-Recovery instead uses the original clean model prediction and the full
-native raster. Match degraded and corrected predictions separately to
+Recovery uses each model's own clean prediction and the full native raster. Match degraded and corrected predictions separately to
 that reference. Report matched cells divided by original cells, mean IoU
 and population standard deviation among matches, and the sum of match
 IoUs divided by the original cell count. The latter gives each missed

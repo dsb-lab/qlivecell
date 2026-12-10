@@ -1047,14 +1047,16 @@ at that directory. Use a separate results directory for a fresh tracking run.
 
 Launch JupyterLab or Jupyter Notebook from the repository root. Open a notebook
 with a Python kernel that has the current qlivecell checkout, IPython,
-ipykernel, and Matplotlib. The Cellpose segmentation notebook and all
-preprocessing notebooks use the `cellpose` extra (Cellpose 4 with PyTorch and
-the [`cpsam_v2` checkpoint](https://cellpose.readthedocs.io/en/latest/models.html)).
-The StarDist notebook uses the `stardist` extra, one TensorFlow runtime
-from [Installation](#installation), and the
-[`2D_versatile_fluo` checkpoint](https://github.com/stardist/stardist#pretrained-models-for-2d).
-Select **Restart Kernel and Run All**. Each model uses an available accelerator
-when possible. Set `use_gpu=False` in the model cell for CPU inference.
+ipykernel, and Matplotlib. The preprocessing notebooks use both the
+`cellpose` and `stardist` extras, with the
+[`cpsam_v2` checkpoint](https://cellpose.readthedocs.io/en/latest/models.html)
+and the [`2D_versatile_fluo` checkpoint](https://github.com/stardist/stardist#pretrained-models-for-2d).
+The two single-model notebooks each use the corresponding extra.
+See [Installation](#installation) for the TensorFlow runtime.
+Select **Restart Kernel and Run All**. The preprocessing notebooks use
+CPU for StarDist by default. Set Cellpose's `use_gpu=False` for CPU inference.
+The [preprocessing guide](examples/preprocessing/README.md#notebook-index)
+describes the local checkpoint path and intensity preparation.
 
 The original `AGM_2Dexample` series remains the input for the 2D tracking
 and curation script. To create the separate teaching series, run
