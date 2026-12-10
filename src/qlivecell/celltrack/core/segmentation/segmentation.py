@@ -87,7 +87,7 @@ def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_arg
 
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
-    preprocessing_args,
+    preprocessing_args, time_index=None,
 ):
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
@@ -95,7 +95,7 @@ def cell_segmentation3D_from2D(
     cellpose = "cellpose" in segmentation_args["method"]
 
     slices = stack.shape[0]
-    planes = preprocess_planes(stack, channel_selection, preprocessing_args)
+    planes = preprocess_planes(stack, channel_selection, preprocessing_args, time_index=time_index)
     for z, plane in enumerate(planes):
         progressbar(z + 1, slices)
         signal = reference[z, analysis_channel]
@@ -173,7 +173,7 @@ def cell_segmentation3D_from3D(stack, segmentation_args, segmentation_method_arg
 
 def cell_segmentation3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, analysis_channel=0, channel_selection=None,
-    preprocessing_args=(),
+    preprocessing_args=(), time_index=None,
 ):
     """Segment selected ZCYX channels and measure intensity on the native reference."""
     if reference is None:
@@ -182,8 +182,11 @@ def cell_segmentation3D(
     model = segmentation_args["model"]
     volume = check3Dmethod(method)
     if volume:
-        stack = preprocess_image(stack, preprocessing_args)
+        stack = preprocess_image(stack, preprocessing_args, time_index=time_index)
     channel_count = stack.shape[1] if channel_selection is None else len(channel_selection)
+    if not volume and any(args["method"] == "channel_combination" for args in preprocessing_args):
+        # The streamed transform emits one channel per plane before model evaluation.
+        channel_count = 1
     if "stardist" in method:
         if segmentation_method_args.get("overlap_label") is not None:
             raise ValueError("StarDist overlap labels are not supported by qlivecell.")
@@ -200,7 +203,7 @@ def cell_segmentation3D(
     return cell_segmentation3D_from2D(
         stack, segmentation_args, segmentation_method_args,
         reference=reference, analysis_channel=analysis_channel, channel_selection=channel_selection,
-        preprocessing_args=preprocessing_args,
+        preprocessing_args=preprocessing_args, time_index=time_index,
     )
 
 

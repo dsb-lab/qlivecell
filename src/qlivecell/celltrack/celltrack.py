@@ -331,6 +331,7 @@ class cellSegTrack(object):
         self._preprocessing_args = check_preprocessing_args(
             preprocessing_args, voxel_size=self.calibration["voxel_size_um"],
             spatial_shape=(self.slices, *self.stack_dims), make_isotropic=self._seg_args["make_isotropic"][0],
+            total_times=self.total_times,
         )
 
         # Read the stacks
@@ -822,7 +823,7 @@ class cellSegTrack(object):
             outlines, masks, labels = cell_segmentation3D(
                 stack_seg, self._seg_args, seg_m_args, reference=reference,
                 analysis_channel=self.analysis_channel, channel_selection=channel_selection,
-                preprocessing_args=self._preprocessing_args,
+                preprocessing_args=self._preprocessing_args, time_index=t,
             )
             del stack_seg, reference
 

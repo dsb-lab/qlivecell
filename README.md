@@ -152,6 +152,9 @@ in the existing RGB slots in order.
 
 ### Optional image preprocessing
 
+See the [preprocessing guide and catalogue](examples/preprocessing/README.md)
+for scientific principles, parameter details, and the notebook index.
+
 Pass `preprocessing_args` to `cellSegTrack` as a list of operations in
 execution order. Omit it or use `[]` for direct model input after channel
 selection. Each operation consumes the previous output, including when
@@ -161,9 +164,13 @@ are included in the base installation and work with StarDist and Cellpose.
 Preprocessing works on selected channels in their configured order,
 including repeated indices. It processes one time point at a time.
 Specify `"plane"` to work independently on YX planes or `"volume"` to
-work across ZYX. Either scope works with independent 2D and direct 3D
-inference. Native intensity measurements and reopening use the reference
+work across ZYX, according to the operation's supported scopes. These
+scopes are independent of whether inference is 2D or direct 3D.
+Native intensity measurements and reopening use the reference
 images. Reopening and ordinary batch navigation reuse saved labels.
+
+Use [CLAHE](examples/preprocessing/README.md#clahe) for local contrast
+enhancement with explicit spatial tile sizes.
 
 #### Percentile normalization
 
@@ -229,6 +236,21 @@ the observed intensities. Percentile normalization uses chosen percentiles
 and can be less sensitive to isolated extremes. Cellpose's own
 normalization remains independently configurable. In some cases, it
 makes an additional min-max step largely redundant.
+
+#### Z-score normalization
+
+`zscore_normalizer` subtracts the mean and divides by the population
+standard deviation. Use `"plane"` for independent YX statistics per Z
+plane and channel, or `"volume"` for ZYX statistics per channel of one
+observation. It retains signed values, maps constant regions to zero
+and rejects nonfinite inputs. A final volume-dependent Z-score can
+stream over planes in independent 2D inference.
+
+```python
+preprocessing_args = [
+    {"method": "zscore_normalizer", "scope": "volume"},
+]
+```
 
 #### Gaussian filtering
 
@@ -997,15 +1019,35 @@ at that directory. Use a separate results directory for a fresh tracking run.
 |---|---|---|
 | StarDist normalization | Percentile-based intensity scaling | [stardist_normalizer.ipynb](examples/preprocessing/stardist_normalizer.ipynb) |
 | Min-max normalization | Scaling by observed intensity extrema | [minmax_normalizer.ipynb](examples/preprocessing/minmax_normalizer.ipynb) |
+| Z-score normalization | Centering and standardization by population moments | [zscore_normalizer.ipynb](examples/preprocessing/zscore_normalizer.ipynb) |
+| Robust Z-score normalization | Median centering and MAD-based scaling | [robust_zscore_normalizer.ipynb](examples/preprocessing/robust_zscore_normalizer.ipynb) |
+| Local percentile normalization | Interpolated contextual intensity bounds | [local_percentile_normalizer.ipynb](examples/preprocessing/local_percentile_normalizer.ipynb) |
+| Histogram matching | Empirical distribution mapping onto a reference | [histogram_matching.ipynb](examples/preprocessing/histogram_matching.ipynb) |
+| CLAHE | Local contrast enhancement using clipped tile histograms | [clahe.ipynb](examples/preprocessing/clahe.ipynb) |
+| Gamma correction | Power-law intensity redistribution | [gamma_correction.ipynb](examples/preprocessing/gamma_correction.ipynb) |
+| Sigmoid correction | Contrast adjustment around a selected intensity | [sigmoid_correction.ipynb](examples/preprocessing/sigmoid_correction.ipynb) |
+| Intensity inversion | Bright–dark reversal between known intensity bounds | [intensity_inversion.ipynb](examples/preprocessing/intensity_inversion.ipynb) |
 | Gaussian | Spatial smoothing of high-frequency noise | [gaussian.ipynb](examples/preprocessing/gaussian.ipynb) |
 | Median | Removal of impulsive intensity outliers | [median.ipynb](examples/preprocessing/median.ipynb) |
+| Anscombe transformation | Approximate Poisson variance stabilization | [anscombe_transform.ipynb](examples/preprocessing/anscombe_transform.ipynb) |
 | Rolling ball | Diffuse additive background subtraction | [rolling_ball.ipynb](examples/preprocessing/rolling_ball.ipynb) |
 | Gaussian background | Low-frequency additive background subtraction | [gaussian_background.ipynb](examples/preprocessing/gaussian_background.ipynb) |
 | White top-hat | Morphological subtraction of broad bright structures | [white_tophat.ipynb](examples/preprocessing/white_tophat.ipynb) |
+| Black top-hat | Enhancement of dark structures by morphological closing | [black_tophat.ipynb](examples/preprocessing/black_tophat.ipynb) |
+| Unsharp masking | Edge contrast from a weighted Gaussian residual | [unsharp_mask.ipynb](examples/preprocessing/unsharp_mask.ipynb) |
+| Difference of Gaussians | Signed contrast within a chosen spatial band | [difference_of_gaussians.ipynb](examples/preprocessing/difference_of_gaussians.ipynb) |
+| Flat-field correction | Matched uniform-field and dark calibration | [flat_field_correction.ipynb](examples/preprocessing/flat_field_correction.ipynb) |
+| Multiplicative illumination correction | Division by a measured spatial gain | [multiplicative_illumination.ipynb](examples/preprocessing/multiplicative_illumination.ipynb) |
+| Depth-dependent attenuation correction | Division by calibrated axial transmission | [depth_attenuation.ipynb](examples/preprocessing/depth_attenuation.ipynb) |
+| Photobleaching correction | Compensation using a measured temporal retention curve | [photobleaching_correction.ipynb](examples/preprocessing/photobleaching_correction.ipynb) |
+| Stripe removal | Correction of additive axis-aligned scan offsets | [stripe_removal.ipynb](examples/preprocessing/stripe_removal.ipynb) |
+| Deconvolution | Richardson–Lucy restoration with a calibrated PSF | [deconvolution.ipynb](examples/preprocessing/deconvolution.ipynb) |
+| Channel combinations | Weighted sum into one model input channel | [channel_combination.ipynb](examples/preprocessing/channel_combination.ipynb) |
+| Spectral unmixing | Calibrated linear separation of fluorophore contributions | [spectral_unmixing.ipynb](examples/preprocessing/spectral_unmixing.ipynb) |
 
 Launch JupyterLab or Jupyter Notebook from the repository root. Open a notebook
 with a Python kernel that has the current qlivecell checkout, IPython,
-ipykernel, and Matplotlib. The Cellpose segmentation notebook and all seven
+ipykernel, and Matplotlib. The Cellpose segmentation notebook and all
 preprocessing notebooks use the `cellpose` extra (Cellpose 4 with PyTorch and
 the [`cpsam_v2` checkpoint](https://cellpose.readthedocs.io/en/latest/models.html)).
 The StarDist notebook uses the `stardist` extra, one TensorFlow runtime

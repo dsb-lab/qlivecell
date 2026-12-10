@@ -1,0 +1,921 @@
+# Microscopy preprocessing in qlivecell
+
+Preprocessing changes the image supplied to segmentation. It can reduce a camera
+offset, uneven illumination, background fluorescence or noise that hides cell
+boundaries. It can also suppress real structures or introduce false boundaries.
+Identify the likely artifact first. A useful approximation to image formation is
+$Y=g(\mathbf{x},t)[h*S]+B(\mathbf{x},t)+\eta$, where $S$ is the specimen,
+$h$ the optical point spread function, $g$ a gain field, $B$ an additive
+background and $\eta$ noise. Different terms require different corrections.
+For example, subtracting a background leaves a foreground gain gradient in
+place. Local contrast changes also leave PSF blur unresolved.
+
+Pass a list of dictionaries as `preprocessing_args` to `cellSegTrack`. Omit
+it or pass `[]` to leave the selected segmentation inputs unchanged. Steps
+run in the listed order. Background subtraction followed by normalization
+uses the residual to compute the normalization statistics. Changing the
+order changes both the statistics and the units of any intensity-dependent
+parameter. Model-native normalization is configured separately. Keep the
+native reference for visualization, manual correction and biological
+intensity measurements. Intensity-only operations preserve the pixel grid.
+Any future geometry-changing operation needs an explicit mapping back to
+the native image and labels.
+
+The eight implemented operations work independently on each selected
+fluorescence channel and one observation at a time. Explicit `scope="plane"`
+reduces or filters YX separately for each Z. `scope="volume"` processes ZYX
+per channel. Both scopes can prepare independent 2D or direct 3D inference.
+The pipeline works with CYX planes or ZCYX observations. Direct 3D uses a
+full prepared observation. The independent 2D executor streams plane-only
+operations and can stream a final volume-dependent percentile, min-max or
+Z-score operation. Earlier steps in that path can materialize a selected
+intermediate volume. Future operations described below have no catalogue
+API or streaming guarantees yet.
+
+## Classification of preprocessing operations
+
+The catalogue includes currently available and prospective preprocessing
+operations. Each method description explains its availability and scientific
+purpose. Categories reflect primary function, and some methods serve more
+than one purpose.
+
+| Category | Operation |
+|---|---|
+| **Intensity normalization** | [StarDist percentile normalization](#stardist-percentile-normalization) |
+|  | [Min-max normalization](#min-max-normalization) |
+|  | [Z-score normalization](#z-score-normalization) |
+|  | [Robust Z-score normalization](#robust-z-score-normalization) |
+|  | [Local percentile normalization](#local-percentile-normalization) |
+|  | [Histogram matching](#histogram-matching) |
+| **Contrast enhancement** | [CLAHE](#clahe) |
+|  | [Gamma correction](#gamma-correction) |
+|  | [Sigmoid correction](#sigmoid-correction) |
+|  | [Intensity inversion](#intensity-inversion) |
+| **Denoising** | [Gaussian filtering](#gaussian-filtering) |
+|  | [Median filtering](#median-filtering) |
+|  | [Bilateral filtering](#bilateral-filtering) |
+|  | [Non-local means](#non-local-means) |
+|  | [Total variation](#total-variation) |
+|  | [Anisotropic diffusion](#anisotropic-diffusion) |
+|  | [Anscombe transformation](#anscombe-transformation) |
+| **Background subtraction** | [Rolling ball](#rolling-ball) |
+|  | [Gaussian background subtraction](#gaussian-background-subtraction) |
+|  | [White top-hat](#white-top-hat) |
+|  | [Black top-hat](#black-top-hat) |
+|  | [Channel background subtraction](#channel-background-subtraction) |
+|  | [Temporal background subtraction](#temporal-background-subtraction) |
+| **Boundary enhancement** | [Unsharp masking](#unsharp-masking) |
+|  | [Difference of Gaussians](#difference-of-gaussians) |
+| **Optical artifact correction** | [Flat-field correction](#flat-field-correction) |
+|  | [Multiplicative illumination correction](#multiplicative-illumination-correction) |
+|  | [Depth-dependent attenuation correction](#depth-dependent-attenuation-correction) |
+|  | [Photobleaching correction](#photobleaching-correction) |
+|  | [Stripe removal](#stripe-removal) |
+|  | [BaSiC/CIDRE](#basiccidre) |
+| **Image restoration** | [Deconvolution](#deconvolution) |
+|  | [Learned denoising](#learned-denoising) |
+|  | [Learned deblurring](#learned-deblurring) |
+|  | [Learned upsampling](#learned-upsampling) |
+| **Spatial transformations** | [Isotropization](#isotropization) |
+|  | [Spatial resampling](#spatial-resampling) |
+| **Channel transformations** | [Channel combinations](#channel-combinations) |
+|  | [Spectral unmixing](#spectral-unmixing) |
+
+## Intensity normalization
+
+Global normalization applies a common intensity mapping to a selected
+plane or volume. Local normalization derives its mapping from a neighborhood
+and can respond to variations in different parts of a field.
+
+### StarDist percentile normalization
+
+**Implemented as `stardist_normalizer`.** Translates and scales by two
+chosen percentiles, $(I-P_{\min})/(P_{\max}-P_{\min}+10^{-20})$ in the
+current float32 CSBDeep arithmetic. Useful before StarDist or other
+fluorescence models expecting a percentiled input. A remote bright
+sample has little influence if it remains beyond the high quantile. Program
+defaults are `pmin=3`, `pmax=99.8`, `clip=False`. Use a valid ordered
+pair in [0, 100]. Without clipping the tails can extend outside [0, 1].
+Finite constants map to zero. Nonfinite values can propagate. Very narrow
+spans and aggressive clipping can obscure signal. Volume streaming reuses
+bounds for the output planes. Computing percentiles can still allocate
+scratch proportional to one channel of the observation.
+
+`preprocessing_args = [{"method": "stardist_normalizer", "scope": "plane"}]`
+[Notebook](stardist_normalizer.ipynb) · [CSBDeep normalization](https://csbdeep.bioimagecomputing.com/doc/prediction.html#normalization)
+
+### Min-max normalization
+
+**Implemented as `minmax_normalizer`.** Maps observed extrema to [0, 1]
+with $(I-I_{\min})/(I_{\max}-I_{\min})$. It has no tuning parameters beyond
+scope. It supports a fixed model input range when the extremes are meaningful.
+An isolated hot pixel can compress the entire foreground range. Constants
+map to zero and nonfinite values are rejected. Boolean, integers through
+16 bits and float16/32 give float32. Float64 and 32- or 64-bit integers
+give float64. Wide integer differences are computed before floating
+conversion. A volume extrema reduction can precede plane-wise output.
+
+`preprocessing_args = [{"method": "minmax_normalizer", "scope": "volume"}]`
+[Notebook](minmax_normalizer.ipynb)
+
+### Z-score normalization
+
+**Implemented as `zscore_normalizer`.** Subtracts $\mu$ and divides by
+population $\sigma$ (ddof=0). This centers the distribution and sets its
+spread. It preserves signed values, without clipping or a fixed range.
+A model trained on standardized fluorescence can benefit from comparable
+gain and offset across experiments. Outliers affect both moments, and
+separate scopes can erase biologically relevant intensity differences.
+Constants map to zero and nonfinite values are rejected. The output dtype
+follows the min-max policy. The operation has no parameters beyond scope.
+Internal bounded coordinates and incremental float64 moments use
+plane-sized scratch on the volume-statistics path.
+
+`preprocessing_args = [{"method": "zscore_normalizer", "scope": "volume"}]`
+[Notebook](zscore_normalizer.ipynb) · [Variance algorithms](https://www.cs.yale.edu/publications/techreports/tr222.pdf)
+
+### Robust Z-score normalization
+
+**Available as `robust_zscore_normalizer`.** Subtracts the median and
+divides by the normal-consistent median absolute deviation. The scale is
+the raw MAD divided by 0.67448975, the standard normal 75th percentile.
+A hot pixel has less leverage on the scale estimate. A large flat region
+can have zero MAD even when real foreground is present. A nonconstant
+region with zero MAD is rejected. Constant regions map to zero.
+
+The only parameters are `method` and `scope`. Plane and volume scope
+process each channel independently. Output is unclipped float64 and
+dimensionless. Input must be finite and integer samples must be within
+the exact float64 integer range through $2^{53}$ in magnitude.
+Plane scope streams through independent 2D inference. Volume scope
+materializes the output and uses a working array for the exact spatial
+reduction of each channel volume.
+
+```python
+preprocessing_args = [{"method": "robust_zscore_normalizer", "scope": "plane"}]
+```
+
+[Educational notebook](robust_zscore_normalizer.ipynb) · [SciPy median absolute deviation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.median_abs_deviation.html)
+
+### Local percentile normalization
+
+**Available as `local_percentile_normalizer`.** Estimate low and high
+percentiles on overlapping contextual windows and linearly interpolate
+each bound between sampled positions. Use the result for dim structures
+in widefield images with uneven intensity contrast. Small windows or
+insufficient contrast floors can amplify noise.
+
+`radius` is a required positive integer or spatial sequence in native
+samples. It sets the window half-width and grid spacing in YX or ZYX.
+Windows are cropped at boundaries. `pmin` and `pmax` default to 3 and
+99, with $0\leq p_{\min}<p_{\max}\leq100$. `min_span` is a required
+finite positive contrast floor in current intensity units. The signed,
+unclipped float64 output divides the difference from the lower bound by
+the larger of the local span and `min_span`.
+
+Channels remain independent. Plane scope streams for independent 2D
+inference. Volume scope uses interpolated ZYX fields and materializes
+the output.
+
+```python
+preprocessing_args = [
+    {"method": "local_percentile_normalizer", "scope": "plane", "radius": 48,
+     "min_span": 8},
+]
+```
+
+[Educational notebook](local_percentile_normalizer.ipynb) · [SciPy interpolation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.interpn.html)
+
+### Histogram matching
+
+**Available as `histogram_matching`.** Maps quantiles via the source CDF
+and interpolated reference inverse CDF.
+This can align image distributions across acquisition batches when reference
+and sample composition are comparable. It can erase biological differences
+in population abundance or intensity. Tied source values remain tied.
+
+Supply a `reference` NumPy array in CYX order for plane scope or ZCYX
+order for volume scope. Its channels must match the order of the input
+at this preprocessing step. Its spatial size can differ. The CYX
+reference is reused across Z. Each channel is independent. Output is
+float64 in the reference intensity units. Values must be finite and
+integer samples must fit the exact float64 integer range through
+$2^{53}$ in magnitude. A constant source maps to the highest reference
+value.
+
+Plane scope streams through independent 2D inference. Volume scope
+materializes the output. The algorithm keeps a reference copy and uses
+regional sorting and inverse-index workspaces.
+
+```python
+preprocessing_args = [
+    {"method": "histogram_matching", "scope": "plane", "reference": reference_yx[None]},
+]
+```
+
+[Educational notebook](histogram_matching.ipynb) · [Scikit-image histogram matching](https://scikit-image.org/docs/stable/api/skimage.exposure.html#skimage.exposure.match_histograms)
+
+## Contrast enhancement
+
+A global histogram transformation uses one mapping for the chosen domain.
+CLAHE estimates local maps. All these transforms change the presentation
+of structure to a model.
+
+### CLAHE
+
+**Available as `clahe`.** Equalizes clipped local histograms and interpolates
+neighboring tile maps. It can expose dim boundaries in uneven fluorescence.
+Noise, halos and tile artifacts depend on neighborhood and clip limit.
+
+`kernel_size` is required. Give positive integer lengths in pixels as a
+scalar or a YX tuple for plane scope and a ZYX tuple for volume scope.
+Tiles must fit the image. `clip_limit` defaults to 0.01 and accepts values in
+[0, 1]. Zero selects unclipped adaptive histogram equalization. `nbins`
+defaults to 256 and accepts 2 to 16,384. Input can be uint8, uint16 or
+finite floating values in [0, 1]. Scale signed intensities explicitly.
+Scikit-image quantizes values, reflects image boundaries and returns
+equalized values in [0, 1], including one for constant input. Output is
+float32 for float16 or float32 input and float64 for camera counts or
+float64 input.
+
+Each fluorescence channel is independent. A plane-only pipeline streams
+through independent 2D inference. Volume scope uses 3D histograms, with
+in-memory workspace for one channel volume at a time. Tile histogram
+memory grows with the number of tiles and bins.
+
+```python
+preprocessing_args = [
+    {"method": "clahe", "scope": "plane", "kernel_size": (64, 64)},
+]
+```
+
+[Educational notebook](clahe.ipynb) · [Scikit-image CLAHE reference](https://scikit-image.org/docs/stable/api/skimage.exposure.html#skimage.exposure.equalize_adapthist)
+
+### Gamma correction
+
+**Available as `gamma_correction`.** Maps finite floating intensities in
+[0, 1] using a power law. Scale detector counts in a separate step. Maps
+$u$ to $u^\gamma$. Gamma below one expands the dark end and can reveal dim
+cells, while expanding noise too. Powers above one emphasize the bright range.
+The finite positive exponent `gamma` defaults to 1. The output is float32
+for float16 and float32 input, and float64 for float64 input. Very large
+powers can compress dim details to zero at finite precision.
+
+Use plane scope for 2D or direct 3D input. Every pixel is transformed
+independently, so no additional Z, channel or temporal context is necessary.
+Independent 2D inference streams planes without an intermediate volume.
+
+```python
+preprocessing_args = [
+    {"method": "minmax_normalizer", "scope": "plane"},
+    {"method": "gamma_correction", "scope": "plane", "gamma": 0.7},
+]
+```
+
+[Educational notebook](gamma_correction.ipynb) · [Power-law intensity scaling](https://scikit-image.org/docs/stable/api/skimage.exposure.html#skimage.exposure.adjust_gamma)
+
+### Sigmoid correction
+
+**Available as `sigmoid_correction`.** The logistic map
+$1/[1+\exp(-g(u-c))]$ expands contrast near midpoint $c$ and compresses
+brightness extremes. A steep slope can conceal details in the tails.
+`cutoff` is the midpoint in [0, 1] and defaults to 0.5. `gain` is a
+finite positive slope factor and defaults to 10. Supply finite floating
+inputs in [0, 1]. The endpoints follow the logistic curve without a final
+rescaling. Output is float32 for float16 or float32 input and float64
+for float64 input. The operation uses a temporary float64 working array.
+
+Use plane scope for 2D and direct 3D input. Every pixel is transformed
+independently, and independent 2D inference can stream selected planes.
+
+```python
+preprocessing_args = [
+    {"method": "minmax_normalizer", "scope": "plane"},
+    {"method": "sigmoid_correction", "scope": "plane", "cutoff": 0.35},
+]
+```
+
+[Educational notebook](sigmoid_correction.ipynb) · [SciPy logistic function](https://docs.scipy.org/doc/scipy/reference/generated/scipy.special.expit.html)
+
+### Intensity inversion
+
+**Available as `intensity_inversion`.** Uses $a+b-I$ for known bounds. Applies
+to dark foreground imaging when a model expects bright foreground.
+Inversion also flips artifact polarity and changes background-filter
+assumptions. The required `low` and `high` bounds are finite and
+expressed in the input intensity units, with `low < high`.
+All pixels must fall within the specified interval. Boolean, integer and
+floating input through 64 bits are supported. Integer observations and
+integer bounds must lie in the exact float64 integer range through
+$2^{53}$ in magnitude. The output is float64 and preserves the input
+intensity units.
+
+Use plane scope for 2D and direct 3D. The same pointwise map applies
+independently to all pixels and streams through 2D inference.
+
+```python
+preprocessing_args = [
+    {"method": "intensity_inversion", "scope": "plane", "low": 0, "high": 4095},
+]
+```
+
+[Educational notebook](intensity_inversion.ipynb)
+
+[Contrast transforms](https://scikit-image.org/docs/stable/api/skimage.exposure.html)
+
+## Denoising
+
+A denoiser should reduce unwanted fluctuations while preserving true
+boundaries. Boundary enhancement later in the catalogue can boost both.
+
+### Gaussian filtering
+
+**Implemented as `gaussian`.** Uses separable Gaussian convolution to
+reduce high-frequency fluctuations, such as additive read noise. This may
+help dim detections until the same convolution erodes edges or merges cells.
+Set `sigma` as a positive scalar or nonnegative YX/ZYX sequence.
+`sigma_units` is `um` (default) or `px`. `truncate` defaults to 4.0
+sigmas. `mode` defaults to `reflect` and also accepts `nearest`,
+`mirror`, `wrap` and `constant`. Supply `cval` only with constant padding,
+where it defaults to zero. Active filtering retains the numerical
+intensity scale. Boolean, integers through 16 bits and float16/32 give
+float32. Wider integers and float64 give float64. Zero axes are skipped.
+Plane operations stream. Volume convolution uses the volume. Legacy direct
+3D isotropization permits only lateral filtering along the unchanged grid.
+
+`preprocessing_args = [{"method": "gaussian", "scope": "plane", "sigma": 1, "sigma_units": "px"}]`
+[Notebook](gaussian.ipynb) · [SciPy Gaussian filter](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.gaussian_filter.html)
+
+### Median filtering
+
+**Implemented as `median`.** Takes the middle-ranked value in a centered
+rectangular or cuboidal neighborhood. It rejects salt-and-pepper noise
+when impulses occupy a minority of that neighborhood. It can remove thin
+structures or small true cells. Set `radius` in YX or ZYX order or as a
+scalar. `radius_units` defaults to `um`, with physical half-width divided
+by spacing and floored. The `px` option takes whole native steps.
+Window size is $2r+1$. Zero axes are inactive. Modes and the constant-only
+`cval` selection follow Gaussian filtering, with integer padding required
+to fit its dtype exactly. The output retains dtype and intensity units.
+Float16 uses a float32 workspace. Large neighborhoods can be expensive.
+Planes stream independently and volume filtering uses its full context.
+
+`preprocessing_args = [{"method": "median", "scope": "plane", "radius": 1, "radius_units": "px"}]`
+[Notebook](median.ipynb) · [SciPy median filter](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.median_filter.html)
+
+### Bilateral filtering
+
+**Prospective.** Spatial and intensity weights can
+smooth noise while protecting strong fluorescence edges. Choice of
+intensity scale can suppress low-contrast structures or preserve
+isolated noise. The proposed pipeline scope is independent YX filtering,
+pending verification of an official scikit-image release with the
+centered spatial weight correction. Neighborhood cost grows with
+support. [Upstream correction](https://github.com/scikit-image/scikit-image/pull/8435)
+
+### Non-local means
+
+**Prospective.** Weights neighboring patch estimates by
+patch similarity. Repeated textures can support effective denoising in
+2D and 3D images. Rare features may be smoothed and the search window
+adds memory and time. The project found orientation-dependent patch
+comparisons in tested implementations. Neighborhood context would be
+required to stream it. In fast mode, the tested patch comparison was
+off-center. Original mode showed smaller directional differences from
+its early patch-distance cutoff.
+
+### Total variation
+
+**Prospective.** Estimates an image balancing fit to the
+input and a gradient penalty. It can suppress noise while retaining
+broad edges but can staircase ramps and attenuate faint objects.
+The reviewed discrete stencil was orientation-sensitive, with
+additional convergence tolerance effects. Iterations on a 2D field
+or a 3D volume require repeated access to neighbors and work buffers.
+
+[scikit-image restoration API](https://scikit-image.org/docs/stable/api/skimage.restoration.html)
+
+### Anisotropic diffusion
+
+**Prospective.** Repeatedly diffuses signal using
+gradient-dependent conductance to reduce flow across strong edges.
+It may preserve object outlines in low-noise images, while conductance
+choice, timestep and iterations can produce unstable or erased edges.
+Plane or volume diffusion needs successive neighborhood updates.
+The diffusion backend evaluated in isolation is unavailable in the
+current segmentation notebook environment.
+[Perona and Malik](https://authors.library.caltech.edu/records/1p8h5-5x870)
+
+### Anscombe transformation
+
+**Available as `anscombe_transform`.** A square-root transform,
+$2\sqrt{x+3/8}$ for ideal Poisson counts, approximately stabilizes
+shot-noise variance. It can make later denoising more consistent across
+brightness levels. On its own it leaves noise present. Read noise,
+offset and gain require a separate calibration or a generalized
+transform. Inversion can be biased at low counts. The transform
+itself is pointwise over any spatial shape.
+
+Use plane scope for 2D and direct 3D. Input must contain finite,
+nonnegative values in Poisson count units. Integer inputs must
+be at most $2^{53}$ for exact conversion. Output is float64 in
+transformed units. The operation needs one output buffer and
+streams for independent 2D inference.
+
+```python
+preprocessing_args = [{"method": "anscombe_transform", "scope": "plane"}]
+```
+
+[Educational notebook](anscombe_transform.ipynb) · [Anscombe](https://doi.org/10.1093/biomet/35.3-4.246)
+
+## Background subtraction
+
+An additive background estimate $B$ is subtracted from the image. A gain
+map models a different term and calls for division after subtracting a
+suitable offset.
+
+### Rolling ball
+
+**Implemented as `rolling_ball`.** Places an ellipsoidal intensity cap
+beneath bright features to estimate diffuse background in fluorescence.
+Set `radius` (scalar or YX/ZYX), `radius_units` (`um` default or `px`)
+and positive `kernel_height` in the current intensity units. Only
+in-bounds neighbors constrain the cap. A broad cell or a dark impulse can
+bias the estimate. The residual is float64 in input units with no implicit
+clipping. Plane steps stream and large volume kernels can be expensive.
+Center-only support is rejected.
+
+`preprocessing_args = [{"method": "rolling_ball", "scope": "plane", "radius": 24, "radius_units": "px", "kernel_height": 25}]`
+[Notebook](rolling_ball.ipynb) · [scikit-image rolling ball](https://scikit-image.org/docs/stable/auto_examples/segmentation/plot_rolling_ball.html)
+
+### Gaussian background subtraction
+
+**Implemented as `gaussian_background`.** Estimates $B=G_\sigma*I$ and
+returns $I-B$. This can remove a broad additive gradient, but the
+estimate includes genuine low-frequency fluorescence. Parameters follow
+Gaussian filtering, plus `clip=False` by default. Set it to True to zero
+negative residuals. The signed residual preserves input intensity units.
+Boolean, 8-bit integers and float16 usually give float32. Other inputs,
+including all supported constant-padding cases, give float64. Effective
+non-singleton smoothing is required. Plane steps stream. A volume
+estimate uses spatial volume context.
+
+`preprocessing_args = [{"method": "gaussian_background", "scope": "plane", "sigma": 16, "sigma_units": "px"}]`
+[Notebook](gaussian_background.ipynb) · [SciPy Gaussian filter](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.gaussian_filter.html)
+
+### White top-hat
+
+**Implemented as `white_tophat`.** Subtracts a flat grayscale opening
+(erosion followed by dilation) from the image. The discrete ellipse or
+ellipsoid uses `radius` and `radius_units` (`um` default or `px`).
+Modes and constant-only `cval` follow the list under Gaussian. It can
+remove broad bright autofluorescence while revealing smaller bright
+structures. A footprint that fits inside a cell can remove its interior.
+Residuals keep native units and can be negative with elevated constant
+padding. Unsigned input keeps dtype in nonconstant modes, Boolean then
+gives uint8, and signed or integer constant-padding cases widen signed
+types up to int64. Float16 gives float32; other supported floats keep
+precision. Footprint construction and erosion workspace grow with size.
+Plane steps stream and a volume opening requires its Z context.
+
+`preprocessing_args = [{"method": "white_tophat", "scope": "plane", "radius": 34, "radius_units": "px"}]`
+[Notebook](white_tophat.ipynb) · [SciPy opening and morphology](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.grey_opening.html)
+
+### Black top-hat
+
+**Available as `black_tophat`.** Subtracts the image from its grayscale closing. It highlights
+small dark wells and gaps in bright images, for example dark structures
+in transmission. It can also enhance dark noise and promote false
+separations. Footprint size and edge behavior matter in 2D or 3D.
+
+Parameters, dtype promotion and padding follow
+[white top-hat](#white-top-hat). Both use the same calibrated elliptical
+footprints. Plane scope streams for independent 2D inference. Volume
+scope materializes a ZYX result per channel within the observation.
+Constant padding can produce signed edge residuals. The output retains
+the current intensity units and leaves the input intact.
+
+```python
+preprocessing_args = [
+    {"method": "black_tophat", "scope": "plane", "radius": 10, "radius_units": "px"},
+]
+```
+
+[Educational notebook](black_tophat.ipynb) · [SciPy grayscale closing](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.grey_closing.html)
+
+### Channel background subtraction
+
+**Prospective.** Uses a paired
+channel and a calibrated or estimated relationship to subtract a
+correlated contribution from the target fluorescence. It can reveal
+weak signal masked by autofluorescence or bleed-through, while genuine
+correlated biology can be removed too. It needs aligned source
+channels and appropriate controls in 2D, 3D or time. A spatially
+constant model can be applied plane by plane when an independent
+control establishes its coefficient. A paired channel that includes
+real target signal can bias the correction even with a known
+coefficient. Spectral unmixing estimates several components jointly.
+
+### Temporal background subtraction
+
+**Prospective.** Estimates a
+persistent additive component from reference frames or a time window.
+It can separate mobile fluorophores from static background. Stationary
+cells, slow movement and drift can be mistakenly subtracted. It needs
+a time series and a resident temporal window or repeated passes.
+A temporal median absorbs features present at the same pixel in
+more than half of the source observations. [Photobleaching correction](#photobleaching-correction)
+uses a changing multiplicative gain, a separate imaging model.
+
+## Boundary enhancement
+
+### Unsharp masking
+
+**Available as `unsharp_mask`.** Adds a weighted fraction of the high-frequency
+residual, $I+k(I-G_\sigma*I)$, increasing local edge contrast. It can
+help reveal boundaries but amplifies noise and can produce bright or
+dark halos that affect masks. It does not invert the optical blur.
+
+Parameters follow [Gaussian filtering](#gaussian-filtering), with an
+additional finite nonnegative `amount` (default 1). The blur must
+reach at least one sampled neighbor. Plane and volume scopes process
+each channel separately. The signed, unclipped output in input units
+uses the residual buffer. Boolean, 8-bit integers and float16 inputs
+produce float32 except in constant mode. All other supported cases use
+float64. Plane scope streams for independent 2D inference. Volume scope
+uses an in-memory ZYX filter and materializes an output.
+
+```python
+preprocessing_args = [
+    {"method": "unsharp_mask", "scope": "plane", "sigma": 2,
+     "sigma_units": "px", "amount": 0.6},
+]
+```
+
+[Educational notebook](unsharp_mask.ipynb) · [Unsharp masking method](https://scikit-image.org/docs/stable/auto_examples/filters/plot_unsharp_mask.html)
+
+### Difference of Gaussians
+
+**Available as `difference_of_gaussians`.** Subtracts two differently blurred
+images ($G_{\sigma_1}*I-G_{\sigma_2}*I$) to select a band of feature
+scales. Useful for bright blobs or cellular structures of expected size.
+It can erase broad morphology, change signs and highlight noise at the
+chosen scale.
+
+Parameters follow [Gaussian filtering](#gaussian-filtering), with
+required `low_sigma` and `high_sigma` in place of `sigma`. Both use
+the chosen `sigma_units`. The higher scale must be at least as large
+on each axis and strictly larger on at least one active axis.
+Plane scope streams for independent 2D segmentation. Volume scope
+uses two in-memory Gaussian filter buffers. Both scopes process
+channels independently and return signed, unclipped float64 values
+in the input intensity units.
+
+```python
+preprocessing_args = [
+    {"method": "difference_of_gaussians", "scope": "plane", "low_sigma": 1,
+     "high_sigma": 9, "sigma_units": "px"},
+]
+```
+
+[Educational notebook](difference_of_gaussians.ipynb) · [Scikit-image filters](https://scikit-image.org/docs/stable/api/skimage.filters.html#skimage.filters.difference_of_gaussians)
+
+[scikit-image filters](https://scikit-image.org/docs/stable/api/skimage.filters.html)
+
+## Optical artifact correction
+
+### Flat-field correction
+
+**Available as `flat_field_correction`.** Subtract a dark reference and divide
+by a measured uniform-field gain, scaled to a reference level. It can
+restore comparable fluorescence contrast across a microscope field.
+The NumPy arrays `flat` and `dark` must be measured and registered
+on the native sampling grid in prepared channel order. The
+dark-subtracted flat must meet the positive minimum `min_signal`
+in detector counts at every pixel. Divide it by its spatial mean
+per channel to define relative gain, then apply
+$(I-D)/[(F-D)/\langle F-D\rangle]$.
+
+Use CYX calibrations for plane scope and ZCYX for volume scope.
+Plane scope streams through independent 2D inference. Volume scope
+materializes the output and requires the native Z grid. The signed
+float64 correction retains input units. Measured references depend
+on the acquisition settings, and low gain can amplify sample noise.
+
+```python
+preprocessing_args = [
+    {"method": "flat_field_correction", "scope": "plane", "flat": flat_yx[None],
+     "dark": dark_yx[None], "min_signal": 20},
+]
+```
+
+[Educational notebook](flat_field_correction.ipynb) · [Microscopy flat and dark fields](https://pmc.ncbi.nlm.nih.gov/articles/PMC5472168/)
+
+### Multiplicative illumination correction
+
+**Available as `multiplicative_illumination`.** Divide by a supplied
+dimensionless gain field after any required dark-offset correction.
+The `gain` NumPy array must match the native spatial sampling and the
+prepared channel order. Use CYX for a plane calibration reused through
+Z and ZCYX for volumetric calibration. `min_gain` sets the required
+finite positive lower limit. Gains below that limit are rejected.
+
+The method keeps the current intensity units in a float64 result and
+leaves native measurements intact. Plane scope streams. Volume
+scope materializes the output and requires the native Z grid.
+This operation applies a calibration field. Estimating the field
+from specimen images remains prospective, and can absorb biological
+gradients into the fit.
+
+```python
+preprocessing_args = [
+    {"method": "multiplicative_illumination", "scope": "plane",
+     "gain": gain_yx[None], "min_gain": 0.2},
+]
+```
+
+[Educational notebook](multiplicative_illumination.ipynb) · [Microscopy shading model](https://pmc.ncbi.nlm.nih.gov/articles/PMC5472168/)
+
+### Depth-dependent attenuation correction
+
+**Available as `depth_attenuation`.** Divide each depth slice by its
+measured transmission fraction. Supply a ZC `transmission` NumPy array
+in native Z and prepared channel order and an acceptable
+`min_transmission` in (0, 1]. Each fraction must fall between that
+minimum and one. The float64 output retains current intensity units.
+The operation uses volume scope, materializes a corrected observation
+and requires the native Z sampling grid.
+
+The method applies external calibration and preserves genuine changes
+in brightness between planes. Fitting the profile from tissue is
+prospective. Division can amplify noise and assumes negligible
+lateral variation in the transmission at each depth.
+
+```python
+preprocessing_args = [
+    {"method": "depth_attenuation", "scope": "volume",
+     "transmission": transmission_zc, "min_transmission": 0.2},
+]
+```
+
+[Educational notebook](depth_attenuation.ipynb) · [Depth attenuation in fluorescence microscopy](https://pubmed.ncbi.nlm.nih.gov/15157197/)
+
+### Photobleaching correction
+
+**Available as `photobleaching_correction`.** Apply inverse gain from
+a supplied TC `retention` array with one row per dense source observation
+and columns in prepared channel order. Each fraction must fall between
+the explicit positive `min_retention` and one. The selected row is
+shared across that observation's planes. The result is signed float64
+in the input intensity units.
+
+Use plane scope for 2D and direct 3D. A plane-only pipeline streams
+through independent 2D inference. The correction retains the
+calibration table without loading the complete movie into memory.
+The method uses the dense source index independently of file numbers
+and batch boundaries. Estimating the curve from sample images remains
+prospective. Expression, movement and changing cell counts can bias
+such fits, and division amplifies late-frame noise.
+
+```python
+preprocessing_args = [
+    {"method": "photobleaching_correction", "scope": "plane",
+     "retention": retention_tc, "min_retention": 0.3},
+]
+```
+
+[Educational notebook](photobleaching_correction.ipynb) · [Fiji bleach correction methods](https://f1000research.com/articles/9-1494)
+
+### Stripe removal
+
+**Available as `stripe_removal` for additive scan-line offsets.** Estimate
+one median per line and subtract its deviation from a local median
+baseline. Choose `direction="X"` for horizontal bands or `"Y"` for
+vertical bands. The required positive integer `radius` sets the
+baseline half-width across the stripes in pixels. The baseline uses
+nearest-edge padding. The float64 output retains signed intensity
+values in the input units. Plane scope streams and works for
+independent 2D and direct 3D inference.
+
+The method assumes each unwanted offset extends along an entire line
+and is narrow across it. Real elongated structures that dominate a
+line can be removed too. Destriping for multiplicative light-sheet
+shadows and oblique artifacts remains prospective.
+
+```python
+preprocessing_args = [
+    {"method": "stripe_removal", "scope": "plane", "direction": "X", "radius": 7},
+]
+```
+
+[Educational notebook](stripe_removal.ipynb) · [Scan-line artefacts](https://www.gwyddion.net/documentation/user-guide-en/scan-line-defects.html)
+
+### BaSiC/CIDRE
+
+**Prospective.** BaSiC estimates low-rank and sparse components
+of a shading model. CIDRE estimates illumination fields through
+intensity distributions and regularization. Both use a collection
+of images and can support
+consistent segmentation across tiled fields or time series. Sample
+diversity, correlated foreground and drift affect field estimates.
+Estimation uses multi-image context. Applying an estimated field
+is much cheaper than the fit.
+[BaSiC](https://doi.org/10.1038/ncomms14836) · [CIDRE](https://www.nature.com/articles/nmeth.3323)
+
+## Image restoration
+
+Classical restoration uses a physical forward model or explicit priors.
+Learned restoration substitutes training-based priors for some of these
+assumptions. In both cases, benchmark segmentation on held-out biology
+and compare to native acquisitions.
+
+### Deconvolution
+
+**Available as `deconvolution`.** Richardson–Lucy uses a supplied
+spatially invariant PSF and a chosen number of iterations. The
+required `psf` is a centered NumPy array with finite nonnegative
+values, positive mass and odd lengths in YX or ZYX order. Sample
+it on the native grid, including axial anisotropy in volume
+scope. Qlivecell normalizes its sum to one. The positive integer
+`num_iter` defaults to 10. Input values must be finite and
+nonnegative. The output is float64 in the input intensity units
+with no clipping.
+
+The method uses the same PSF for each selected channel. Plane
+scope streams for independent 2D inference. Volume scope uses
+in-memory ZYX convolution and requires the native sampling grid.
+Zero extension can bias boundaries. Noise amplification, PSF
+mismatch and extra iterations can create false edges. PSF
+estimation remains prospective.
+
+```python
+preprocessing_args = [
+    {"method": "deconvolution", "scope": "plane", "psf": psf_yx, "num_iter": 8},
+]
+```
+
+[Educational notebook](deconvolution.ipynb) · [Scikit-image Richardson–Lucy example](https://scikit-image.org/docs/stable/auto_examples/filters/plot_deconvolution.html)
+
+### Learned denoising
+
+**Prospective.** Train a predictor of clean signal on
+noisy data or paired observations. It may reveal weak fluorescence.
+Shifted acquisition settings and rare biology can yield suppression or
+hallucination. Plane and volume models have different context and memory
+requirements, and tiling needs overlap.
+
+### Learned deblurring
+
+**Prospective.** Learn to restore sharper images from
+optical blur under paired examples or a specified forward model. This
+may separate apparent touching objects. A model can invent details or
+over-sharpen outside its training domain. 3D context and GPU workspaces
+depend on the model.
+
+### Learned upsampling
+
+**Prospective.** Infer a higher-sampling image using a
+learned prior. Potential boundary detail depends on an independently
+tested measurement. Inferred pixels do not establish optical resolution.
+It increases memory with output grid size, and geometry must be mapped
+back for comparison with native labels.
+
+[Content-aware restoration for fluorescence microscopy](https://www.nature.com/articles/s41592-018-0216-7)
+
+## Spatial transformations
+
+### Isotropization
+
+**Prospective.** Resamples anisotropic
+voxels toward equal physical spacing to make spatial scales comparable
+for 3D models. The existing legacy direct-3D isotropization option
+remains outside the modular catalogue. Interpolation can smooth axial
+structure without improving acquired resolution and may greatly increase
+voxel count. Preserving sample centers requires an explicit physical
+grid and a return mapping for native masks.
+
+### Spatial resampling
+
+**Prospective.** Changes spacing or grid for model
+compatibility, which can include non-isotropic zoom. Antialias when
+reducing intensity-image resolution. Integer labels need an explicit
+discrete geometry policy. Even nearest-neighbor downsampling can lose
+thin structures. Resampling consumes memory for the new grid and can
+alter boundaries. Choose plane or volume interpolation according to
+the desired physical sampling.
+[scikit-image resampling](https://scikit-image.org/docs/stable/api/skimage.transform.html#skimage.transform.resize)
+
+## Channel transformations
+
+### Channel combinations
+
+**Available as `channel_combination`.** Supply `weights`, a finite
+numeric vector with one coefficient per prepared input channel in order.
+The signed float64 weighted sum becomes one segmentation channel.
+Use weights of one for a sum, fractional weights for an average,
+or a negative coefficient for a difference. All relevant channels
+must be registered and available at the same observation. This
+changes only the temporary model image. Native analysis and
+display channels are independent.
+
+Use plane scope for 2D and direct 3D. A plane-only pipeline streams
+through independent 2D inference. A weighted combination can
+obscure channel specificity and uses no automatic rescaling.
+Ratios and other nonlinear combinations remain prospective.
+
+```python
+preprocessing_args = [
+    {"method": "channel_combination", "scope": "plane", "weights": [0.7, 0.3]},
+]
+```
+
+[Educational notebook](channel_combination.ipynb) · [Linear fluorescence signal model](https://pmc.ncbi.nlm.nih.gov/articles/PMC6706041/)
+
+### Spectral unmixing
+
+**Available as `spectral_unmixing` for square linear mixtures.** Estimate fluorophore contributions
+from measured spectra and a mixing model, for example $y=Ax+\eta$.
+It can reduce cross-talk in multiplexed fluorescence. Ill-conditioned
+spectra, missing components and poor calibration can amplify noise.
+Supply a finite nonnegative square `mixing_matrix` with at least two
+channels. Rows follow prepared detector channel order and columns
+give the output fluorophore order. A required `max_condition` of at
+least one bounds the two-norm condition number. Singular matrices
+and matrices outside that bound are rejected. The inverse is computed
+once and applied pixel by pixel. The signed float64 output uses the
+calibration's fluorophore units. Spectra estimation, nonsquare
+mixtures and positivity constraints remain prospective.
+
+Use plane scope for 2D and direct 3D. A plane-only pipeline streams.
+Select a target component with an explicit subsequent channel
+combination when the model expects one input.
+
+```python
+preprocessing_args = [
+    {"method": "spectral_unmixing", "scope": "plane",
+     "mixing_matrix": [[1, 0.2], [0.1, 1]], "max_condition": 10},
+    {"method": "channel_combination", "scope": "plane", "weights": [1, 0]},
+]
+```
+
+[Educational notebook](spectral_unmixing.ipynb) · [Fluorescence linear mixing model](https://pmc.ncbi.nlm.nih.gov/articles/PMC6706041/)
+
+## Notebook index
+
+Each notebook defines its scene, units and model settings. Differences in
+degradation, initial images and references prevent ranking operations
+directly from these examples.
+
+| Notebook | Imaging condition and main observation |
+|---|---|
+| [StarDist percentile normalization](stardist_normalizer.ipynb) | Gain change with bright tail defects. The selected percentiles recovered clean-reference instances and improved detection against simulated labels. |
+| [Min-max normalization](minmax_normalizer.ipynb) | Positive affine scaling and extreme values on the original synthetic plane. The outliers compressed the central range. Cellpose masks stayed identical after min-max with its native normalization enabled. Matching geometric labels are unavailable for this plane. |
+| [Z-score normalization](zscore_normalizer.ipynb) | Affine gain and offset with a separate clipping control. The experiment compares standardized values and tests redundancy with Cellpose's own channel normalization. |
+| [Robust Z-score normalization](robust_zscore_normalizer.ipynb) | Sparse hot pixels. Median and MAD set a robust intensity scale. Cellpose results changed little with model normalization enabled. |
+| [Local percentile normalization](local_percentile_normalizer.ipynb) | Spatial gain and offset with read noise. Counts held steady. Clean-reference overlap improved while simulated-mask overlap declined. |
+| [Histogram matching](histogram_matching.ipynb) | Nonlinear encoding and quantization. Matching to the known clean distribution improved mask overlap with both references. |
+| [CLAHE](clahe.ipynb) | Uneven sensitivity and read noise. Cell counts held steady. Clean-reference mask overlap increased while overlap with simulated labels decreased. |
+| [Gamma correction](gamma_correction.ipynb) | Reversible nonlinear display encoding. The known inverse recovered the original Cellpose segmentation. |
+| [Sigmoid correction](sigmoid_correction.ipynb) | Compressed fluorescence with bright debris. Conditional overlap with simulated masks improved while detection and clean-reference agreement declined. |
+| [Intensity inversion](intensity_inversion.ipynb) | Reversed detector polarity. Explicit inversion recovered the native counts and the original segmentation. |
+| [Gaussian filtering](gaussian.ipynb) | Additive readout noise. Image error fell, while the illustrated setting recovered fewer cells relative to the original prediction and to ground truth. Conditional clean-reference mask IoU increased. |
+| [Median filtering](median.ipynb) | Salt-and-pepper defects. Median removed much of the defect signal and recovered more cells relative to both references. |
+| [Anscombe transformation](anscombe_transform.ipynb) | Low-exposure Poisson counts. The variance stabilized near one at moderate rates. Clean-reference geometry improved while simulated-mask IoU decreased. |
+| [Rolling ball](rolling_ball.ipynb) | Diffuse additive background and saturation. The illustrated correction recovered few additional cells and left substantial detection errors. |
+| [Gaussian background](gaussian_background.ipynb) | Broad additive gradient. Cell count remained stable. Mask agreement with the clean prediction increased while mean overlap with matched simulated labels decreased. |
+| [White top-hat](white_tophat.ipynb) | Broad fluorescent cloud. A larger footprint retained more structures than smaller footprints, but recovery and mask agreement still decreased in the illustrated comparison. |
+| [Black top-hat](black_tophat.ipynb) | Dark cells against a broad bright background. The selected footprint reduced clean-reference mask IoU considerably. |
+| [Unsharp masking](unsharp_mask.ipynb) | Blur with read noise. Mask overlap improved against both references, while the mean intensity error increased. |
+| [Difference of Gaussians](difference_of_gaussians.ipynb) | Broad fluorescence with read noise. Clean-reference geometry improved while overlap with simulated labels declined. |
+| [Flat-field correction](flat_field_correction.ipynb) | Simulated aligned uniform and dark exposures. Mean count error fell sharply and clean-reference geometry improved slightly. |
+| [Multiplicative illumination correction](multiplicative_illumination.ipynb) | Vignetting with a known gain field. The calibrated calculation recovered native counts and clean-prediction geometry. |
+| [Depth-dependent attenuation correction](depth_attenuation.ipynb) | Calibrated losses in a repeated-plane intensity control. Correction recovered intrinsic depth brightness, with little change in independent 2D segmentation. |
+| [Photobleaching correction](photobleaching_correction.ipynb) | Simulated exponential fading over six source observations. The control recovered the original count trend with little change to segmentation of the final frame. |
+| [Stripe removal](stripe_removal.ipynb) | Additive horizontal scan offsets. The operation recovered an extra matched cell, while a separate control showed that it can also erase a true full-width feature. |
+| [Deconvolution](deconvolution.ipynb) | Known PSF blur and Poisson noise. The selected iterations improved count fidelity and mask overlap against both references. |
+| [Channel combinations](channel_combination.ipynb) | Two calibrated complementary channels. Their sum improved native count recovery and clean-reference geometry. |
+| [Spectral unmixing](spectral_unmixing.ipynb) | Two detectors with calibrated cross-talk. The selected estimated fluorophore recovered missed cells and reduced additional detections. |
+
+## Comparing segmentations
+
+Instance IoU is intersection area divided by union area. The notebook
+matcher maximizes the number of one-to-one pairs with IoU ≥ 0.50, then
+the total overlap of those pairs. Labels are not used as identities.
+
+With simulated truth, ambiguous pixels are omitted consistently from both
+images. A matched pair is a true positive. Unmatched predictions and
+unmatched truth instances count as false positives and false negatives.
+Precision is $TP/(TP+FP)$, recall is $TP/(TP+FN)$, and
+$F_1=2TP/(2TP+FP+FN)$. Matched-object IoU measures mask overlap among
+successful matches. Counts and overlap describe different errors.
+
+Recovery instead uses the original clean model prediction and the full
+native raster. Match degraded and corrected predictions separately to
+that reference. Report matched cells divided by original cells, mean IoU
+and population standard deviation among matches, and the sum of match
+IoUs divided by the original cell count. The latter gives each missed
+cell zero overlap. Report additional detections separately because they
+do not enter this denominator. An empty reference makes recovery
+percentages undefined, and an empty set of matches makes conditional
+IoU undefined. Clean-reference agreement can increase even when
+ground-truth accuracy falls, or vice versa.

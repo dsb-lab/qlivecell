@@ -3,16 +3,38 @@ from numbers import Real
 
 import numpy as np
 
+from .anscombe import anscombe_transform
+from .channel_transforms import (
+    channel_combination, check_channel_combination_args, check_spectral_unmixing_args, spectral_unmixing,
+)
+from .clahe import check_clahe_args, clahe
+from .deconvolution import check_deconvolution_args, deconvolution
+from .difference_of_gaussians import check_difference_of_gaussians_args, difference_of_gaussians
 from .gaussian import check_gaussian_args, gaussian
 from .gaussian_background import check_gaussian_background_args, gaussian_background
+from .histogram_matching import check_histogram_matching_args, histogram_matching
+from .illumination import (
+    check_depth_attenuation_args, check_flat_field_args, check_illumination_args,
+    depth_attenuation, flat_field_correction, multiplicative_illumination,
+)
+from .intensity import (
+    check_gamma_args, check_inversion_args, check_sigmoid_args,
+    gamma_correction, intensity_inversion, sigmoid_correction,
+)
+from .local_percentile import check_local_percentile_args, local_percentile_normalizer
 from .median import check_median_args, median
 from .minmax import _apply_minmax, _minmax_bounds, minmax_normalizer
+from .photobleaching import check_photobleaching_args, photobleaching_correction
 from .rolling_ball import check_rolling_ball_args, rolling_ball
-from .white_tophat import check_white_tophat_args, white_tophat
+from .robust_zscore import robust_zscore_normalizer
+from .stripes import check_stripe_args, stripe_removal
+from .unsharp_mask import check_unsharp_mask_args, unsharp_mask
+from .white_tophat import black_tophat, check_tophat_args, white_tophat
+from .zscore import _apply_zscore, _zscore_channel_stats, zscore_normalizer
 
 
 def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None), spatial_shape=None,
-                             make_isotropic=False):
+                             make_isotropic=False, total_times=None):
     """Resolve the ordered preprocessing settings before model inference.
 
     Parameters
@@ -23,11 +45,28 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         explicit `scope` of `"plane"` or `"volume"`. For
         `stardist_normalizer`, `pmin` and `pmax` default to 3 and 99.8
         with `0 <= pmin < pmax <= 100`. The boolean `clip` defaults to
-        False. `minmax_normalizer` accepts only `method` and `scope`.
+        False. `minmax_normalizer`, `zscore_normalizer` and
+        `robust_zscore_normalizer` accept only `method` and `scope`.
+        `anscombe_transform` accepts the same keys with plane scope.
         Filter parameters are validated by `check_gaussian_args`
         and `check_median_args`. Background subtraction settings are validated
         by `check_rolling_ball_args`, `check_gaussian_background_args` and
-        `check_white_tophat_args`.
+        `check_tophat_args`.
+        CLAHE and pointwise contrast settings are validated by
+        `check_clahe_args`, `check_gamma_args`, `check_sigmoid_args`
+        and `check_inversion_args`. Histogram references are validated
+        by `check_histogram_matching_args`. `check_unsharp_mask_args`
+        validates Gaussian scale and sharpening strength.
+        `check_difference_of_gaussians_args` validates the paired Gaussian scales.
+        `check_local_percentile_args` validates local normalization settings.
+        `check_illumination_args` validates supplied gain fields and
+        `check_flat_field_args` validates measured uniform and dark exposures.
+        `check_depth_attenuation_args` validates measured ZC transmission.
+        `check_photobleaching_args` validates measured TC retention.
+        `check_stripe_args` validates additive scan-offset settings.
+        `check_channel_combination_args` validates weighted channel sums.
+        `check_spectral_unmixing_args` validates measured mixing coefficients.
+        `check_deconvolution_args` validates the supplied PSF and iteration count.
     voxel_size : tuple of float or None, optional
         Resolved voxel sizes in micrometres in ZYX order. None marks unknown
         spacing on an axis. The default has unknown spacing on every axis.
@@ -36,13 +75,15 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         allow singleton axes to be excluded from spatial filtering.
     make_isotropic : bool, optional
         Whether legacy Z resampling precedes preprocessing. Defaults to False.
+    total_times : int or None, optional
+        Number of dense source observations for a temporal calibration.
 
     Returns
     -------
     list of dict
         Independent settings dictionaries in the specified order. Repeated
         operations are retained. Gaussian and median steps with no active
-        axis are omitted as identities. Rolling ball and white top-hat
+        axis are omitted as identities. Rolling ball and both top-hat operations
         require a neighbouring spatial sample. The caller's configuration is unchanged.
 
     Raises
@@ -58,9 +99,63 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
     operations = []
     for args in preprocessing_args:
         if not isinstance(args, dict) or args.get("method") not in (
-                "stardist_normalizer", "minmax_normalizer", "gaussian", "median", "rolling_ball",
-                "gaussian_background", "white_tophat"):
+                "stardist_normalizer", "minmax_normalizer", "zscore_normalizer", "gaussian",
+                "median", "rolling_ball",
+                "gaussian_background", "white_tophat", "clahe", "gamma_correction", "sigmoid_correction",
+                "intensity_inversion", "robust_zscore_normalizer", "histogram_matching", "unsharp_mask",
+                "difference_of_gaussians", "black_tophat", "anscombe_transform", "local_percentile_normalizer",
+                "multiplicative_illumination", "flat_field_correction", "depth_attenuation",
+                "photobleaching_correction", "stripe_removal", "channel_combination", "spectral_unmixing",
+                "deconvolution"):
             raise ValueError("Each preprocessing operation must specify a supported method.")
+        if args["method"] == "clahe":
+            operations.append(check_clahe_args(args))
+            continue
+        if args["method"] == "gamma_correction":
+            operations.append(check_gamma_args(args))
+            continue
+        if args["method"] == "sigmoid_correction":
+            operations.append(check_sigmoid_args(args))
+            continue
+        if args["method"] == "intensity_inversion":
+            operations.append(check_inversion_args(args))
+            continue
+        if args["method"] == "histogram_matching":
+            operations.append(check_histogram_matching_args(args))
+            continue
+        if args["method"] == "unsharp_mask":
+            operations.append(check_unsharp_mask_args(args, voxel_size, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "difference_of_gaussians":
+            operations.append(check_difference_of_gaussians_args(args, voxel_size, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "local_percentile_normalizer":
+            operations.append(check_local_percentile_args(args))
+            continue
+        if args["method"] == "multiplicative_illumination":
+            operations.append(check_illumination_args(args, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "flat_field_correction":
+            operations.append(check_flat_field_args(args, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "depth_attenuation":
+            operations.append(check_depth_attenuation_args(args, spatial_shape, make_isotropic))
+            continue
+        if args["method"] == "photobleaching_correction":
+            operations.append(check_photobleaching_args(args, total_times))
+            continue
+        if args["method"] == "stripe_removal":
+            operations.append(check_stripe_args(args))
+            continue
+        if args["method"] == "channel_combination":
+            operations.append(check_channel_combination_args(args))
+            continue
+        if args["method"] == "spectral_unmixing":
+            operations.append(check_spectral_unmixing_args(args))
+            continue
+        if args["method"] == "deconvolution":
+            operations.append(check_deconvolution_args(args, spatial_shape, make_isotropic))
+            continue
         if args["method"] == "gaussian":
             operation = check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic)
             # An identity volume step would otherwise force materialization in 2D.
@@ -78,15 +173,19 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         if args["method"] == "gaussian_background":
             operations.append(check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotropic))
             continue
-        if args["method"] == "white_tophat":
-            operations.append(check_white_tophat_args(args, voxel_size, spatial_shape, make_isotropic))
+        if args["method"] in ("white_tophat", "black_tophat"):
+            operations.append(check_tophat_args(args, voxel_size, spatial_shape, make_isotropic))
             continue
-        if args["method"] == "minmax_normalizer":
+        if args["method"] in ("minmax_normalizer", "zscore_normalizer", "robust_zscore_normalizer",
+                              "anscombe_transform"):
+            method = args["method"]
             unknown = args.keys() - {"method", "scope"}
             if unknown:
-                raise ValueError(f"Unknown minmax_normalizer arguments: {unknown!r}.")
+                raise ValueError(f"Unknown {method} arguments: {unknown!r}.")
             if args.get("scope") not in ("plane", "volume"):
-                raise ValueError("minmax_normalizer requires scope='plane' or scope='volume'.")
+                raise ValueError(f"{method} requires scope='plane' or scope='volume'.")
+            if method == "anscombe_transform" and args["scope"] != "plane":
+                raise ValueError("anscombe_transform requires scope='plane'.")
             operations.append(args.copy())
             continue
 
@@ -154,7 +253,7 @@ def stardist_normalizer(image, scope, pmin, pmax, clip):
     return normalize(image, pmin, pmax, axis=axes, clip=clip)
 
 
-def preprocess_image(image, operations, *, _kernels=None):
+def preprocess_image(image, operations, *, time_index=None, _kernels=None):
     """Run validated preprocessing operations on an already selected image.
 
     Parameters
@@ -164,16 +263,19 @@ def preprocess_image(image, operations, *, _kernels=None):
     operations : sequence of dict
         Settings returned by `check_preprocessing_args`. Each step consumes
         the output of the preceding step, including repeated operations.
+    time_index : int or None, optional
+        Dense source observation index required for photobleaching.
     _kernels : dict or None, optional
         Temporary kernel and footprint workspace shared within an observation.
 
     Returns
     -------
     numpy.ndarray
-        Same-shaped image after the ordered sequence. An empty sequence
-        returns the input object and dtype. Otherwise the final operation
-        determines the dtype. Each implemented operation leaves its own
-        input intact.
+        Image after the ordered sequence, on the same spatial grid.
+        Channel combination changes the number of model input channels.
+        An empty sequence returns the input object and dtype. Otherwise
+        the final operation determines the dtype. Each implemented
+        operation leaves its own input intact.
 
     Raises
     ------
@@ -190,6 +292,47 @@ def preprocess_image(image, operations, *, _kernels=None):
             image = stardist_normalizer(image, args["scope"], args["pmin"], args["pmax"], args["clip"])
         elif args["method"] == "minmax_normalizer":
             image = minmax_normalizer(image, args["scope"])
+        elif args["method"] == "zscore_normalizer":
+            image = zscore_normalizer(image, args["scope"])
+        elif args["method"] == "robust_zscore_normalizer":
+            image = robust_zscore_normalizer(image, args["scope"])
+        elif args["method"] == "anscombe_transform":
+            image = anscombe_transform(image)
+        elif args["method"] == "clahe":
+            image = clahe(image, args["scope"], args["kernel_size"], args["clip_limit"], args["nbins"])
+        elif args["method"] == "gamma_correction":
+            image = gamma_correction(image, args["gamma"])
+        elif args["method"] == "sigmoid_correction":
+            image = sigmoid_correction(image, args["cutoff"], args["gain"])
+        elif args["method"] == "intensity_inversion":
+            image = intensity_inversion(image, args["low"], args["high"])
+        elif args["method"] == "histogram_matching":
+            image = histogram_matching(image, args["scope"], args["reference"])
+        elif args["method"] == "unsharp_mask":
+            image = unsharp_mask(image, args["scope"], args["sigma"], args["truncate"], args["mode"],
+                                 args["cval"], args["amount"])
+        elif args["method"] == "difference_of_gaussians":
+            image = difference_of_gaussians(image, args["scope"], args["low_sigma"], args["high_sigma"],
+                                            args["truncate"], args["mode"], args["cval"])
+        elif args["method"] == "local_percentile_normalizer":
+            image = local_percentile_normalizer(image, args["scope"], args["radius"], args["pmin"],
+                                                args["pmax"], args["min_span"])
+        elif args["method"] == "multiplicative_illumination":
+            image = multiplicative_illumination(image, args["scope"], args["gain"])
+        elif args["method"] == "flat_field_correction":
+            image = flat_field_correction(image, args["scope"], args["gain"], args["dark"])
+        elif args["method"] == "depth_attenuation":
+            image = depth_attenuation(image, args["transmission"])
+        elif args["method"] == "photobleaching_correction":
+            image = photobleaching_correction(image, args["retention"], time_index)
+        elif args["method"] == "stripe_removal":
+            image = stripe_removal(image, args["direction"], args["radius"])
+        elif args["method"] == "channel_combination":
+            image = channel_combination(image, args["weights"])
+        elif args["method"] == "spectral_unmixing":
+            image = spectral_unmixing(image, args["inverse"])
+        elif args["method"] == "deconvolution":
+            image = deconvolution(image, args["scope"], args["psf"], args["num_iter"])
         elif args["method"] == "gaussian":
             image = gaussian(image, args["scope"], args["sigma"], args["truncate"], args["mode"], args["cval"])
         elif args["method"] == "gaussian_background":
@@ -205,12 +348,16 @@ def preprocess_image(image, operations, *, _kernels=None):
             if _kernels is None:
                 _kernels = {}
             image = white_tophat(image, args["scope"], args["radius"], args["mode"], args["cval"], _kernels)
+        elif args["method"] == "black_tophat":
+            if _kernels is None:
+                _kernels = {}
+            image = black_tophat(image, args["scope"], args["radius"], args["mode"], args["cval"], _kernels)
         else:
             raise ValueError(f"Unsupported preprocessing method {args['method']!r}.")
     return image
 
 
-def preprocess_planes(stack, channels, operations):
+def preprocess_planes(stack, channels, operations, *, time_index=None):
     """Yield preprocessed CYX planes for independent 2D inference.
 
     Parameters
@@ -222,6 +369,8 @@ def preprocess_planes(stack, channels, operations):
         uses all channels of the supplied stack in their current order.
     operations : sequence of dict
         Validated settings in execution order.
+    time_index : int or None, optional
+        Dense source observation index required for photobleaching.
 
     Yields
     ------
@@ -234,12 +383,12 @@ def preprocess_planes(stack, channels, operations):
     -----
     A plane-only pipeline processes one selected plane at a time. If the
     sequence has a volume step, first complete any required prefix on a
-    selected observation. When the last volume step is percentile or min-max
-    normalization, compute its bounds on that prefix once per channel
+    selected observation. When the last volume step is percentile, min-max or Z-score
+    normalization, compute its statistics on that prefix once per channel
     and apply them to each plane. Otherwise materialize that volume
     step's output. Subsequent plane operations follow in order. The
     input stack is unchanged and each local plane reference is released
-    when iteration advances. Rolling ball kernels and white top-hat
+    when iteration advances. Rolling ball kernels and top-hat
     footprints are reused within the observation.
 
     Raises
@@ -257,8 +406,10 @@ def preprocess_planes(stack, channels, operations):
     csbdeep.utils.normalize_mi_ma : Apply precomputed percentile bounds.
     """
     process = preprocess_image
-    if any(args["method"] in ("rolling_ball", "white_tophat") for args in operations):
+    if any(args["method"] in ("rolling_ball", "white_tophat", "black_tophat") for args in operations):
         process = partial(preprocess_image, _kernels={})
+    if any(args["method"] == "photobleaching_correction" for args in operations):
+        process = partial(process, time_index=time_index)
 
     last_volume = -1
     for index, args in enumerate(operations):
@@ -268,7 +419,7 @@ def preprocess_planes(stack, channels, operations):
     stream_normalization = None
     if last_volume >= 0:
         args = operations[last_volume]
-        if args["method"] in ("stardist_normalizer", "minmax_normalizer"):
+        if args["method"] in ("stardist_normalizer", "minmax_normalizer", "zscore_normalizer"):
             stream_normalization = args["method"]
         # Materialize through the last volume step unless its normalization can be streamed.
         end = last_volume if stream_normalization else last_volume + 1
@@ -296,11 +447,21 @@ def preprocess_planes(stack, channels, operations):
             minimum = np.array([bounds[channel][0].item() for channel in channels], dtype=stack.dtype)[:, None, None]
             maximum = np.array([bounds[channel][1].item() for channel in channels], dtype=stack.dtype)[:, None, None]
 
+    elif stream_normalization == "zscore_normalizer":
+        selected = range(stack.shape[1]) if channels is None else channels
+        stats = {channel: _zscore_channel_stats(stack[:, channel]) for channel in dict.fromkeys(selected)}
+
     for z in range(stack.shape[0]):
         plane = stack[z] if channels is None else stack[z, channels]
         if stream_normalization == "stardist_normalizer":
             plane = normalize_mi_ma(plane, bounds[0], bounds[1], clip=clip)
         elif stream_normalization == "minmax_normalizer":
             plane = _apply_minmax(plane, minimum, maximum)
+        elif stream_normalization == "zscore_normalizer":
+            output = np.empty(plane.shape, dtype=np.result_type(np.float32, plane.dtype))
+            for i, channel in enumerate(selected):
+                output[i] = _apply_zscore(plane[i], stats[channel])
+            plane = output
+            del output
         yield process(plane, operations)
         del plane
