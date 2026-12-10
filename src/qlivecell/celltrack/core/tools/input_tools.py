@@ -249,6 +249,11 @@ def _decode_tiff_5D(tif, series, axes, path):
     hyperstack = tif.asarray(series=series)
     if hyperstack.shape != series.shape:
         raise ValueError(f"{path}: decoded pixels do not match the TIFF series shape.")
+    return _as_tzcyx(hyperstack, axes)
+
+
+def _as_tzcyx(hyperstack, axes):
+    """Reorder identified TIFF axes and insert absent singleton axes."""
     order = [axes.index(axis) for axis in _TIFF_AXES if axis in axes]
     missing = tuple(i for i, axis in enumerate(_TIFF_AXES) if axis not in axes)
     return np.expand_dims(hyperstack.transpose(order), axis=missing)

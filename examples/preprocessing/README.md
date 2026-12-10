@@ -58,7 +58,8 @@ than one purpose.
 |  | [Total variation](#total-variation) |
 |  | [Anisotropic diffusion](#anisotropic-diffusion) |
 |  | [Anscombe transformation](#anscombe-transformation) |
-| **Background subtraction** | [Rolling ball](#rolling-ball) |
+| **Background subtraction** | [Calibrated background subtraction](#calibrated-background-subtraction) |
+|  | [Rolling ball](#rolling-ball) |
 |  | [Gaussian background subtraction](#gaussian-background-subtraction) |
 |  | [White top-hat](#white-top-hat) |
 |  | [Black top-hat](#black-top-hat) |
@@ -365,45 +366,57 @@ Planes stream independently and volume filtering uses its full context.
 
 ### Bilateral filtering
 
-**Prospective.** Spatial and intensity weights can
-smooth noise while protecting strong fluorescence edges. Choice of
-intensity scale can suppress low-contrast structures or preserve
-isolated noise. The proposed pipeline scope is independent YX filtering,
-pending verification of an official scikit-image release with the
-centered spatial weight correction. Neighborhood cost grows with
-support. [Upstream correction](https://github.com/scikit-image/scikit-image/pull/8435)
+**Blocked.** Spatial and intensity weights can smooth noise while
+preserving strong fluorescence edges. In tested scikit-image 0.26.0,
+the spatial weights failed centered-kernel and reversal checks.
+The installed optional OpenCV backend matched an independent circular
+support calculation on float32 samples. Integration would require an
+explicit backend dependency and precision policy for the base pipeline.
+[Upstream correction](https://github.com/scikit-image/scikit-image/pull/8435)
 
 ### Non-local means
 
-**Prospective.** Weights neighboring patch estimates by
-patch similarity. Repeated textures can support effective denoising in
-2D and 3D images. Rare features may be smoothed and the search window
-adds memory and time. The project found orientation-dependent patch
-comparisons in tested implementations. Neighborhood context would be
-required to stream it. In fast mode, the tested patch comparison was
-off-center. Original mode showed smaller directional differences from
-its early patch-distance cutoff.
+**Blocked.** Non-local means weights neighboring patch estimates by
+similarity. Rare features may be smoothed and the search window adds
+memory and time. In scikit-image 0.26.0 the fast mode changed on reversal
+of a matched 2D control. The classic mode was closer to an independent
+centered calculation, but retained smaller differences associated with
+the directional early distance cutoff. A validated backend for the
+required centered patch comparison is still needed.
 
 ### Total variation
 
-**Prospective.** Estimates an image balancing fit to the
-input and a gradient penalty. It can suppress noise while retaining
-broad edges but can staircase ramps and attenuate faint objects.
-The reviewed discrete stencil was orientation-sensitive, with
-additional convergence tolerance effects. Iterations on a 2D field
-or a 3D volume require repeated access to neighbors and work buffers.
+**Implemented as `total_variation`.** Chambolle denoising balances squared
+error against the sum of magnitudes of grouped forward differences. Set
+a positive `weight` in the input intensity units. Higher values remove
+more variation and can produce staircasing or attenuate real features.
+`eps=2e-4` controls relative energy-change termination and
+`max_num_iter=200` caps iterations. The approximation can stop before
+convergence. The discrete forward stencil can respond differently after
+reflection or rotation even when the continuous regularizer is isotropic.
 
-[scikit-image restoration API](https://scikit-image.org/docs/stable/api/skimage.restoration.html)
+Plane scope works independently on YX and streams for 2D inference.
+Volume scope regularizes native ZYX per channel and requires a complete
+volume. Physical spacings are unweighted, so the penalty acts per
+sample step even when Z sampling differs from YX. Volume scope cannot
+be combined with legacy isotropization. Output uses signed float64
+without normalization or clipping. Finite Boolean, integer and floating
+samples through 64 bits are supported, with integers in ±2**53. The
+backend uses gradient, dual and image-sized work arrays for each plane
+or volume and releases these before the next channel.
+
+`preprocessing_args = [{"method": "total_variation", "scope": "plane", "weight": 3.0}]`
+[Notebook](total_variation.ipynb) · [Chambolle backend](https://scikit-image.org/docs/stable/api/skimage.restoration.html#skimage.restoration.denoise_tv_chambolle)
 
 ### Anisotropic diffusion
 
-**Prospective.** Repeatedly diffuses signal using
+**Blocked.** Repeatedly diffuses signal using
 gradient-dependent conductance to reduce flow across strong edges.
 It may preserve object outlines in low-noise images, while conductance
 choice, timestep and iterations can produce unstable or erased edges.
 Plane or volume diffusion needs successive neighborhood updates.
-The diffusion backend evaluated in isolation is unavailable in the
-current segmentation notebook environment.
+The tested segmentation environment has no ITK, SimpleITK
+or OpenCV contrib diffusion backend.
 [Perona and Malik](https://authors.library.caltech.edu/records/1p8h5-5x870)
 
 ### Anscombe transformation
@@ -503,29 +516,115 @@ preprocessing_args = [
 
 [Educational notebook](black_tophat.ipynb) · [SciPy grayscale closing](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.grey_closing.html)
 
+### Calibrated background subtraction
+
+**Implemented as `background_subtraction`.** Subtract a measured or estimated
+additive field from temporary segmentation intensities.
+
+```python
+preprocessing_args = [
+    dict(method="background_subtraction", scope="plane",
+         target_channels=[0], background="measured_background.npy",
+         background_axes="YX", scale=1.5, offset=6.0),
+]
+```
+
+The correction is `weight * (scale * background + offset)`. Scale converts
+reference values into the intensity units at this step. Offset is in target
+units and is weighted with the rest of the correction. To subtract a uniform
+offset independently of the mask, use a second unweighted operation with a
+constant field. Supply scale and offset as scalars (defaults 1 and 0) or
+sequences in `target_channels` order. `weight` is optional and accepts a
+Boolean mask or continuous array in [0, 1]. Both the weight and its exact
+`weight_axes` must be supplied together. A zero weight leaves signed input
+values unchanged unless `clip=True`. Clipping then clears negative values on
+each targeted channel. The default `clip=False` retains signed residuals.
+
+`background` accepts a NumPy array or an external `.npy` file read through a
+read-only memory map. Arrays require `background_axes` of YX, CYX, ZYX,
+ZCYX, TYX, TCYX, TZYX or TZCYX. Weight arrays use the same axis conventions.
+YX always matches the native image. An explicit Z or T matches its full
+native extent. C is one array entry per target in the listed order.
+Omitting T, Z or C explicitly shares the map along that axis. A time index
+is the dense source observation position, starting at 0, even when TIFF
+filenames start with a different number. External images must use aligned
+axes and intensity units. Convert other file formats to NumPy with native
+geometry intact and verify registration before supplying them.
+
+Targets use zero-based native array indices and must be selected by
+`segmentation_args["input_channels"]`. Reordered and repeated model
+inputs receive the corresponding target correction. Untargeted channels
+keep their numerical values. Apply this correction before channel
+combination or spectral unmixing, while those identities are defined.
+Earlier intensity transformations remain in execution order. They can
+change the units of the model input, which must match the correction.
+
+Both 2D and 3D are supported. Plane scope can stream independent planes
+and volume scope processes an entire ZCYX observation. The calculation
+uses an independent float64 output and one reusable spatial correction
+buffer rather than a corrected movie. It validates finite values and
+rejects integer inputs outside ±2**53 or unrepresentable arithmetic.
+Supplied arrays and native intensities are unchanged. Legacy isotropization
+is incompatible with these native-grid maps.
+[Notebook](background_subtraction.ipynb)
+
 ### Channel background subtraction
 
-**Prospective.** Uses a paired
-channel and a calibrated or estimated relationship to subtract a
-correlated contribution from the target fluorescence. It can reveal
-weak signal masked by autofluorescence or bleed-through, while genuine
-correlated biology can be removed too. It needs aligned source
-channels and appropriate controls in 2D, 3D or time. A spatially
-constant model can be applied plane by plane when an independent
-control establishes its coefficient. A paired channel that includes
-real target signal can bias the correction even with a known
-coefficient. Spectral unmixing estimates several components jointly.
+Use the calibrated operation with `reference="frame"` and
+`source_channels` to read the corresponding **native unprocessed**
+channel at each observation. The source can be outside the model input.
+Provide one source shared by all targets or one source per target, in
+target order. For example, set `source_channels=[1], target_channels=[0],
+scale=1.5, offset=6.0` for a known registered detector relationship.
+This mode uses the native reference already read by segmentation.
+It requires native TIFF counts without a dtype-range conversion.
+
+Choose the coefficients using independent calibration, matched optics and
+registration. Shared target biology or different source footprints can
+remove genuine signal or leave spatial artifacts. qlivecell applies the
+provided coefficients and does not fit them from fluorescence or brightfield.
 
 ### Temporal background subtraction
 
-**Prospective.** Estimates a
-persistent additive component from reference frames or a time window.
-It can separate mobile fluorophores from static background. Stationary
-cells, slow movement and drift can be mistakenly subtracted. It needs
-a time series and a resident temporal window or repeated passes.
-A temporal median absorbs features present at the same pixel in
-more than half of the source observations. [Photobleaching correction](#photobleaching-correction)
-uses a changing multiplicative gain, a separate imaging model.
+Supply `source_channels` without `reference="frame"` to estimate an
+independent static background once before segmentation and apply it at
+the configured preprocessing step.
+
+```python
+preprocessing_args = [
+    dict(method="background_subtraction", scope="plane",
+         target_channels=[0], source_channels=[1],
+         percentile=1.0, times=[0, 4, 8, 12], scale=1.5, offset=6.0),
+]
+```
+
+`times` selects distinct dense observation positions, with all times
+used by default. `percentile` accepts [0, 100]. Zero (the default) is
+an incremental minimum and 50 is the median. Exact percentiles use
+NumPy's linear interpolation. They reduce one Z and source channel at
+a time in `tile_rows=32`-row blocks. Estimation uses native counts
+before earlier preprocessing steps, even when subtraction appears later
+in the list. This convention is independent of batch size and overlap.
+Native TIFF intensity conversion is incompatible with this estimator.
+
+Use `qlivecell.estimate_temporal_background(movie, source_channels=[1],
+percentile=1, times=[0, 4, 8, 12])` to inspect, save or reuse the same
+estimate independently. The input is TZCYX, including singleton Z for
+2D, and the result is an ordinary ZCYX array in the selected channel
+order. Minimum preserves source dtype and uses one running output.
+Percentiles keep the output plus a float64 block of
+`len(times) * tile_rows * X` samples and reduction scratch.
+
+For configured estimation, a compatible single TIFF is memory mapped.
+Compressed or non-mappable single movies decode to temporary disk storage.
+A directory minimum reads one observation at a time. A directory
+percentile uses a temporary disk stack of the selected samples.
+These bounds concern estimation. The existing single-file segmentation
+reader can still decode the series when requesting observations. Disk
+requirements depend on TIFF layout and the selected channels and times.
+Use a suitable reference interval. Persistent cell occupancy,
+drift and changing illumination can enter the estimate or leave residues.
+[Notebook](background_subtraction.ipynb)
 
 ## Boundary enhancement
 
@@ -712,7 +811,7 @@ preprocessing_args = [
 
 ### BaSiC/CIDRE
 
-**Prospective.** BaSiC estimates low-rank and sparse components
+**Deferred.** BaSiC estimates low-rank and sparse components
 of a shading model. CIDRE estimates illumination fields through
 intensity distributions and regularization. Both use a collection
 of images and can support
@@ -758,7 +857,7 @@ preprocessing_args = [
 
 ### Learned denoising
 
-**Prospective.** Train a predictor of clean signal on
+**Deferred.** Train a predictor of clean signal on
 noisy data or paired observations. It may reveal weak fluorescence.
 Shifted acquisition settings and rare biology can yield suppression or
 hallucination. Plane and volume models have different context and memory
@@ -766,7 +865,7 @@ requirements, and tiling needs overlap.
 
 ### Learned deblurring
 
-**Prospective.** Learn to restore sharper images from
+**Deferred.** Learn to restore sharper images from
 optical blur under paired examples or a specified forward model. This
 may separate apparent touching objects. A model can invent details or
 over-sharpen outside its training domain. 3D context and GPU workspaces
@@ -774,7 +873,7 @@ depend on the model.
 
 ### Learned upsampling
 
-**Prospective.** Infer a higher-sampling image using a
+**Deferred.** Infer a higher-sampling image using a
 learned prior. Potential boundary detail depends on an independently
 tested measurement. Inferred pixels do not establish optical resolution.
 It increases memory with output grid size, and geometry must be mapped
@@ -786,7 +885,7 @@ back for comparison with native labels.
 
 ### Isotropization
 
-**Prospective.** Resamples anisotropic
+**Awaiting a native-grid instance policy.** Resamples anisotropic
 voxels toward equal physical spacing to make spatial scales comparable
 for 3D models. The existing legacy direct-3D isotropization option
 remains outside the modular catalogue. Interpolation can smooth axial
@@ -796,7 +895,7 @@ grid and a return mapping for native masks.
 
 ### Spatial resampling
 
-**Prospective.** Changes spacing or grid for model
+**Awaiting a native-grid instance policy.** Changes spacing or grid for model
 compatibility, which can include non-isotropic zoom. Antialias when
 reducing intensity-image resolution. Integer labels need an explicit
 discrete geometry policy. Even nearest-neighbor downsampling can lose
@@ -862,12 +961,31 @@ preprocessing_args = [
 
 ## Notebook index
 
+From the repository root, activate an existing qlivecell environment
+with the StarDist and Cellpose extras and a compatible TensorFlow backend.
+Generate the synthetic input before opening the notebooks.
+
+```bash
+python examples/artifitial_data/generate_challenging_2D_agent_based_data.py
+```
+
+This creates `examples/artifitial_data/data/AGM_2Dexample_challenging`
+with aligned `ground_truth` and `overlap` images. Reuse an existing
+dataset at that path. The generator requires a fresh destination.
+Open a notebook from the repository root or `examples/preprocessing`,
+select the same qlivecell Python kernel and run the cells in order.
+A fresh kernel avoids carrying settings or model state between demonstrations.
+
 Each notebook defines its scene, units and editable model settings.
 For the same three image conditions it runs StarDist2D (`2D_versatile_fluo`)
 and Cellpose-SAM (`cpsam_v2`) through qlivecell. Use a kernel with the
 `stardist` and `cellpose` extras. StarDist loads the local model folder
 under `~/.keras/models/StarDist2D` by default. Adjust `star_models`
-if the checkpoint is cached elsewhere.
+if the checkpoint is cached elsewhere. Cellpose 4 reads the
+`cpsam_v2` checkpoint from its usual local cache at
+`~/.cellpose/models/cpsam_v2` unless its model directory is configured
+elsewhere. Verify the checkpoint name and inference device in the
+notebook output.
 
 The primary comparison uses a P3–P99.8 input map for StarDist and
 Cellpose's adaptive P1–P99 normalization. Each model uses its own
@@ -880,7 +998,7 @@ comparison. See each notebook for the model-specific results.
 | Notebook | Imaging condition and Cellpose observation |
 |---|---|
 | [StarDist percentile normalization](stardist_normalizer.ipynb) | Gain change with bright tail defects. The selected percentiles recovered clean-reference instances and improved detection against simulated labels. |
-| [Min-max normalization](minmax_normalizer.ipynb) | Positive affine scaling and extreme values on the original synthetic plane. The outliers compressed the central range. Cellpose masks stayed identical after min-max with its native normalization enabled. Matching geometric labels are unavailable for this plane. |
+| [Min-max normalization](minmax_normalizer.ipynb) | Positive affine scaling and extreme values on a challenging synthetic plane. Compare adaptive normalization with fixed reference anchors and use the aligned geometric labels. |
 | [Z-score normalization](zscore_normalizer.ipynb) | Affine gain and offset with a separate clipping control. The experiment compares standardized values and tests redundancy with Cellpose's own channel normalization. |
 | [Robust Z-score normalization](robust_zscore_normalizer.ipynb) | Sparse hot pixels. Median and MAD set a robust intensity scale. Cellpose results changed little with model normalization enabled. |
 | [Local percentile normalization](local_percentile_normalizer.ipynb) | Spatial gain and offset with read noise. Counts held steady. Clean-reference overlap improved while simulated-mask overlap declined. |
@@ -891,6 +1009,8 @@ comparison. See each notebook for the model-specific results.
 | [Intensity inversion](intensity_inversion.ipynb) | Reversed detector polarity. Explicit inversion recovered the native counts and the original segmentation. |
 | [Gaussian filtering](gaussian.ipynb) | Additive readout noise. Image error fell, while the illustrated setting recovered fewer cells relative to the original prediction and to ground truth. Conditional clean-reference mask IoU increased. |
 | [Median filtering](median.ipynb) | Salt-and-pepper defects. Median removed much of the defect signal and recovered more cells relative to both references. |
+| [Total variation](total_variation.ipynb) | Read noise with a known geometric reference. The comparison separates denoising, detection and matched-mask geometry. |
+| [Calibrated background subtraction](background_subtraction.ipynb) | Static, temporal and paired references with a known additive signal. Persistent foreground absorption is shown separately. |
 | [Anscombe transformation](anscombe_transform.ipynb) | Low-exposure Poisson counts. The variance stabilized near one at moderate rates. Clean-reference geometry improved while simulated-mask IoU decreased. |
 | [Rolling ball](rolling_ball.ipynb) | Diffuse additive background and saturation. The illustrated correction recovered few additional cells and left substantial detection errors. |
 | [Gaussian background](gaussian_background.ipynb) | Broad additive gradient. Cell count remained stable. Mask agreement with the clean prediction increased while mean overlap with matched simulated labels decreased. |

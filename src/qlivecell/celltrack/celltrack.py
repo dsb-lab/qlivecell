@@ -42,6 +42,7 @@ from .core.plot.plot_iters import plotRound
 from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z)
 from .core.segmentation.preprocessing import check_preprocessing_args
+from .core.segmentation.temporal_background import prepare_temporal_backgrounds
 from .core.segmentation.segmentation import (
     cell_segmentation3D, check_and_fill_concatenation3D_args,
     check_segmentation_args, fill_segmentation_args, resolve_concatenation_distance)
@@ -331,8 +332,11 @@ class cellSegTrack(object):
         self._preprocessing_args = check_preprocessing_args(
             preprocessing_args, voxel_size=self.calibration["voxel_size_um"],
             spatial_shape=(self.slices, *self.stack_dims), make_isotropic=self._seg_args["make_isotropic"][0],
-            total_times=self.total_times,
+            total_times=self.total_times, input_channels=self._seg_args["input_channels"], channel_count=channel_count,
         )
+
+        if rescale is not None and any(op.get("source_channels") is not None for op in self._preprocessing_args):
+            raise ValueError("Native-channel background subtraction requires TIFF counts without rescaling.")
 
         # Read the stacks
         self.hyperstack = read_split_times(
@@ -760,6 +764,11 @@ class cellSegTrack(object):
         first_channel = input_channels[0]
         contiguous = input_channels == list(range(first_channel, first_channel + len(input_channels)))
 
+        operations = self._preprocessing_args
+        if any(args.get("percentile") is not None for args in operations):
+            operations = prepare_temporal_backgrounds(operations, self.path_to_data,
+                                                      self._batch_args["axes"], self.image_files)
+
         concat_distance = None
         if not self.segment3D and self._conc3D_args["do_3Dconcatenation"]:
             concat_distance = resolve_concatenation_distance(
@@ -823,7 +832,7 @@ class cellSegTrack(object):
             outlines, masks, labels = cell_segmentation3D(
                 stack_seg, self._seg_args, seg_m_args, reference=reference,
                 analysis_channel=self.analysis_channel, channel_selection=channel_selection,
-                preprocessing_args=self._preprocessing_args, time_index=t,
+                preprocessing_args=operations, time_index=t,
             )
             del stack_seg, reference
 

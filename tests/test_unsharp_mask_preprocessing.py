@@ -34,7 +34,8 @@ def test_unsharp_mask_volume_uses_calibrated_axis_scales():
     expected = 2 * image - gaussian_filter(image, (.5, 0, 1., 2.))
     output = preprocess_image(image, ops)
     np.testing.assert_allclose(output, expected)
-    np.testing.assert_array_equal(output[:, 1], -4)
+    # Gaussian accumulation can round a constant channel.
+    np.testing.assert_allclose(output[:, 1], -4, rtol=np.finfo(np.float64).eps, atol=0)
     assert output[1, 0, 2, 3] < 0
 
 

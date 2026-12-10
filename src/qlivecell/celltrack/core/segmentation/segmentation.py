@@ -95,7 +95,8 @@ def cell_segmentation3D_from2D(
     cellpose = "cellpose" in segmentation_args["method"]
 
     slices = stack.shape[0]
-    planes = preprocess_planes(stack, channel_selection, preprocessing_args, time_index=time_index)
+    planes = preprocess_planes(stack, channel_selection, preprocessing_args, time_index=time_index,
+                               native_reference=reference)
     for z, plane in enumerate(planes):
         progressbar(z + 1, slices)
         signal = reference[z, analysis_channel]
@@ -182,7 +183,7 @@ def cell_segmentation3D(
     model = segmentation_args["model"]
     volume = check3Dmethod(method)
     if volume:
-        stack = preprocess_image(stack, preprocessing_args, time_index=time_index)
+        stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
     channel_count = stack.shape[1] if channel_selection is None else len(channel_selection)
     if not volume and any(args["method"] == "channel_combination" for args in preprocessing_args):
         # The streamed transform emits one channel per plane before model evaluation.

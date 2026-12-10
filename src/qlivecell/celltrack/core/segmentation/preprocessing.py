@@ -4,6 +4,7 @@ from numbers import Real
 import numpy as np
 
 from .anscombe import anscombe_transform
+from .background import background_subtraction, check_background_args
 from .channel_transforms import (
     channel_combination, check_channel_combination_args, check_spectral_unmixing_args, spectral_unmixing,
 )
@@ -28,13 +29,14 @@ from .photobleaching import check_photobleaching_args, photobleaching_correction
 from .rolling_ball import check_rolling_ball_args, rolling_ball
 from .robust_zscore import robust_zscore_normalizer
 from .stripes import check_stripe_args, stripe_removal
+from .total_variation import check_total_variation_args, total_variation
 from .unsharp_mask import check_unsharp_mask_args, unsharp_mask
 from .white_tophat import black_tophat, check_tophat_args, white_tophat
 from .zscore import _apply_zscore, _zscore_channel_stats, zscore_normalizer
 
 
 def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None), spatial_shape=None,
-                             make_isotropic=False, total_times=None):
+                             make_isotropic=False, total_times=None, input_channels=None, channel_count=None):
     """Resolve the ordered preprocessing settings before model inference.
 
     Parameters
@@ -50,8 +52,9 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         `anscombe_transform` accepts the same keys with plane scope.
         Filter parameters are validated by `check_gaussian_args`
         and `check_median_args`. Background subtraction settings are validated
-        by `check_rolling_ball_args`, `check_gaussian_background_args` and
-        `check_tophat_args`.
+        by `check_rolling_ball_args`, `check_gaussian_background_args`,
+        `check_tophat_args` and `check_background_args`. `check_total_variation_args`
+        validates the Chambolle solver settings.
         CLAHE and pointwise contrast settings are validated by
         `check_clahe_args`, `check_gamma_args`, `check_sigmoid_args`
         and `check_inversion_args`. Histogram references are validated
@@ -77,6 +80,10 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         Whether legacy Z resampling precedes preprocessing. Defaults to False.
     total_times : int or None, optional
         Number of dense source observations for a temporal calibration.
+    input_channels : sequence of int or None, optional
+        Native model input order for background target mapping.
+    channel_count : int or None, optional
+        Native channel count when known.
 
     Returns
     -------
@@ -106,8 +113,17 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
                 "difference_of_gaussians", "black_tophat", "anscombe_transform", "local_percentile_normalizer",
                 "multiplicative_illumination", "flat_field_correction", "depth_attenuation",
                 "photobleaching_correction", "stripe_removal", "channel_combination", "spectral_unmixing",
-                "deconvolution"):
+                "deconvolution", "background_subtraction", "total_variation"):
             raise ValueError("Each preprocessing operation must specify a supported method.")
+        if args["method"] == "background_subtraction":
+            if any(step["method"] in ("channel_combination", "spectral_unmixing") for step in operations):
+                raise ValueError("Subtract backgrounds from native targets before channel transforms.")
+            operations.append(check_background_args(args, spatial_shape, total_times, input_channels,
+                                                    channel_count, make_isotropic))
+            continue
+        if args["method"] == "total_variation":
+            operations.append(check_total_variation_args(args, make_isotropic))
+            continue
         if args["method"] == "clahe":
             operations.append(check_clahe_args(args))
             continue
@@ -253,7 +269,7 @@ def stardist_normalizer(image, scope, pmin, pmax, clip):
     return normalize(image, pmin, pmax, axis=axes, clip=clip)
 
 
-def preprocess_image(image, operations, *, time_index=None, _kernels=None):
+def preprocess_image(image, operations, *, time_index=None, z_index=None, native_reference=None, _kernels=None):
     """Run validated preprocessing operations on an already selected image.
 
     Parameters
@@ -264,7 +280,11 @@ def preprocess_image(image, operations, *, time_index=None, _kernels=None):
         Settings returned by `check_preprocessing_args`. Each step consumes
         the output of the preceding step, including repeated operations.
     time_index : int or None, optional
-        Dense source observation index required for photobleaching.
+        Dense source observation index for time-dependent corrections.
+    z_index : int or None, optional
+        Native index of a CYX plane for Z-dependent backgrounds.
+    native_reference : numpy.ndarray or None, optional
+        Aligned native channels for paired frame background subtraction.
     _kernels : dict or None, optional
         Temporary kernel and footprint workspace shared within an observation.
 
@@ -333,8 +353,13 @@ def preprocess_image(image, operations, *, time_index=None, _kernels=None):
             image = spectral_unmixing(image, args["inverse"])
         elif args["method"] == "deconvolution":
             image = deconvolution(image, args["scope"], args["psf"], args["num_iter"])
+        elif args["method"] == "total_variation":
+            image = total_variation(image, args["scope"], args["weight"], args["eps"], args["max_num_iter"])
         elif args["method"] == "gaussian":
             image = gaussian(image, args["scope"], args["sigma"], args["truncate"], args["mode"], args["cval"])
+        elif args["method"] == "background_subtraction":
+            image = background_subtraction(image, args, time_index=time_index, z_index=z_index,
+                                           native_reference=native_reference)
         elif args["method"] == "gaussian_background":
             image = gaussian_background(image, args["scope"], args["sigma"], args["truncate"],
                                         args["mode"], args["cval"], args["clip"])
@@ -357,7 +382,7 @@ def preprocess_image(image, operations, *, time_index=None, _kernels=None):
     return image
 
 
-def preprocess_planes(stack, channels, operations, *, time_index=None):
+def preprocess_planes(stack, channels, operations, *, time_index=None, native_reference=None):
     """Yield preprocessed CYX planes for independent 2D inference.
 
     Parameters
@@ -370,7 +395,9 @@ def preprocess_planes(stack, channels, operations, *, time_index=None):
     operations : sequence of dict
         Validated settings in execution order.
     time_index : int or None, optional
-        Dense source observation index required for photobleaching.
+        Dense source observation index for time-dependent corrections.
+    native_reference : numpy.ndarray or None, optional
+        Aligned ZCYX observation with the unprocessed native channels.
 
     Yields
     ------
@@ -408,7 +435,12 @@ def preprocess_planes(stack, channels, operations, *, time_index=None):
     process = preprocess_image
     if any(args["method"] in ("rolling_ball", "white_tophat", "black_tophat") for args in operations):
         process = partial(preprocess_image, _kernels={})
-    if any(args["method"] == "photobleaching_correction" for args in operations):
+    has_background = any(args["method"] == "background_subtraction" for args in operations)
+    paired_frame = any(args["method"] == "background_subtraction" and args.get("reference") == "frame"
+                       for args in operations)
+    if paired_frame and native_reference is None:
+        raise ValueError("Paired background subtraction requires a native reference.")
+    if has_background or any(args["method"] == "photobleaching_correction" for args in operations):
         process = partial(process, time_index=time_index)
 
     last_volume = -1
@@ -427,7 +459,10 @@ def preprocess_planes(stack, channels, operations, *, time_index=None):
             if channels is not None:
                 stack = stack[:, channels]
                 channels = None
-            stack = process(stack, operations[:end])
+            if paired_frame:
+                stack = process(stack, operations[:end], native_reference=native_reference)
+            else:
+                stack = process(stack, operations[:end])
         operations = operations[last_volume + 1:]
 
     if stream_normalization == "stardist_normalizer":
@@ -463,5 +498,10 @@ def preprocess_planes(stack, channels, operations, *, time_index=None):
                 output[i] = _apply_zscore(plane[i], stats[channel])
             plane = output
             del output
-        yield process(plane, operations)
+        if paired_frame:
+            yield process(plane, operations, z_index=z, native_reference=native_reference[z])
+        elif has_background:
+            yield process(plane, operations, z_index=z)
+        else:
+            yield process(plane, operations)
         del plane

@@ -72,7 +72,7 @@ cST = cellSegTrack(
     analysis_channel=0,  # Native intensity channel for center measurements
 )
 
-# cST.run()
+cST.run()
 cST.load()
 
 cST.plot()

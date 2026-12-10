@@ -162,7 +162,9 @@ you repeat an operation with different settings. The operations below
 are included in the base installation and work with StarDist and Cellpose.
 
 Preprocessing works on selected channels in their configured order,
-including repeated indices. It processes one time point at a time.
+including repeated indices. Application processes one time point at a
+time. Temporal background estimation runs once before segmentation
+and supplies the same estimate throughout the run.
 Specify `"plane"` to work independently on YX planes or `"volume"` to
 work across ZYX, according to the operation's supported scopes. These
 scopes are independent of whether inference is 2D or direct 3D.
@@ -171,6 +173,15 @@ images. Reopening and ordinary batch navigation reuse saved labels.
 
 Use [CLAHE](examples/preprocessing/README.md#clahe) for local contrast
 enhancement with explicit spatial tile sizes.
+
+Use [calibrated background subtraction](examples/preprocessing/README.md#calibrated-background-subtraction)
+to subtract explicit arrays, external NumPy maps or native-channel references
+with independent source and target selection. The same operation accepts a
+[temporal minimum or exact percentile](examples/preprocessing/README.md#temporal-background-subtraction).
+[Total variation](examples/preprocessing/README.md#total-variation) denoises
+individual planes or volumes with the Chambolle solver.
+The [notebook guide](examples/preprocessing/README.md#notebook-index) lists
+the data generation commands, checkpoints and execution prerequisites.
 
 #### Percentile normalization
 

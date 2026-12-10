@@ -17,6 +17,7 @@ from .celltrack.celltrack import (arboretum_napari, cellSegTrack, check_or_creat
                                   agentsim3D, agentsim2D, scale_cell_centers3D, scale_cell_centers2D, create_volume, create_sheet,
                                   fill_channels, compute_distance_xyz_jit, compute_distance_xy_jit, 
                                   compute_dists_jit)
+from .celltrack.core.segmentation.temporal_background import estimate_temporal_background
 from .config import PROGRESS
 from .cytodonut.cytodonut import ERKKTR, load_donuts, plot_donuts
 from .embseg.embseg import EmbryoSegmentation, load_ES, save_ES
