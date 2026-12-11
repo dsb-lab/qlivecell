@@ -9,7 +9,10 @@ from qlivecell.celltrack.core.segmentation.segmentation import (
     check_and_fill_concatenation3D_args,
     resolve_concatenation_distance,
 )
-from qlivecell.celltrack.core.segmentation.segmentation_tools import concatenate_to_3D
+from qlivecell.celltrack.core.segmentation.segmentation_tools import (
+    concatenate_to_3D,
+    separate_concatenated_cells,
+)
 
 
 @pytest.mark.parametrize("slices", [1, 2])
@@ -134,3 +137,48 @@ def test_reassigned_label_is_reserved_across_an_empty_plane():
     points = [[(10, 10)], [(7, 10), (9, 10)], [], [(22, 10)]]
     assert concatenate(points, (None, None, None), distance_th=4.,
                        distance_th_units="px") == [[0], [1, 0], [], [2]]
+
+
+def test_valley_without_two_strict_peaks_keeps_native_sections():
+    intensities = np.array([4, 4, 1, 4, 4], dtype=np.uint16)
+    stack = np.broadcast_to(intensities[:, None, None], (5, 6, 8))
+    masks = [[np.array([[2, 2]], dtype=np.uint16)] for z in range(len(stack))]
+    outlines = [plane.copy() for plane in masks]
+    labels = concatenate_to_3D(
+        stack, outlines, masks, check_and_fill_concatenation3D_args({}), 4., (1., 1.)
+    )
+    assert labels == [[0]] * 5
+    for plane in masks:
+        np.testing.assert_array_equal(plane, [[[2, 2]]])
+
+
+@pytest.mark.parametrize("intensities,near,barriers", [
+    ([4, 1, 4, 4], 4, []),
+    ([4, 4, 1, 4], 4, []),
+    ([4, 1, 4], 4, [1]),
+    ([4, 3, 4], 4, []),
+    ([10, 7, 10], 4, [1]),
+    ([4, 1, 5, 0, 2, 2], 1, [1]),
+])
+def test_valley_separation_preserves_retained_sections(intensities, near, barriers):
+    profile = np.array(intensities, dtype=np.uint16)
+    stack = np.broadcast_to(profile[:, None, None], (len(profile), 6, 8))
+    mask = np.array([[2, 2]], dtype=np.uint16)
+    labels = [[0] for z in range(len(profile))]
+    masks = [[mask.copy()] for z in range(len(profile))]
+    outlines = [[mask.copy()] for z in range(len(profile))]
+    args = check_and_fill_concatenation3D_args({
+        "near_th_cellbarriers": near,
+        "overlap_gradient_th": .3,
+    })
+
+    separate_concatenated_cells(stack, labels, outlines, masks, args)
+
+    assert [z for z, plane in enumerate(labels) if not plane] == barriers
+    for z, plane in enumerate(labels):
+        if z in barriers:
+            assert masks[z] == outlines[z] == []
+        else:
+            assert plane == [0]
+            np.testing.assert_array_equal(masks[z], [mask])
+            np.testing.assert_array_equal(outlines[z], [mask])

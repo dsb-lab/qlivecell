@@ -189,8 +189,15 @@ def detect_cell_barriers(
 
         Zlevel_cbs_to_pop = []
         for i, Zlevel_cb in enumerate(cellbarriers[-1]):
-            closest_peak_right_idx = datapeaks_idx[datapeaks_idx > Zlevel_cb].min()
-            closest_peak_left_idx = datapeaks_idx[datapeaks_idx < Zlevel_cb].max()
+            peaks_right = datapeaks_idx[datapeaks_idx > Zlevel_cb]
+            peaks_left = datapeaks_idx[datapeaks_idx < Zlevel_cb]
+
+            if len(peaks_left) == 0 or len(peaks_right) == 0:
+                Zlevel_cbs_to_pop.append(i)
+                continue
+
+            closest_peak_right_idx = peaks_right.min()
+            closest_peak_left_idx = peaks_left.max()
             inten_peak1 = intensity[closest_peak_left_idx]
             inten_peak2 = intensity[closest_peak_right_idx]
             inten_peak = np.minimum(inten_peak1, inten_peak2)
