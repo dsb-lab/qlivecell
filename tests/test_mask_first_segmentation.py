@@ -339,3 +339,45 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
             assert get_cell_PACP(actions, SimpleNamespace(xdata=x, ydata=y)) == (None, None)
     finally:
         plt.close(actions.fig)
+
+
+def test_concatenated_nonconsecutive_labels_track_and_reopen(tmp_path):
+    raster = np.zeros((3, 3, 20, 32), dtype=np.uint16)
+    raster[:, :, 3:8, 3:7] = 1
+    raster[:, 0, 9:11, 12:14] = 2
+    raster[:, :, 13:18, 22:26] = 3
+    images = np.full_like(raster, 500)
+    model = Mock()
+    model.eval.side_effect = [(plane, {}) for frame in raster for plane in frame]
+    tracker = make_tracker(
+        tmp_path, images, "cellpose2D", model,
+        tracking_args={"method": "hungarian", "distance_units": "px", "z_th_units": "planes"},
+        concatenation3D_args={"distance_th": 3., "distance_th_units": "px", "min_cell_planes": 3},
+    )
+    expected = raster.copy()
+    expected[expected == 2] = 0
+
+    tracker.cell_segmentation()
+    np.testing.assert_array_equal(read_split_times(tracker.path_to_save, range(3), extension=".npy"), expected)
+
+    tracker.cell_tracking()
+    np.testing.assert_array_equal(read_split_times(tracker.path_to_save, range(3), extension=".npy"), expected)
+
+    tracker.load()
+    # Loading uses the existing display-label compaction. Segmentation and
+    # tracking above keep their original, nonconsecutive raster labels.
+    expected[expected == 3] = 2
+    assert [cell.label for cell in tracker.jitcells] == [0, 1]
+    np.testing.assert_array_equal(read_split_times(tracker.path_to_save, range(3), extension=".npy"), expected)
+    for cell in tracker.jitcells:
+        assert list(cell.times) == [0, 1, 2]
+        for tid, t in enumerate(cell.times):
+            for zid, z in enumerate(cell.zs[tid]):
+                mask = np.argwhere(expected[t, z] == cell.label + 1)[:, ::-1]
+                np.testing.assert_array_equal(cell.masks[tid][zid], mask)
+
+    tracker.plot(block_plot=False)
+    try:
+        np.testing.assert_array_equal(tracker._masks_stack[0, 0, :, :, 3] > 0, expected[0, 0] > 0)
+    finally:
+        plt.close(tracker.PACP.fig)

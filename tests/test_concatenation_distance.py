@@ -182,3 +182,55 @@ def test_valley_separation_preserves_retained_sections(intensities, near, barrie
             assert plane == [0]
             np.testing.assert_array_equal(masks[z], [mask])
             np.testing.assert_array_equal(outlines[z], [mask])
+
+
+def test_minimum_planes_retains_final_associations():
+    points = [[15, 19], [16, 17, 22], [18, 22], [13], [10]]
+    stack = np.ones((5, 6, 30), dtype=np.uint16)
+    masks = [[np.array([[x, 2]], dtype=np.uint16) for x in plane] for plane in points]
+    outlines = [plane.copy() for plane in masks]
+    args = check_and_fill_concatenation3D_args({"min_cell_planes": 3, "z_neighborhood": 0})
+
+    labels = concatenate_to_3D(stack, outlines, masks, args, 7., (1., 1.))
+
+    assert labels == [[1], [2, 1], [2, 1], [2], [2]]
+    for z, xs in enumerate([[19], [17, 22], [18, 22], [13], [10]]):
+        expected = np.array([[[x, 2]] for x in xs], dtype=np.uint16)
+        np.testing.assert_array_equal(masks[z], expected)
+        np.testing.assert_array_equal(outlines[z], expected)
+
+
+@pytest.mark.parametrize("minimum,expected", [
+    (0, [[], [0], [], [1], [1], [1]]),
+    (1, [[], [0], [], [1], [1], [1]]),
+    (2, [[], [], [], [1], [1], [1]]),
+    (3, [[], [], [], [1], [1], [1]]),
+    (4, [[], [], [], [], [], []]),
+])
+def test_minimum_planes_with_empty_planes(minimum, expected):
+    points = [[], [(10, 10)], [], [(10, 10)], [(10, 10)], [(10, 10)]]
+    assert concatenate(points, (None, None, None), distance_th=4.,
+                       distance_th_units="px", min_cell_planes=minimum) == expected
+
+
+@pytest.mark.parametrize("minimum,expected", [
+    (2, [[0], [0], [], [1], [1]]),
+    (3, [[], [], [], [], []]),
+])
+def test_minimum_planes_after_barrier_removal(minimum, expected):
+    intensities = np.array([100, 80, 10, 80, 100], dtype=np.uint16)
+    stack = np.broadcast_to(intensities[:, None, None], (5, 6, 8))
+    mask = np.array([[2, 3]], dtype=np.uint16)
+    masks = [[mask.copy()] for z in range(len(stack))]
+    outlines = [[mask.copy()] for z in range(len(stack))]
+    args = check_and_fill_concatenation3D_args({"min_cell_planes": minimum})
+
+    labels = concatenate_to_3D(stack, outlines, masks, args, 4., (1., 1.))
+
+    assert labels == expected
+    for z, plane in enumerate(labels):
+        if plane:
+            np.testing.assert_array_equal(masks[z], [mask])
+            np.testing.assert_array_equal(outlines[z], [mask])
+        else:
+            assert masks[z] == outlines[z] == []

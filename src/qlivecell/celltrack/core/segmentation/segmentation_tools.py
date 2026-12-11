@@ -423,14 +423,6 @@ def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_
     printclear()
     printfancy("short cell removal completed")
     printclear()
-    printfancy("computing attributes...")
-    printclear()
-    printfancy("attributes computed")
-    printclear()
-
-    labels = assign_labels(
-        stack, Outlines, Masks, distance_th, lateral_scale
-    )
 
     return labels
 
