@@ -122,3 +122,15 @@ def test_physical_concatenation_resolves_calibration_before_inference(tmp_path):
     tracker.cell_segmentation()
     # Four native pixels along X correspond to .8 µm, within the default 3 µm.
     np.testing.assert_array_equal(np.load(results / "0.npy"), labels)
+
+
+def test_reassigned_label_is_reserved_for_later_sections():
+    points = [[(10, 10)], [(7, 10), (9, 10), (22, 10)]]
+    assert concatenate(points, (None, None, None), distance_th=4.,
+                       distance_th_units="px") == [[0], [1, 0, 2]]
+
+
+def test_reassigned_label_is_reserved_across_an_empty_plane():
+    points = [[(10, 10)], [(7, 10), (9, 10)], [], [(22, 10)]]
+    assert concatenate(points, (None, None, None), distance_th=4.,
+                       distance_th_units="px") == [[0], [1, 0], [], [2]]

@@ -335,63 +335,38 @@ def assign_labels(stack, Outlines, Masks, distance_th, lateral_scale):
     distances_idx, distances_val = compute_distances_with_pre_post_z(
         stack, Outlines, Masks, distance_th, lateral_scale
     )
+
     slices = stack.shape[0]
     labels = []
-    last_label = None
-    used_labels = []
+    last_label = -1
+
     for z in range(slices):
         labels.append([])
-        current_labels = []
-        current_labels_cell = []
-        for cell, outline in enumerate(Outlines[z]):
-            # If this is the first plane, start filling
-            if z == 0:
-                if last_label == None:
-                    label = 0
-                else:
-                    label = last_label + 1
 
-            # Otherwise do the magic
-            elif z > 0:
-                if last_label == None:
-                    label = 0
-                else:
-                    if len(distances_val[z][cell][0]) == 0:
-                        label = last_label + 1
+        for cell in range(len(Outlines[z])):
+            previous_distances = distances_val[z][cell][0]
+
+            if len(previous_distances) == 0:
+                last_label += 1
+                label = last_label
+
+            else:
+                closest = np.argmin(previous_distances)
+                previous_cell = distances_idx[z][cell][0][closest]
+                label = labels[z - 1][previous_cell]
+
+                if label in labels[z]:
+                    other = labels[z].index(label)
+                    last_label += 1
+
+                    # Keep the closer section on the inherited label
+                    if previous_distances[closest] < min(distances_val[z][other][0]):
+                        labels[z][other] = last_label
                     else:
-                        idx_closest_cell = distances_idx[z][cell][0][
-                            np.argmin(distances_val[z][cell][0])
-                        ]
-                        label = labels[z - 1][idx_closest_cell]
-                        if label in current_labels:
-                            curr_dist = np.min(distances_val[z][cell][0])
-                            idx_other = np.where(np.array(current_labels) == label)[0][
-                                0
-                            ]
-                            close_cells = True
+                        label = last_label
 
-                            if len(distances_val[z][idx_other]) == 0:
-                                close_cells = False
-                            else:
-                                if len(distances_val[z][idx_other][0]) == 0:
-                                    close_cells = False
-
-                            if close_cells:
-                                other_dist = np.min(distances_val[z][idx_other][0])
-                                if curr_dist < other_dist:
-                                    current_labels[idx_other] = last_label + 1
-                                    labels[z][idx_other] = last_label + 1
-                                else:
-                                    label = last_label + 1
-                            else:
-                                current_labels[idx_other] = last_label + 1
-                                labels[z][idx_other] = last_label + 1
-
-            used_labels.append(label)
-            current_labels.append(label)
-            current_labels_cell.append(cell)
-            last_label = np.max(used_labels)
             labels[z].append(label)
+
     return labels
 
 def assign_labels_direct(Outlines):
