@@ -47,10 +47,8 @@ def test_total_variation_rejects_bad_solver_settings(change):
         check_preprocessing_args([dict(settings, **change)])
 
 
-def test_total_variation_rejects_invalid_counts_and_legacy_z():
+def test_total_variation_rejects_invalid_counts():
     settings = dict(method="total_variation", scope="volume", weight=1.)
-    with pytest.raises(ValueError, match="make_isotropic"):
-        check_preprocessing_args([settings], make_isotropic=True)
     ops = check_preprocessing_args([dict(settings, scope="plane")])
     with pytest.raises(ValueError, match="finite"):
         preprocess_image(np.full((1, 3, 5), np.inf), ops)

@@ -27,7 +27,6 @@ def test_spatial_resolution_preserves_extent_with_explicit_rounding():
     ([dict(method="isotropization", scope="plane", target_spacing_um=.2)], {}, "known native spacing"),
     ([dict(method="isotropization", scope="volume", target_spacing_um=1.)], {"segment3D": False}, "direct 3D"),
     ([dict(method="spatial_resampling", scope="volume", scale=(.1, 1., 1.))], {}, "leave multiple Z"),
-    ([dict(method="spatial_resampling", scope="plane", scale=2)], {"make_isotropic": True}, "legacy"),
     ([dict(method="spatial_resampling", scope="plane", scale=(1, 2, 3))], {}, "YX"),
     ([dict(method="spatial_resampling", scope="plane", scale=np.array(2))], {}, "finite positive"),
     ([dict(method="spatial_resampling", scope="plane", scale=2, target_spacing_um=1)], {}, "exactly one"),

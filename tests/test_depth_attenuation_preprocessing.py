@@ -30,8 +30,6 @@ def test_attenuation_rejects_mismatched_and_low_transmission_profiles():
         check_preprocessing_args([dict(settings, min_transmission=.3)])
     with pytest.raises(ValueError, match="one entry"):
         check_preprocessing_args([settings], spatial_shape=(4, 2, 5))
-    with pytest.raises(ValueError, match="native Z"):
-        check_preprocessing_args([settings], make_isotropic=True)
     ops = check_preprocessing_args([settings])
     with pytest.raises(ValueError, match="ZC dimensions"):
         preprocess_image(np.ones((3, 2, 2, 5)), ops)

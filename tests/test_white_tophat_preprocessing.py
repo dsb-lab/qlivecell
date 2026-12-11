@@ -67,16 +67,14 @@ def test_bad_settings(options, match):
         check_preprocessing_args([settings(**options)])
 
 
-def test_centre_only_and_legacy_z():
+def test_centre_only_support():
     options = settings(scope="volume", radius=(2, .5, 0))
     with pytest.raises(ValueError, match="neighbour"):
         check_preprocessing_args([options], spatial_shape=(1, 8, 11))
     ops = check_preprocessing_args([options])
     with pytest.raises(ValueError, match="neighbour"):
         preprocess_image(np.zeros((1, 1, 8, 11)), ops)
-    with pytest.raises(ValueError, match="along Z"):
-        check_preprocessing_args([options], make_isotropic=True)
-    ops = check_preprocessing_args([settings(scope="volume", radius=(.5, 1, 0))], make_isotropic=True)
+    ops = check_preprocessing_args([settings(scope="volume", radius=(.5, 1, 0))])
     assert _white_tophat_footprint(ops[0]["radius"], (2, 8, 11)).shape == (1, 3, 1)
 
 

@@ -37,7 +37,7 @@ from .zscore import _apply_zscore, _zscore_channel_stats, zscore_normalizer
 
 
 def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None), spatial_shape=None,
-                             make_isotropic=False, total_times=None, input_channels=None, channel_count=None,
+                             total_times=None, input_channels=None, channel_count=None,
                              segment3D=None):
     """Resolve the ordered preprocessing settings before model inference.
 
@@ -78,8 +78,6 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
     spatial_shape : tuple of int or None, optional
         Observation dimensions in ZYX order. When known, these dimensions
         allow singleton axes to be excluded from spatial filtering.
-    make_isotropic : bool, optional
-        Whether legacy Z resampling precedes preprocessing. Defaults to False.
     total_times : int or None, optional
         Number of dense source observations for a temporal calibration.
     input_channels : sequence of int or None, optional
@@ -113,8 +111,6 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         if isinstance(args, dict) and args.get("method") in SPATIAL_METHODS:
             if index != len(preprocessing_args) - 1:
                 raise ValueError("A single spatial preprocessing operation must be last.")
-            if make_isotropic:
-                raise ValueError("Spatial preprocessing cannot be combined with legacy make_isotropic.")
             operations.append(check_spatial_resampling_args(args, voxel_size, spatial_shape, segment3D))
             continue
         if not isinstance(args, dict) or args.get("method") not in (
@@ -131,10 +127,10 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
             if any(step["method"] in ("channel_combination", "spectral_unmixing") for step in operations):
                 raise ValueError("Subtract backgrounds from native targets before channel transforms.")
             operations.append(check_background_args(args, spatial_shape, total_times, input_channels,
-                                                    channel_count, make_isotropic))
+                                                    channel_count))
             continue
         if args["method"] == "total_variation":
-            operations.append(check_total_variation_args(args, make_isotropic))
+            operations.append(check_total_variation_args(args))
             continue
         if args["method"] == "clahe":
             operations.append(check_clahe_args(args))
@@ -152,22 +148,22 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
             operations.append(check_histogram_matching_args(args))
             continue
         if args["method"] == "unsharp_mask":
-            operations.append(check_unsharp_mask_args(args, voxel_size, spatial_shape, make_isotropic))
+            operations.append(check_unsharp_mask_args(args, voxel_size, spatial_shape))
             continue
         if args["method"] == "difference_of_gaussians":
-            operations.append(check_difference_of_gaussians_args(args, voxel_size, spatial_shape, make_isotropic))
+            operations.append(check_difference_of_gaussians_args(args, voxel_size, spatial_shape))
             continue
         if args["method"] == "local_percentile_normalizer":
             operations.append(check_local_percentile_args(args))
             continue
         if args["method"] == "multiplicative_illumination":
-            operations.append(check_illumination_args(args, spatial_shape, make_isotropic))
+            operations.append(check_illumination_args(args, spatial_shape))
             continue
         if args["method"] == "flat_field_correction":
-            operations.append(check_flat_field_args(args, spatial_shape, make_isotropic))
+            operations.append(check_flat_field_args(args, spatial_shape))
             continue
         if args["method"] == "depth_attenuation":
-            operations.append(check_depth_attenuation_args(args, spatial_shape, make_isotropic))
+            operations.append(check_depth_attenuation_args(args, spatial_shape))
             continue
         if args["method"] == "photobleaching_correction":
             operations.append(check_photobleaching_args(args, total_times))
@@ -182,27 +178,27 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
             operations.append(check_spectral_unmixing_args(args))
             continue
         if args["method"] == "deconvolution":
-            operations.append(check_deconvolution_args(args, spatial_shape, make_isotropic))
+            operations.append(check_deconvolution_args(args, spatial_shape))
             continue
         if args["method"] == "gaussian":
-            operation = check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic)
+            operation = check_gaussian_args(args, voxel_size, spatial_shape)
             # An identity volume step would otherwise force materialization in 2D.
             if any(operation["sigma"]):
                 operations.append(operation)
             continue
         if args["method"] == "median":
-            operation = check_median_args(args, voxel_size, spatial_shape, make_isotropic)
+            operation = check_median_args(args, voxel_size, spatial_shape)
             if any(operation["radius"]):
                 operations.append(operation)
             continue
         if args["method"] == "rolling_ball":
-            operations.append(check_rolling_ball_args(args, voxel_size, spatial_shape, make_isotropic))
+            operations.append(check_rolling_ball_args(args, voxel_size, spatial_shape))
             continue
         if args["method"] == "gaussian_background":
-            operations.append(check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotropic))
+            operations.append(check_gaussian_background_args(args, voxel_size, spatial_shape))
             continue
         if args["method"] in ("white_tophat", "black_tophat"):
-            operations.append(check_tophat_args(args, voxel_size, spatial_shape, make_isotropic))
+            operations.append(check_tophat_args(args, voxel_size, spatial_shape))
             continue
         if args["method"] in ("minmax_normalizer", "zscore_normalizer", "robust_zscore_normalizer",
                               "anscombe_transform"):

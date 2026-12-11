@@ -6,7 +6,7 @@ import numpy as np
 from scipy.ndimage import median_filter
 
 
-def check_median_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_median_args(args, voxel_size, spatial_shape):
     """Resolve a centred rectangular median neighbourhood in sample units.
 
     Parameters
@@ -26,9 +26,6 @@ def check_median_args(args, voxel_size, spatial_shape, make_isotropic):
     spatial_shape : tuple of int or None
         ZYX shape of the observation if known. Known singleton axes
         are left unfiltered and require no calibration.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing. Only
-        lateral radii are supported on that resampled grid.
 
     Returns
     -------
@@ -42,8 +39,7 @@ def check_median_args(args, voxel_size, spatial_shape, make_isotropic):
     ------
     ValueError
         If settings are unknown or invalid, a relevant physical axis
-        lacks calibration, or a Z radius is requested on a non-singleton
-        axis with legacy isotropization.
+        lacks calibration.
     """
     unknown = args.keys() - {"method", "radius", "radius_units", "scope", "mode", "cval"}
     if unknown:
@@ -82,8 +78,6 @@ def check_median_args(args, voxel_size, spatial_shape, make_isotropic):
             raise ValueError("median radius in px must use whole samples.")
         if size == 1 or value == 0:
             native_radius.append(0)
-        elif axis == "Z" and make_isotropic:
-            raise ValueError("Median filtering along Z cannot be combined with make_isotropic.")
         elif units == "px":
             native_radius.append(int(value))
         else:

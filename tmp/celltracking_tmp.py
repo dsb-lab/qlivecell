@@ -457,39 +457,9 @@
 #             elif "cellpose" in self._seg_args["method"]:
 #                 pre_stack_seg = self.STACKS[t]
 
-#             # If not 3D, don't isotropize
-
-#             if self._seg_args["make_isotropic"][0]:
-#                 iso_frac = self._seg_args["make_isotropic"][1]
-#                 zres = self._zresolution
-#                 xyres = self._xyresolution
-#                 if len(pre_stack_seg.shape) == 4:
-#                     stack_seg, ori_idxs = isotropize_stackRGB(
-#                         pre_stack_seg,
-#                         zres,
-#                         xyres,
-#                         isotropic_fraction=iso_frac,
-#                         return_original_idxs=True,
-#                     )
-
-#                 elif len(pre_stack_seg.shape) == 3:
-#                     stack_seg, ori_idxs = isotropize_stack(
-#                         pre_stack_seg,
-#                         zres,
-#                         xyres,
-#                         isotropic_fraction=iso_frac,
-#                         return_original_idxs=True,
-#                     )
-#             else:
-#                 stack_seg = pre_stack_seg
-
 #             outlines, masks, labels = cell_segmentation3D(
-#                 stack_seg, self._seg_args, self._seg_method_args
+#                 pre_stack_seg, self._seg_args, self._seg_method_args
 #             )
-#             if self._seg_args["make_isotropic"][0]:
-#                 outlines = [outlines[i] for i in ori_idxs]
-#                 masks = [masks[i] for i in ori_idxs]
-#                 labels = [labels[i] for i in ori_idxs]
 
 #             if not self.segment3D:
 #                 stack = self._stacks[t]

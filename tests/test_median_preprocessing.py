@@ -152,15 +152,6 @@ def test_invalid_median_configuration(settings, error):
         check_preprocessing_args([options])
 
 
-def test_median_legacy_isotropization_limits_z():
-    options = dict(method="median", scope="volume", radius=0.25)
-    voxel_size = (1.5, 0.2, 0.2)
-    with pytest.raises(ValueError, match="along Z cannot be combined with make_isotropic"):
-        check_preprocessing_args([options], voxel_size=voxel_size, spatial_shape=(3, 7, 7), make_isotropic=True)
-    options["radius"] = (0, 0.25, 0.25)
-    assert check_preprocessing_args([options], voxel_size=voxel_size, make_isotropic=True)[0]["radius"] == (0, 1, 1)
-
-
 @pytest.mark.parametrize("sequence", [
     ("plane", "gaussian"), ("gaussian", "plane"),
     ("plane", "normalize"), ("normalize", "plane"),

@@ -6,7 +6,7 @@ import numpy as np
 from .gaussian_background import check_gaussian_background_args, gaussian_background
 
 
-def check_unsharp_mask_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_unsharp_mask_args(args, voxel_size, spatial_shape):
     """Resolve unsharp masking's Gaussian blur and nonnegative strength.
 
     Parameters
@@ -18,8 +18,6 @@ def check_unsharp_mask_args(args, voxel_size, spatial_shape, make_isotropic):
         Voxel sizes in micrometres in ZYX order.
     spatial_shape : tuple of int or None
         Native ZYX observation shape when known.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -37,7 +35,7 @@ def check_unsharp_mask_args(args, voxel_size, spatial_shape, make_isotropic):
         raise ValueError("unsharp_mask preserves signed intensities and does not accept clip.")
     if not isinstance(amount, Real) or isinstance(amount, bool) or not isfinite(amount) or amount < 0:
         raise ValueError("unsharp_mask amount must be finite and nonnegative.")
-    operation = check_gaussian_background_args(blur, voxel_size, spatial_shape, make_isotropic)
+    operation = check_gaussian_background_args(blur, voxel_size, spatial_shape)
     operation.pop("clip")
     operation.update(method="unsharp_mask", amount=float(amount))
     return operation

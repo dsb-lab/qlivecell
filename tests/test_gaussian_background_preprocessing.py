@@ -101,10 +101,8 @@ def test_shape_before_inference_and_existing_filter_identities():
     stack = np.ones((3, 2, 1, 7), dtype=np.uint16)
     with pytest.raises(ValueError, match="effective Gaussian smoothing"):
         next(preprocess_planes(stack, None, ops))
-    with pytest.raises(ValueError, match="cannot be combined with make_isotropic"):
-        check_preprocessing_args([settings(scope="volume")], make_isotropic=True)
     opts = settings(scope="volume", sigma=(0, 0, .125))
-    resolved = check_preprocessing_args([opts], make_isotropic=True)
+    resolved = check_preprocessing_args([opts])
     stack[0, 0, 0, 3] = 2
     actual = preprocess_image(stack, resolved)
     expected = reference_channel(stack[:, 0], (0, 0, .125))

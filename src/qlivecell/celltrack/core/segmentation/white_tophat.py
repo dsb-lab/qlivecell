@@ -9,7 +9,7 @@ from scipy.ndimage import grey_closing, grey_opening
 _NEIGHBOUR_ERROR = "The requested top-hat radius does not include neighbouring spatial samples."
 
 
-def check_tophat_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_tophat_args(args, voxel_size, spatial_shape):
     """Resolve spatial semi-axes and boundary settings for either top-hat.
 
     Parameters
@@ -27,8 +27,6 @@ def check_tophat_args(args, voxel_size, spatial_shape, make_isotropic):
         radius requires spacing on each relevant axis.
     spatial_shape : tuple of int or None
         Native ZYX shape, if known. Known singleton axes are inactive.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -40,8 +38,7 @@ def check_tophat_args(args, voxel_size, spatial_shape, make_isotropic):
     ------
     ValueError
         If settings are invalid, a relevant axis lacks calibration,
-        Z filtering would use the legacy isotropized grid, or the
-        footprint contains only its centre.
+        or the footprint contains only its centre.
     """
     method = args["method"]
     unknown = args.keys() - {"method", "radius", "radius_units", "scope", "mode", "cval"}
@@ -79,8 +76,6 @@ def check_tophat_args(args, voxel_size, spatial_shape, make_isotropic):
         if size == 1 or value == 0:
             native_radius.append(Fraction(0))
             continue
-        if axis == "Z" and make_isotropic and (units == "um" or value >= 1):
-            raise ValueError(f"{method} along Z cannot be combined with make_isotropic.")
         radius_samples = Fraction(str(value))
         if units == "um":
             if spacing is None:

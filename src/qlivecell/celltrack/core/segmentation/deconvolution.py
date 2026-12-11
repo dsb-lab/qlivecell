@@ -6,7 +6,7 @@ from skimage.restoration import richardson_lucy
 from .illumination import _check_counts
 
 
-def check_deconvolution_args(args, spatial_shape, make_isotropic):
+def check_deconvolution_args(args, spatial_shape):
     """Validate and normalize a supplied native-grid point-spread function.
 
     Parameters
@@ -15,8 +15,6 @@ def check_deconvolution_args(args, spatial_shape, make_isotropic):
         Unresolved settings using `deconvolution` parameters.
     spatial_shape : tuple of int or None
         Expected native ZYX shape, if known.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -34,8 +32,6 @@ def check_deconvolution_args(args, spatial_shape, make_isotropic):
     scope = args.get("scope")
     if scope not in ("plane", "volume"):
         raise ValueError("deconvolution requires scope='plane' or scope='volume'.")
-    if scope == "volume" and make_isotropic:
-        raise ValueError("Volume deconvolution requires a PSF on the native Z sampling grid.")
     ndim = 2 if scope == "plane" else 3
     psf = args.get("psf")
     if (not isinstance(psf, np.ndarray) or psf.ndim != ndim or any(size % 2 == 0 for size in psf.shape)

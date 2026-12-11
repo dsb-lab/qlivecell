@@ -3,7 +3,7 @@ import numpy as np
 from .gaussian import check_gaussian_args, gaussian
 
 
-def check_difference_of_gaussians_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_difference_of_gaussians_args(args, voxel_size, spatial_shape):
     """Resolve two ordered Gaussian scales on the same spatial axes.
 
     Parameters
@@ -15,8 +15,6 @@ def check_difference_of_gaussians_args(args, voxel_size, spatial_shape, make_iso
         Voxel sizes in micrometres in ZYX order.
     spatial_shape : tuple of int or None
         Observation ZYX dimensions when known.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -33,8 +31,8 @@ def check_difference_of_gaussians_args(args, voxel_size, spatial_shape, make_iso
     high = blur.pop("high_sigma", None)
     if "sigma" in blur:
         raise ValueError("difference_of_gaussians requires low_sigma and high_sigma instead of sigma.")
-    operation = check_gaussian_args(dict(blur, sigma=low), voxel_size, spatial_shape, make_isotropic)
-    high = check_gaussian_args(dict(blur, sigma=high), voxel_size, spatial_shape, make_isotropic)["sigma"]
+    operation = check_gaussian_args(dict(blur, sigma=low), voxel_size, spatial_shape)
+    high = check_gaussian_args(dict(blur, sigma=high), voxel_size, spatial_shape)["sigma"]
     low = operation.pop("sigma")
     if low == high or any(a > b for a, b in zip(low, high)):
         raise ValueError("difference_of_gaussians requires low_sigma <= high_sigma, with at least one smaller axis.")

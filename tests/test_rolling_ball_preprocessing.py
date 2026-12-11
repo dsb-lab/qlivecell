@@ -64,16 +64,14 @@ def test_rolling_ball_rejects_bad_settings(options, error):
 def test_inactive_axes_avoid_calibration_when_a_lateral_axis_is_active():
     values = np.array([10, 40, 15, 20, 45], dtype=np.uint16)
     stack = np.stack((values, 2*values), axis=0)[None, :, :, None]
-    kwargs = dict(voxel_size=(None, .3, None), spatial_shape=(1, 5, 1), make_isotropic=True)
+    kwargs = dict(voxel_size=(None, .3, None), spatial_shape=(1, 5, 1))
     ops = check_preprocessing_args([settings(scope="volume", radius=.45, radius_units="um")], **kwargs)
     assert ops[0]["radius"] == (0, 1.5, 0)
     kernel = 8*np.sqrt(1 - (np.arange(-1, 2)/1.5)**2)
     expected = np.stack([reference(values, kernel), reference(2*values, kernel)])[None, :, :, None]
     np.testing.assert_array_equal(preprocess_image(stack, ops), expected)
     np.testing.assert_array_equal(list(preprocess_planes(stack, [1, 0, 1], ops)), expected[:, [1, 0, 1]])
-    with pytest.raises(ValueError, match="make_isotropic"):
-        check_preprocessing_args([settings(scope="volume")], make_isotropic=True)
-    ops = check_preprocessing_args([settings(scope="volume", radius=(.5, 2, 2))], make_isotropic=True)
+    ops = check_preprocessing_args([settings(scope="volume", radius=(.5, 2, 2))])
     assert ops[0]["radius"] == (.5, 2, 2)
 
 

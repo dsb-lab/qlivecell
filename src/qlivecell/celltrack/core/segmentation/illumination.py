@@ -3,7 +3,7 @@ from numbers import Real
 import numpy as np
 
 
-def check_illumination_args(args, spatial_shape, make_isotropic):
+def check_illumination_args(args, spatial_shape):
     """Validate an explicit multiplicative illumination field.
 
     Parameters
@@ -13,8 +13,6 @@ def check_illumination_args(args, spatial_shape, make_isotropic):
     spatial_shape : tuple of int or None
         Known native ZYX shape. The channel count is checked against
         the prepared image when the operation runs.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -30,7 +28,7 @@ def check_illumination_args(args, spatial_shape, make_isotropic):
     if unknown:
         raise ValueError(f"Unknown multiplicative_illumination arguments: {unknown!r}.")
     scope = args.get("scope")
-    gain = _check_calibration_array(args.get("gain"), scope, spatial_shape, make_isotropic)
+    gain = _check_calibration_array(args.get("gain"), scope, spatial_shape)
     min_gain = args.get("min_gain")
     if (not isinstance(min_gain, Real) or isinstance(min_gain, bool)
             or not np.isfinite(min_gain) or min_gain <= 0):
@@ -88,7 +86,7 @@ def multiplicative_illumination(image, scope, gain):
     return _divide_gain(image, scope, gain)
 
 
-def check_flat_field_args(args, spatial_shape, make_isotropic):
+def check_flat_field_args(args, spatial_shape):
     """Derive a relative gain from registered uniform and dark exposures.
 
     Parameters
@@ -98,8 +96,6 @@ def check_flat_field_args(args, spatial_shape, make_isotropic):
         and a finite positive `min_signal` in current count units.
     spatial_shape : tuple of int or None
         Known native ZYX shape.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -118,8 +114,8 @@ def check_flat_field_args(args, spatial_shape, make_isotropic):
     if unknown:
         raise ValueError(f"Unknown flat_field_correction arguments: {unknown!r}.")
     scope = args.get("scope")
-    flat = _check_calibration_array(args.get("flat"), scope, spatial_shape, make_isotropic)
-    dark = _check_calibration_array(args.get("dark"), scope, spatial_shape, make_isotropic)
+    flat = _check_calibration_array(args.get("flat"), scope, spatial_shape)
+    dark = _check_calibration_array(args.get("dark"), scope, spatial_shape)
     if flat.shape != dark.shape:
         raise ValueError("Flat and dark calibration arrays must have the same shape.")
     min_signal = args.get("min_signal")
@@ -184,7 +180,7 @@ def flat_field_correction(image, scope, gain, dark):
     return _divide_gain(image, scope, gain, dark)
 
 
-def check_depth_attenuation_args(args, spatial_shape, make_isotropic):
+def check_depth_attenuation_args(args, spatial_shape):
     """Validate a measured per-plane, per-channel transmission profile.
 
     Parameters
@@ -194,8 +190,6 @@ def check_depth_attenuation_args(args, spatial_shape, make_isotropic):
         and finite `min_transmission` in (0, 1].
     spatial_shape : tuple of int or None
         Native ZYX shape, if known.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -205,7 +199,7 @@ def check_depth_attenuation_args(args, spatial_shape, make_isotropic):
     unknown = args.keys() - {"method", "scope", "transmission", "min_transmission"}
     if unknown:
         raise ValueError(f"Unknown depth_attenuation arguments: {unknown!r}.")
-    if args.get("scope") != "volume" or make_isotropic:
+    if args.get("scope") != "volume":
         raise ValueError("depth_attenuation requires volume scope on the native Z sampling grid.")
     transmission = args.get("transmission")
     if not isinstance(transmission, np.ndarray) or transmission.ndim != 2:
@@ -269,7 +263,7 @@ def depth_attenuation(image, transmission):
         return np.divide(image, transmission[:, :, None, None], dtype=np.float64)
 
 
-def _check_calibration_array(values, scope, spatial_shape, make_isotropic):
+def _check_calibration_array(values, scope, spatial_shape):
     """Validate a calibration image and capture a float64 copy.
 
     Parameters
@@ -281,8 +275,6 @@ def _check_calibration_array(values, scope, spatial_shape, make_isotropic):
         Determine required calibration axes.
     spatial_shape : tuple of int or None
         Native ZYX shape, if known.
-    make_isotropic : bool
-        Volume calibration is incompatible with legacy Z resampling.
 
     Returns
     -------
@@ -291,8 +283,6 @@ def _check_calibration_array(values, scope, spatial_shape, make_isotropic):
     """
     if scope not in ("plane", "volume"):
         raise ValueError("Illumination correction requires scope='plane' or scope='volume'.")
-    if scope == "volume" and make_isotropic:
-        raise ValueError("Volume calibration cannot be combined with make_isotropic.")
     ndim = 3 if scope == "plane" else 4
     if not isinstance(values, np.ndarray) or values.ndim != ndim:
         raise ValueError("Calibration must be a CYX plane or ZCYX volume matching scope.")

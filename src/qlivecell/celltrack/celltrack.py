@@ -14,7 +14,6 @@ from matplotlib.widgets import Button, RangeSlider
 
 from numba import njit, prange, typed
 from numba.typed import List
-from scipy.ndimage import zoom
 from tifffile import imwrite
 
 from .core.analysis.debris_removal import plot_cell_sizes, remove_small_cells
@@ -97,8 +96,7 @@ from .core.tools.save_tools import (load_CT_info, read_split_times,
                                     save_4Dstack_labels,read_split_vectors,
                                     save_cells_to_labels_stack, save_CT_info,
                                     substitute_labels)
-from .core.tools.stack_tools import (construct_RGB, isotropize_hyperstack,
-                                     isotropize_stack, isotropize_stackRGB)
+from .core.tools.stack_tools import construct_RGB
 from .core.tools.tools import (check_and_fill_error_correction_args, check_channel_indices,
                                check_or_create_dir, copytree, correct_path,
                                get_default_args, mask_from_outline,
@@ -331,7 +329,7 @@ class cellSegTrack(object):
 
         self._preprocessing_args = check_preprocessing_args(
             preprocessing_args, voxel_size=self.calibration["voxel_size_um"],
-            spatial_shape=(self.slices, *self.stack_dims), make_isotropic=self._seg_args["make_isotropic"][0],
+            spatial_shape=(self.slices, *self.stack_dims),
             total_times=self.total_times, input_channels=self._seg_args["input_channels"], channel_count=channel_count,
             segment3D=check3Dmethod(self._seg_args["method"]) if self._seg_args["method"] is not None else None,
         )
@@ -810,11 +808,6 @@ class cellSegTrack(object):
             else:
                 stack_seg = reference
                 channel_selection = input_channels
-            if self._seg_args["make_isotropic"][0]:
-                stack_seg, original_planes = isotropize_stackRGB(
-                    stack_seg, self.calibration["voxel_size_um"],
-                    isotropic_fraction=self._seg_args["make_isotropic"][1],
-                )
 
             seg_m_args = self._seg_method_args
             
@@ -836,11 +829,6 @@ class cellSegTrack(object):
                 preprocessing_args=operations, time_index=t,
             )
             del stack_seg, reference
-
-            if self._seg_args["make_isotropic"][0]:
-                outlines = [outlines[i] for i in original_planes]
-                masks = [masks[i] for i in original_planes]
-                labels = [labels[i] for i in original_planes]
 
             if not self.segment3D:
                 stack = self.hyperstack[0, :, self.analysis_channel, :, :]

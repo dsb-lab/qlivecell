@@ -14,7 +14,6 @@ from qlivecell import cellSegTrack, separate_times_hyperstack, tif_reader_5D
 from qlivecell.celltrack.core.plot import PA, napari_tools
 from qlivecell.celltrack.core.tools import input_tools
 from qlivecell.celltrack.core.tools.save_tools import save_CT_info
-from qlivecell.celltrack.core.tools.stack_tools import isotropize_stackRGB
 from qlivecell.celltrack.core.tracking import tracking
 from qlivecell.celltrack.core.training.trainining import generate_set
 
@@ -147,19 +146,6 @@ def test_saved_calibration_is_guarded_before_any_results_access(tmp_path, legacy
         with pytest.raises(ValueError, match="obsolete calibration" if legacy else "timing .*differs"):
             cellSegTrack(source, str(results), calibration={"time_interval_s": 60})
     assert info.read_bytes() == before
-
-
-@pytest.mark.parametrize("shape,voxel_size,error", [
-    ((3, 1, 6, 8), [None, .25, .25], "known Z and equal X/Y"),
-    ((3, 1, 6, 8), [1.50, .30, .20], "known Z and equal X/Y"),
-    ((3, 1, 6, 8), [1.50, .25, .25], "cannot process this channel layout"),
-    ((3, 1, 6, 1), [1.50, .25, .25], "would shift native Z planes"),
-])
-def test_isotropization_rejects_unsafe_sampling(shape, voxel_size, error):
-    stack = np.arange(np.prod(shape)).reshape(shape)
-    with pytest.raises(ValueError, match=error):
-        isotropize_stackRGB(stack, voxel_size)
-    np.testing.assert_array_equal(stack.ravel(), np.arange(stack.size))
 
 
 @pytest.mark.parametrize("slices, voxel_size", [

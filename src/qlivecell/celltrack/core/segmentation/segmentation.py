@@ -271,7 +271,6 @@ def fill_segmentation_args(segmentation_args):
         "method": None,
         "model": None,
         "input_channels": None,
-        "make_isotropic": [False, 1.0],
         "compute_center_method": "weighted_centroid",
     }
     if segmentation_method is None:
@@ -312,9 +311,6 @@ def fill_segmentation_args(segmentation_args):
         "centroid",
         "weighted_centroid",
     ], "compute_center_method selected not among the options [centroid, weighted_centroid]"
-
-    if "3D" not in new_segmentation_args["method"]:
-        new_segmentation_args["make_isotropic"][0] = False
 
     return new_segmentation_args, seg_method_args
 

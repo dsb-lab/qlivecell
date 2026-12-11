@@ -10,7 +10,7 @@ from skimage.restoration import rolling_ball as estimate_background
 _NEIGHBOUR_ERROR = "The requested rolling_ball radius does not include neighbouring spatial samples."
 
 
-def check_rolling_ball_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_rolling_ball_args(args, voxel_size, spatial_shape):
     """Resolve rolling ball settings and calibrate the spatial semi-axes.
 
     Parameters
@@ -27,8 +27,6 @@ def check_rolling_ball_args(args, voxel_size, spatial_shape, make_isotropic):
         radius on a nonsingleton axis requires calibration.
     spatial_shape : tuple of int or None
         Native ZYX shape when known. Singleton axes are inactive.
-    make_isotropic : bool
-        Whether Z has been resampled by the legacy transformation.
 
     Returns
     -------
@@ -72,8 +70,6 @@ def check_rolling_ball_args(args, voxel_size, spatial_shape, make_isotropic):
         if size == 1 or value == 0:
             native_radius.append(0.0)
             continue
-        if axis == "Z" and make_isotropic and (units == "um" or value >= 1):
-            raise ValueError("Rolling ball along Z cannot be combined with make_isotropic.")
         if units == "um":
             if spacing is None:
                 raise ValueError(f"rolling_ball radius in um requires {axis} voxel_size_um for the filtered axis.")

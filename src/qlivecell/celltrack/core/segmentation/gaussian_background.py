@@ -31,7 +31,7 @@ def _check_effective_smoothing(sigma, truncate, shape):
         raise ValueError("gaussian_background requires at least one spatial axis with effective Gaussian smoothing.")
 
 
-def check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_gaussian_background_args(args, voxel_size, spatial_shape):
     """Resolve Gaussian background parameters and check the sampled support.
 
     Parameters
@@ -44,8 +44,6 @@ def check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotrop
         Resolved spacings in micrometres in ZYX order.
     spatial_shape : tuple of int or None
         Native ZYX observation shape when known.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -63,7 +61,7 @@ def check_gaussian_background_args(args, voxel_size, spatial_shape, make_isotrop
     clip = gaussian_args.pop("clip", False)
     if not isinstance(clip, bool):
         raise ValueError("gaussian_background clip must be True or False.")
-    operation = check_gaussian_args(gaussian_args, voxel_size, spatial_shape, make_isotropic)
+    operation = check_gaussian_args(gaussian_args, voxel_size, spatial_shape)
     sigma = operation["sigma"]
     shape = spatial_shape[-len(sigma):] if spatial_shape is not None else None
     _check_effective_smoothing(sigma, operation["truncate"], shape)

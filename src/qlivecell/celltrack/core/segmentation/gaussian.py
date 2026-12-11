@@ -5,7 +5,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 
-def check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic):
+def check_gaussian_args(args, voxel_size, spatial_shape):
     """Validate Gaussian settings and convert sigma to spatial sample units.
 
     Parameters
@@ -26,9 +26,6 @@ def check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic):
     spatial_shape : tuple of int or None
         Observation dimensions in ZYX order. A known singleton axis is
         unfiltered and requires no calibration. Pass None if shape is unknown.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing. Only lateral
-        filtering is supported on that resampled grid.
 
     Returns
     -------
@@ -40,7 +37,7 @@ def check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic):
     ------
     ValueError
         If settings are unknown or invalid, an active physical axis lacks
-        calibration, or Z filtering is requested with legacy isotropization.
+        calibration.
     """
     unknown = args.keys() - {"method", "sigma", "sigma_units", "scope", "truncate", "mode", "cval"}
     if unknown:
@@ -75,7 +72,6 @@ def check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic):
     if not isinstance(cval, Real) or isinstance(cval, bool) or not isfinite(cval):
         raise ValueError("gaussian cval must be finite.")
 
-    # Legacy isotropization resamples Z only. The lateral sampling is unchanged.
     sizes = spatial_shape[-len(axes):] if spatial_shape is not None else (None,) * len(axes)
     native_sigma = []
     for axis, value, spacing, size in zip(axes, sigma, voxel_size[-len(axes):], sizes):
@@ -85,8 +81,6 @@ def check_gaussian_args(args, voxel_size, spatial_shape, make_isotropic):
         if size == 1 or value == 0:
             native_sigma.append(0.0)
             continue
-        if axis == "Z" and make_isotropic:
-            raise ValueError("Gaussian filtering along Z cannot be combined with make_isotropic.")
         if units == "um":
             if spacing is None:
                 raise ValueError(f"gaussian sigma in um requires {axis} voxel_size_um for the filtered axis.")

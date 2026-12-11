@@ -112,14 +112,6 @@ def test_gaussian_zero_sigma_returns_the_original_array():
     assert np.shares_memory(next(preprocess_planes(stack, None, ops)), stack)
 
 
-@pytest.mark.parametrize("units", ["um", "px"])
-def test_gaussian_z_filtering_rejects_legacy_isotropization(units):
-    options = dict(method="gaussian", scope="volume", sigma=0.5, sigma_units=units)
-    with pytest.raises(ValueError, match="along Z cannot be combined with make_isotropic"):
-        check_preprocessing_args([options], voxel_size=(1.5, 0.5, 0.5),
-                                 spatial_shape=(2, 7, 1), make_isotropic=True)
-
-
 @pytest.mark.parametrize("sequence", [
     ("plane", "normalize"), ("normalize", "plane"),
     ("volume", "normalize"), ("normalize", "volume"),

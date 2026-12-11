@@ -10,7 +10,6 @@ from scipy.ndimage import gaussian_filter
 from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.segmentation.segmentation import _cellpose_masks
 from qlivecell.celltrack.core.tools.save_tools import load_CT_info, save_CT_info
-from qlivecell.celltrack.core.tools.stack_tools import isotropize_stackRGB
 from test_cell_discontinuities import check_caches
 from test_mask_first_segmentation import make_tracker
 
@@ -114,55 +113,6 @@ def test_segmentation_preserves_reference_and_native_results(tmp_path, method, g
             assert (len(inputs), len(filtered)) == calls
         np.testing.assert_array_equal(tracker.hyperstack, images[1:])
         assert source.read_bytes() == source_bytes
-
-
-@pytest.mark.parametrize("method", ["stardist3D", "cellpose3D"])
-@pytest.mark.parametrize("gaussian_scope", [None, "plane", "volume"])
-def test_segmentation_reuses_and_releases_isotropized_volume(tmp_path, method, gaussian_scope):
-    images = np.full((2, 2, 7, 1), 100, dtype=np.float32)
-    images[:, 1] = 300
-    model_raster = np.zeros((3, 7, 1), dtype=np.uint16)
-    model_raster[0, 1] = model_raster[1, 3] = model_raster[2, 5] = 4
-    volumes = []
-
-    def resample(*args, **kwargs):
-        assert all(volume() is None for volume in volumes)
-        working, original_planes = isotropize_stackRGB(*args, **kwargs)
-        volumes.append(ref(working))
-        assert original_planes == [0, 2]
-        return working, original_planes
-
-    def infer(image, **kwargs):
-        working = volumes[-1]()
-        if gaussian_scope is None:
-            assert np.shares_memory(image, working)
-        else:
-            assert not np.shares_memory(image, working)
-            np.testing.assert_array_equal(image, gaussian_filter(working, (0, 0, 1, 0)))
-        assert not np.shares_memory(image, tracker.hyperstack)
-        np.testing.assert_array_equal(image[:, 0, 0, 0], [100, 200, 300])
-        image.fill(0)
-        return model_raster, {}
-
-    model = SimpleNamespace(predict_instances=infer) if method == "stardist3D" else SimpleNamespace(eval=infer)
-    source = tmp_path / "movie.tif"
-    tifffile.imwrite(source, images, photometric="minisblack", metadata={"axes": "TZYX"})
-    preprocessing_args = []
-    if gaussian_scope is not None:
-        sigma = 0.5 if gaussian_scope == "plane" else (0, 0.5, 0.5)
-        preprocessing_args.append(dict(method="gaussian", scope=gaussian_scope, sigma=sigma))
-    tracker = cellSegTrack(source, str(tmp_path / "results"),
-                           segmentation_args={"method": method, "model": model,
-                                              "make_isotropic": [True, 1.]},
-                           preprocessing_args=preprocessing_args,
-                           calibration={"voxel_size_um": (1.5, 0.5, 0.5)})
-    with patch("qlivecell.celltrack.celltrack.isotropize_stackRGB", side_effect=resample):
-        tracker.cell_segmentation()
-
-    assert len(volumes) == 2 and all(volume() is None for volume in volumes)
-    np.testing.assert_array_equal(tracker.hyperstack[:, :, 0], images[1:])
-    for t in range(2):
-        np.testing.assert_array_equal(np.load(tmp_path / "results" / f"{t}.npy"), model_raster[[0, 2]])
 
 
 def test_cellpose_channel_selection_copies_only_when_needed():

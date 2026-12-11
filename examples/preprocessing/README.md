@@ -342,8 +342,7 @@ sigmas. `mode` defaults to `reflect` and also accepts `nearest`,
 where it defaults to zero. Active filtering retains the numerical
 intensity scale. Boolean, integers through 16 bits and float16/32 give
 float32. Wider integers and float64 give float64. Zero axes are skipped.
-Plane operations stream. Volume convolution uses the volume. Legacy direct
-3D isotropization permits only lateral filtering along the unchanged grid.
+Plane operations stream. Volume convolution uses the native volume.
 
 `preprocessing_args = [{"method": "gaussian", "scope": "plane", "sigma": 1, "sigma_units": "px"}]`
 [Notebook](gaussian.ipynb) · [SciPy Gaussian filter](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.gaussian_filter.html)
@@ -399,8 +398,7 @@ reflection or rotation even when the continuous regularizer is isotropic.
 Plane scope works independently on YX and streams for 2D inference.
 Volume scope regularizes native ZYX per channel and requires a complete
 volume. Physical spacings are unweighted, so the penalty acts per
-sample step even when Z sampling differs from YX. Volume scope cannot
-be combined with legacy isotropization. Output uses signed float64
+sample step even when Z sampling differs from YX. Output uses signed float64
 without normalization or clipping. Finite Boolean, integer and floating
 samples through 64 bits are supported, with integers in ±2**53. The
 backend uses gradient, dual and image-sized work arrays for each plane
@@ -565,8 +563,7 @@ and volume scope processes an entire ZCYX observation. The calculation
 uses an independent float64 output and one reusable spatial correction
 buffer rather than a corrected movie. It validates finite values and
 rejects integer inputs outside ±2**53 or unrepresentable arithmetic.
-Supplied arrays and native intensities are unchanged. Legacy isotropization
-is incompatible with these native-grid maps.
+Supplied arrays and native intensities are unchanged.
 [Notebook](background_subtraction.ipynb)
 
 ### Channel background subtraction
@@ -931,8 +928,7 @@ YX, including independent 2D inference on a time series or on planes of
 a 3D stack. Plane scope also supports direct 3D inference with unchanged
 Z sampling. Volume scope transforms ZYX and requires direct 3D
 segmentation with at least two native and working Z planes. Neither
-mode resamples T or C. The modular methods cannot be combined with
-the existing `segmentation_args["make_isotropic"]` option.
+mode resamples T or C.
 
 For each axis with `N` native samples, the working size `M` is the
 nearest integer to `N * scale`, with half ties rounded up and at least

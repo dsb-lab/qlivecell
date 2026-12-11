@@ -300,9 +300,7 @@ To reproduce the examples' earlier spatial kernel use
 `sigma=1`, `sigma_units="px"`, `scope="plane"`, `truncate=1` and
 `mode="nearest"`. This filter preserves the original intensity scale.
 
-The legacy `make_isotropic` option runs before intensity preprocessing.
-That combination limits Gaussian filtering to the lateral axes. Modular
-spatial preprocessing runs after native-grid intensity filtering.
+Spatial preprocessing runs after intensity filtering on the native grid.
 
 #### Median filtering
 
@@ -329,7 +327,7 @@ Positive physical radii on non-singleton axes require calibration.
 Choose `radius_units="px"` for whole native samples, meaning pixels in
 Y and X and planes in Z. A zero sample radius skips an axis and an
 all-zero sample radius leaves the input intact. Singleton axes are
-unfiltered. With legacy isotropization, use lateral radii only.
+unfiltered.
 
 Boundary modes match Gaussian filtering. Reflect is the default.
 Constant mode accepts `cval` in the input intensity units and defaults
@@ -378,8 +376,7 @@ can still yield centre-only support when it is smaller than the sampling
 intervals or the image dimensions exclude its neighbours. A centre-only
 kernel would estimate each pixel as its own background and erase the
 entire segmentation input on subtraction, so qlivecell raises an error.
-Positive physical radii on nonsingleton axes require calibration. Active Z
-processing requires the native Z grid when legacy isotropization is enabled.
+Positive physical radii on nonsingleton axes require calibration.
 
 `kernel_height` is the cap apex height in the numerical intensity units
 at this step. If intensities are multiplied by a positive factor, multiply
@@ -432,8 +429,7 @@ spatial axis in scope. A sequence gives nonnegative sigmas in YX or ZYX
 order. `sigma_units` defaults to `"um"`. Physical sigmas use the corresponding
 resolved voxel sizes, so 6 µm at `(1.5, 0.3, 0.2)` µm in volume scope gives
 `(4, 20, 30)` native sample steps. Select `"px"` to specify sample steps
-directly. A zero sigma or singleton axis is inactive, and active Z filtering
-requires the native Z grid under legacy isotropization. At least one
+directly. A zero sigma or singleton axis is inactive. At least one
 nonsingleton axis must have effective smoothing. SciPy's discrete radius is
 `int(truncate * sigma + 0.5)` in native steps. At least one axis must include
 a nonzero neighbouring weight. An identity estimate would subtract each
@@ -505,9 +501,7 @@ semi-axes are supported. The centred Boolean ellipse or ellipsoid
 includes offsets for which the sum of squared offset-to-semi-axis
 ratios is at most one. Membership uses the supplied decimal values.
 Singleton and sub-sample axes contribute only the centre. A footprint
-with no neighbouring sample is rejected. Lateral filtering is allowed
-with legacy isotropization. A physical Z radius or a native Z radius
-of at least one step is rejected on a non-singleton isotropized axis.
+with no neighbouring sample is rejected.
 
 `mode` defaults to `"reflect"` and also accepts `"nearest"`,
 `"mirror"`, `"wrap"` and `"constant"`. Only constant mode accepts
@@ -757,9 +751,10 @@ order or explicitly select `distance_th_units="px"`. Direct 3D segmentation,
 single-plane segmentation, and workflows with concatenation disabled need
 no calibration for concatenation.
 
-Isotropization requires known Z and equal lateral spacing. The current kernel
-rejects layouts or sampling grids where its known defects would affect channel
-selection or the mapping back to native Z planes.
+Configure [isotropization](examples/preprocessing/README.md#isotropization)
+as the final operation in `preprocessing_args`. Specify a physical
+`target_spacing_um` and supply native calibration for the selected axes.
+Use plane scope for YX and volume scope for direct 3D inference on ZYX.
 
 Greedy tracking defaults to the historical physical thresholds of
 `distance_th=7.5` and `z_th=2.0`, with `distance_th_units="um"` and

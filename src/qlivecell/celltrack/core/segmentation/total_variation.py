@@ -6,15 +6,13 @@ from skimage.restoration import denoise_tv_chambolle
 from .illumination import _check_counts
 
 
-def check_total_variation_args(args, make_isotropic):
+def check_total_variation_args(args):
     """Validate the strength and stopping settings of Chambolle denoising.
 
     Parameters
     ----------
     args : dict
         Total variation settings with an explicit scope and positive weight.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -24,7 +22,7 @@ def check_total_variation_args(args, make_isotropic):
     Raises
     ------
     ValueError
-        If settings are invalid or the volume would be on a legacy Z grid.
+        If settings are invalid.
     """
     unknown = args.keys() - {"method", "scope", "weight", "eps", "max_num_iter"}
     if unknown:
@@ -32,8 +30,6 @@ def check_total_variation_args(args, make_isotropic):
     scope = args.get("scope")
     if scope not in ("plane", "volume"):
         raise ValueError("total_variation requires scope='plane' or 'volume'.")
-    if scope == "volume" and make_isotropic:
-        raise ValueError("Volume total variation cannot be combined with make_isotropic.")
     weight = args.get("weight")
     if (not isinstance(weight, Real) or isinstance(weight, (bool, np.bool_))
             or not np.isfinite(weight) or weight <= 0):

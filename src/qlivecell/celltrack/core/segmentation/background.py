@@ -11,7 +11,7 @@ from .temporal_background import _check_temporal_settings
 _BACKGROUND_AXES = ("YX", "CYX", "ZYX", "ZCYX", "TYX", "TCYX", "TZYX", "TZCYX")
 
 
-def check_background_args(args, spatial_shape, total_times, input_channels, channel_count, make_isotropic):
+def check_background_args(args, spatial_shape, total_times, input_channels, channel_count):
     """Validate background subtraction and map native targets to model inputs.
 
     Parameters
@@ -28,8 +28,6 @@ def check_background_args(args, spatial_shape, total_times, input_channels, chan
         retained. None uses the current image's channel indices.
     channel_count : int or None
         Native channel count when known.
-    make_isotropic : bool
-        Whether legacy Z resampling precedes preprocessing.
 
     Returns
     -------
@@ -50,8 +48,6 @@ def check_background_args(args, spatial_shape, total_times, input_channels, chan
     scope = args.get("scope")
     if scope not in ("plane", "volume"):
         raise ValueError("background_subtraction requires scope='plane' or 'volume'.")
-    if make_isotropic:
-        raise ValueError("Native-grid background subtraction cannot be combined with make_isotropic.")
     targets = check_channel_indices(args.get("target_channels"),
                                     channel_count if channel_count is not None else np.iinfo(np.intp).max,
                                     "target_channels")

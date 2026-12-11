@@ -259,22 +259,12 @@ def test_allocated_2d_labels_are_checked_before_correspondence(tmp_path, count):
             assert centers.call_args.args[1] == [[list(range(MAX_CELL_LABEL + 1))]]
 
 
-def test_native_3d_returns_to_original_z_grid(tmp_path):
-    images = np.full((1, 3, 7, 8), 500, dtype=np.uint16)
-    raster = np.zeros((4, 7, 8), dtype=np.uint16)
-    raster[np.arange(4), np.arange(4), 2] = 3
-    model, inference = fixed_model(raster, "cellpose3D")
-    tracker = make_tracker(tmp_path, images, "cellpose3D", model,
-                           calibration={"voxel_size_um": (1.5, .25, .25)})
-    tracker._seg_args["make_isotropic"] = [True, 1.0]
-    projected = np.repeat(images[0, :1, None], 4, axis=0)
-    with patch("qlivecell.celltrack.celltrack.isotropize_stackRGB",
-               return_value=(projected, [0, 2, 3])) as isotropize:
-        tracker.cell_segmentation()
-    assert isotropize.call_args.args[1] == [1.5, .25, .25]
-    assert inference.call_args.args[0] is projected
-    saved = read_split_times(tracker.path_to_save, [0], extension=".npy")
-    np.testing.assert_array_equal(saved[0], raster[[0, 2, 3]])
+@pytest.mark.parametrize("method", ["cellpose2D", "cellpose3D"])
+def test_segmentation_rejects_removed_isotropization_argument(method):
+    settings = dict(method=method, model=None, make_isotropic=[True, 0.75])
+    with pytest.raises(Exception, match="make_isotropic"):
+        fill_segmentation_args(settings)
+    assert settings == dict(method=method, model=None, make_isotropic=[True, 0.75])
 
 
 @pytest.mark.parametrize("method,tracking", [("cellpose2D", "greedy"), ("stardist3D", "hungarian")])
