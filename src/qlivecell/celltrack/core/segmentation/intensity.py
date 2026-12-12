@@ -2,6 +2,9 @@ from numbers import Real
 
 import numpy as np
 from scipy.special import expit
+from skimage.util import img_as_float32
+
+from .illumination import _check_counts
 
 
 def check_gamma_args(args):
@@ -289,3 +292,217 @@ def intensity_inversion(image, low, high):
     if maximum == high:
         output[image == maximum] = low
     return output
+
+
+def dtype_range_to_float32(image):
+    """Convert a prepared image using scikit-image's float32 convention.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        A real YX image, CYX plane, or ZCYX volume. Supports Boolean,
+        signed and unsigned 8- to 64-bit integers, and float16,
+        float32, and float64.
+
+    Returns
+    -------
+    numpy.ndarray
+        Same-shaped float32 values. Unsigned integers use their dtype
+        maximum to map to [0, 1]. Signed integers use their positive
+        maximum and clip at -1. Floating values retain their units
+        and can be outside the unit interval.
+
+    Notes
+    -----
+    Each selected channel is converted elementwise for either scope.
+    The input is unchanged. An existing float32 input may be returned
+    directly. Other dtypes allocate a float32 result, with a temporary
+    higher-precision buffer possible for wide integer inputs. Float32
+    rounding can combine distinct detector counts. Exceptional floating
+    values follow scikit-image's conversion, including NaN, infinity and
+    overflow on narrowing large float64 values. The intensity range
+    observed in the image does not affect the conversion.
+
+    See Also
+    --------
+    skimage.util.img_as_float32 : Dtype-range conversion used here.
+
+    Examples
+    --------
+    Use `{"method": "dtype_range_to_float32", "scope": "plane"}`.
+    """
+    return img_as_float32(image)
+
+
+def check_intensity_gain_args(args):
+    """Resolve the scope and required positive finite intensity multiplier.
+
+    Parameters
+    ----------
+    args : dict
+        Intensity gain settings. Supply plane or volume scope and a
+        finite positive real gain representable as a float64 scalar.
+
+    Returns
+    -------
+    dict
+        Independent settings with the dimensionless gain as a float.
+
+    Raises
+    ------
+    ValueError
+        If the configuration is invalid.
+    """
+    unknown = args.keys() - {"method", "scope", "gain"}
+    if unknown:
+        raise ValueError(f"Unknown intensity_gain arguments: {unknown!r}.")
+    if args.get("scope") not in ("plane", "volume"):
+        raise ValueError("intensity_gain requires scope='plane' or 'volume'.")
+    gain = args.get("gain")
+    if not isinstance(gain, Real) or isinstance(gain, bool) or not 0 < gain <= float(np.finfo(np.float64).max):
+        raise ValueError("intensity_gain requires a finite positive gain.")
+    return dict(method="intensity_gain", scope=args["scope"], gain=float(gain))
+
+
+def intensity_gain(image, gain):
+    """Multiply prepared intensities by a fixed dimensionless gain.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        Nonempty finite YX, CYX or ZCYX intensities. Boolean, integer
+        and floating dtypes up to 64 bits are accepted. Integer counts
+        must lie within [-2**53, 2**53].
+    gain : float
+        Validated finite positive scalar. Values above one amplify
+        intensities and noise. Values below one attenuate both.
+
+    Returns
+    -------
+    numpy.ndarray
+        Independent same-shaped output in the input intensity units.
+        Float32 and float64 retain their precision. Float16 uses
+        float32. Boolean and integer input use float64.
+
+    Raises
+    ------
+    TypeError
+        If the input dtype is unsupported.
+    ValueError
+        If the image is empty, nonfinite or outside the supported
+        exact integer input range.
+    FloatingPointError
+        If the gain exceeds the output dtype's range or the product
+        overflows.
+
+    Notes
+    -----
+    The same gain applies independently to each pixel and selected
+    channel in plane and volume scopes. The input is unchanged and
+    the operation allocates one image-sized output. The gain is rounded
+    to the output dtype before multiplication. Small values may
+    underflow. There is no intensity offset, normalization or clipping.
+
+    See Also
+    --------
+    numpy.multiply : Elementwise gain operation.
+
+    Examples
+    --------
+    Use `{"method": "intensity_gain", "scope": "plane", "gain": 1.3}`.
+    """
+    _check_counts(image)
+    dtype = np.result_type(np.float32, image.dtype) if image.dtype.kind == "f" else np.dtype("float64")
+    if gain > float(np.finfo(dtype).max):
+        raise FloatingPointError("intensity_gain gain exceeds the output dtype range.")
+    with np.errstate(over="raise", invalid="raise"):
+        return np.multiply(image, dtype.type(gain), dtype=dtype)
+
+
+def check_intensity_clip_args(args):
+    """Resolve the scope and required finite clipping interval.
+
+    Parameters
+    ----------
+    args : dict
+        Clipping settings. Supply plane or volume scope with explicit
+        lower and upper endpoints in the input intensity units.
+
+    Returns
+    -------
+    dict
+        Independent settings with both bounds as float scalars.
+
+    Raises
+    ------
+    ValueError
+        If settings are invalid or the interval is inverted.
+    """
+    unknown = args.keys() - {"method", "scope", "lower", "upper"}
+    if unknown:
+        raise ValueError(f"Unknown intensity_clip arguments: {unknown!r}.")
+    if args.get("scope") not in ("plane", "volume"):
+        raise ValueError("intensity_clip requires scope='plane' or 'volume'.")
+    lower, upper = args.get("lower"), args.get("upper")
+    if any(not isinstance(bound, Real) or isinstance(bound, bool) for bound in (lower, upper)):
+        raise ValueError("intensity_clip requires explicit real lower and upper bounds.")
+    if any(isinstance(bound, (int, np.integer)) and abs(int(bound)) > 2**53 for bound in (lower, upper)):
+        raise ValueError("intensity_clip integer bounds must be in [-2**53, 2**53].")
+    lower, upper = float(lower), float(upper)
+    if not np.isfinite(lower) or not np.isfinite(upper) or lower > upper:
+        raise ValueError("intensity_clip requires finite lower <= upper.")
+    return dict(method="intensity_clip", scope=args["scope"], lower=lower, upper=upper)
+
+
+def intensity_clip(image, lower, upper):
+    """Clamp prepared intensities to explicit endpoints in the same units.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        Nonempty finite YX, CYX or ZCYX intensities. Boolean, integer
+        and floating types up to 64 bits are accepted. Integer counts
+        must lie within [-2**53, 2**53].
+    lower, upper : float
+        Validated finite endpoints in input units, with lower <= upper.
+        Equal endpoints produce a constant image.
+
+    Returns
+    -------
+    numpy.ndarray
+        Independent same-shaped output. Float32 and float64 retain
+        their precision. Float16 uses float32. Boolean and integer
+        input use float64 so fractional bounds are representable.
+
+    Raises
+    ------
+    TypeError
+        If the input dtype is unsupported.
+    ValueError
+        If the image is empty, nonfinite or outside the supported
+        exact integer input range.
+    FloatingPointError
+        If an endpoint lies outside the output dtype's finite range.
+
+    Notes
+    -----
+    Each selected channel is clipped elementwise in plane or volume
+    scope. The input is unchanged and one output buffer is allocated.
+    Endpoints are rounded to the output dtype. In-range intensities
+    retain their values. Clipping discards differences beyond either
+    endpoint. It uses no observed image statistics.
+
+    See Also
+    --------
+    numpy.clip : Elementwise clamping operation.
+
+    Examples
+    --------
+    Use `{"method": "intensity_clip", "scope": "plane", "lower": 0, "upper": 1}`.
+    """
+    _check_counts(image)
+    dtype = np.result_type(np.float32, image.dtype) if image.dtype.kind == "f" else np.dtype("float64")
+    limit = float(np.finfo(dtype).max)
+    if lower < -limit or upper > limit:
+        raise FloatingPointError("intensity_clip bounds exceed the output dtype range.")
+    return np.clip(image, dtype.type(lower), dtype.type(upper), dtype=dtype)

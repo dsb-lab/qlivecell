@@ -19,8 +19,8 @@ from .illumination import (
     depth_attenuation, flat_field_correction, multiplicative_illumination,
 )
 from .intensity import (
-    check_gamma_args, check_inversion_args, check_sigmoid_args,
-    gamma_correction, intensity_inversion, sigmoid_correction,
+    check_gamma_args, check_intensity_clip_args, check_intensity_gain_args, check_inversion_args, check_sigmoid_args,
+    dtype_range_to_float32, gamma_correction, intensity_clip, intensity_gain, intensity_inversion, sigmoid_correction,
 )
 from .local_percentile import check_local_percentile_args, local_percentile_normalizer
 from .median import check_median_args, median
@@ -59,8 +59,10 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
         validates the Chambolle solver settings.
         CLAHE and pointwise contrast settings are validated by
         `check_clahe_args`, `check_gamma_args`, `check_sigmoid_args`
-        and `check_inversion_args`. Histogram references are validated
-        by `check_histogram_matching_args`. `check_unsharp_mask_args`
+        and `check_inversion_args`. Fixed intensity conversion
+        uses `method` and `scope` only. Gain and fixed clipping settings are
+        validated by `check_intensity_gain_args` and `check_intensity_clip_args`.
+        Histogram references are validated by `check_histogram_matching_args`. `check_unsharp_mask_args`
         validates Gaussian scale and sharpening strength.
         `check_difference_of_gaussians_args` validates the paired Gaussian scales.
         `check_local_percentile_args` validates local normalization settings.
@@ -121,7 +123,8 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
                 "difference_of_gaussians", "black_tophat", "anscombe_transform", "local_percentile_normalizer",
                 "multiplicative_illumination", "flat_field_correction", "depth_attenuation",
                 "photobleaching_correction", "stripe_removal", "channel_combination", "spectral_unmixing",
-                "deconvolution", "background_subtraction", "total_variation"):
+                "deconvolution", "background_subtraction", "total_variation",
+                "dtype_range_to_float32", "intensity_gain", "intensity_clip"):
             raise ValueError("Each preprocessing operation must specify a supported method.")
         if args["method"] == "background_subtraction":
             if any(step["method"] in ("channel_combination", "spectral_unmixing") for step in operations):
@@ -143,6 +146,12 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
             continue
         if args["method"] == "intensity_inversion":
             operations.append(check_inversion_args(args))
+            continue
+        if args["method"] == "intensity_gain":
+            operations.append(check_intensity_gain_args(args))
+            continue
+        if args["method"] == "intensity_clip":
+            operations.append(check_intensity_clip_args(args))
             continue
         if args["method"] == "histogram_matching":
             operations.append(check_histogram_matching_args(args))
@@ -201,7 +210,7 @@ def check_preprocessing_args(preprocessing_args, *, voxel_size=(None, None, None
             operations.append(check_tophat_args(args, voxel_size, spatial_shape))
             continue
         if args["method"] in ("minmax_normalizer", "zscore_normalizer", "robust_zscore_normalizer",
-                              "anscombe_transform"):
+                              "anscombe_transform", "dtype_range_to_float32"):
             method = args["method"]
             unknown = args.keys() - {"method", "scope"}
             if unknown:
@@ -334,6 +343,12 @@ def preprocess_image(image, operations, *, time_index=None, z_index=None, native
             image = sigmoid_correction(image, args["cutoff"], args["gain"])
         elif args["method"] == "intensity_inversion":
             image = intensity_inversion(image, args["low"], args["high"])
+        elif args["method"] == "dtype_range_to_float32":
+            image = dtype_range_to_float32(image)
+        elif args["method"] == "intensity_gain":
+            image = intensity_gain(image, args["gain"])
+        elif args["method"] == "intensity_clip":
+            image = intensity_clip(image, args["lower"], args["upper"])
         elif args["method"] == "histogram_matching":
             image = histogram_matching(image, args["scope"], args["reference"])
         elif args["method"] == "unsharp_mask":

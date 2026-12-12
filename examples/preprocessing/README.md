@@ -35,7 +35,7 @@ API or streaming guarantees yet.
 
 ## Classification of preprocessing operations
 
-The preprocessing milestone includes 31 available operations. Calibrated,
+The preprocessing milestone includes 34 available operations. Calibrated,
 paired-channel and temporal background subtraction share the same operation.
 The catalogue marks blocked and deferred methods in their descriptions.
 Categories reflect primary function, and some methods serve more than one purpose.
@@ -52,6 +52,9 @@ Categories reflect primary function, and some methods serve more than one purpos
 |  | [Gamma correction](#gamma-correction) |
 |  | [Sigmoid correction](#sigmoid-correction) |
 |  | [Intensity inversion](#intensity-inversion) |
+| **Fixed intensity transformations** | [Dtype-range conversion to float32](#dtype-range-conversion-to-float32) |
+|  | [Fixed intensity gain](#fixed-intensity-gain) |
+|  | [Fixed-range intensity clipping](#fixed-range-intensity-clipping) |
 | **Denoising** | [Gaussian filtering](#gaussian-filtering) |
 |  | [Median filtering](#median-filtering) |
 |  | [Bilateral filtering](#bilateral-filtering) |
@@ -324,6 +327,72 @@ preprocessing_args = [
 [Educational notebook](intensity_inversion.ipynb)
 
 [Contrast transforms](https://scikit-image.org/docs/stable/api/skimage.exposure.html)
+
+## Fixed intensity transformations
+
+Each operation acts independently on the selected channels. Both plane and
+volume scopes are supported. Use plane scope to keep plane-wise streaming
+during independent 2D inference. A volume-scoped step can cause the
+existing executor to prepare a selected intermediate volume.
+
+### Dtype-range conversion to float32
+
+**Implemented as `dtype_range_to_float32`.** Supply `scope`; no other setting
+is needed. The conversion follows scikit-image `img_as_float32`. Unsigned
+integers use the dtype's fixed maximum, signed integers use their positive
+maximum with a lower limit of −1, and Boolean values map to zero and one.
+The scale is independent of observed image extrema. Min–max normalization
+instead derives both endpoints from the provided image.
+
+Floating values retain their units, and float64 narrows to float32. Existing
+float32 input can be reused directly. Integer conversion allocates a
+float32 result and can need a float64 temporary for wide types. Rounding
+can collapse distinct counts. Nonfinite values and overflow when
+narrowing extreme float64 values follow scikit-image behavior.
+
+```python
+preprocessing_args = [dict(method="dtype_range_to_float32", scope="plane")]
+```
+
+[Notebook](dtype_range_to_float32.ipynb)
+
+### Fixed intensity gain
+
+**Implemented as `intensity_gain`.** Supply `scope` and a finite positive
+dimensionless `gain`. The output is $I_{out}=g I_{in}$. A gain can compensate
+a known attenuation. It also scales noise and supplies no automatic
+normalization or saturation. Multiplication is performed in the output
+precision. Float32 and float64 retain their precision. Float16 promotes
+to float32, and Boolean and integer inputs use float64. Counts outside
+±2⁵³, nonfinite images, and overflowing gains or products are rejected.
+Small values can underflow. The step allocates one image-sized output.
+
+```python
+preprocessing_args = [dict(method="intensity_gain", scope="plane", gain=1.3)]
+```
+
+[Notebook](intensity_gain.ipynb)
+
+### Fixed-range intensity clipping
+
+**Implemented as `intensity_clip`.** Supply `scope` and explicit finite
+`lower` and `upper` bounds in input intensity units. Values outside
+the interval are replaced by the nearest bound. Equal bounds produce
+a constant image. In-range intensities stay on the same numerical scale.
+Clipping does not stretch a distribution or reconstruct out-of-range
+measurements.
+
+The output dtype and finite-input rules match fixed gain. Fractional
+bounds are supported for integer images through float64 output. Bounds
+outside the output dtype range are rejected. The step allocates one
+image-sized output and leaves the input intact.
+
+```python
+preprocessing_args = [dict(method="intensity_clip", scope="plane", lower=0, upper=1)]
+```
+
+The [notebook](intensity_clip.ipynb) also composes dtype conversion,
+Gaussian smoothing, gain, and clipping before Sobel2D.
 
 ## Denoising
 
@@ -1041,9 +1110,9 @@ preprocessing_args = [
 
 ## Notebook index
 
-From the repository root, activate an existing qlivecell environment
-with the StarDist and Cellpose extras and a compatible TensorFlow backend.
-Generate the synthetic input before opening the notebooks.
+From the repository root, activate an existing qlivecell environment.
+For notebooks that use the challenging 2D series, generate the synthetic
+input with the corresponding segmentation extras available.
 
 ```bash
 python examples/artifitial_data/generate_challenging_2D_agent_based_data.py
@@ -1056,8 +1125,10 @@ Open a notebook from the repository root or `examples/preprocessing`,
 select the same qlivecell Python kernel and run the cells in order.
 A fresh kernel avoids carrying settings or model state between demonstrations.
 
-Each notebook defines its scene, units and editable model settings.
-The 2D comparisons use StarDist2D (`2D_versatile_fluo`) and
+Each notebook defines its scene, units and editable segmentation settings.
+The three fixed-intensity notebooks build their own synthetic plane and use
+model-free Sobel2D with the same gradient thresholds across conditions.
+The learned-model 2D comparisons use StarDist2D (`2D_versatile_fluo`) and
 Cellpose-SAM (`cpsam_v2`) through qlivecell. The isotropization notebook
 builds its own volume and uses direct 3D Cellpose only. Use a kernel
 with the corresponding extras. StarDist loads the local model folder
@@ -1068,7 +1139,7 @@ if the checkpoint is cached elsewhere. Cellpose 4 reads the
 elsewhere. Verify the checkpoint name and inference device in the
 notebook output.
 
-The primary comparison uses a P3–P99.8 input map for StarDist and
+The primary learned-model comparison uses a P3–P99.8 input map for StarDist and
 Cellpose's adaptive P1–P99 normalization. Each model uses its own
 clean prediction for recovery. Simulated labels, where available,
 let the two models be compared on the same truth. Differences
@@ -1076,7 +1147,7 @@ in degradation and input scenes prevent ranking the operations
 directly from these examples. The index notes describe the Cellpose
 comparison. See each notebook for the model-specific results.
 
-| Notebook | Imaging condition and Cellpose observation |
+| Notebook | Imaging condition and segmentation observation |
 |---|---|
 | [Spatial resampling](spatial_resampling.ipynb) | Native, upsampled and downsampled 2D inference. Compare the returned masks on the same simulated truth and inspect instance-loss and size controls. |
 | [Isotropization](isotropization.ipynb) | Anisotropic volume and two explicit target spacings. Compare direct 3D inference and native-grid instance geometry. |
@@ -1090,6 +1161,9 @@ comparison. See each notebook for the model-specific results.
 | [Gamma correction](gamma_correction.ipynb) | Reversible nonlinear display encoding. The known inverse recovered the original Cellpose segmentation. |
 | [Sigmoid correction](sigmoid_correction.ipynb) | Compressed fluorescence with bright debris. Conditional overlap with simulated masks improved while detection and clean-reference agreement declined. |
 | [Intensity inversion](intensity_inversion.ipynb) | Reversed detector polarity. Explicit inversion recovered the native counts and the original segmentation. |
+| [Dtype-range conversion](dtype_range_to_float32.ipynb) | Compare scaled detector intensities with a plain float cast using fixed Sobel thresholds. |
+| [Fixed intensity gain](intensity_gain.ipynb) | Apply known gain to an attenuated image with added read noise and compare Sobel detections. |
+| [Fixed-range intensity clipping](intensity_clip.ipynb) | Clamp outliers and test the complete four-step intensity preparation before Sobel2D. |
 | [Gaussian filtering](gaussian.ipynb) | Additive readout noise. Image error fell, while the illustrated setting recovered fewer cells relative to the original prediction and to ground truth. Conditional clean-reference mask IoU increased. |
 | [Median filtering](median.ipynb) | Salt-and-pepper defects. Median removed much of the defect signal and recovered more cells relative to both references. |
 | [Total variation](total_variation.ipynb) | Read noise with a known geometric reference. The comparison separates denoising, detection and matched-mask geometry. |

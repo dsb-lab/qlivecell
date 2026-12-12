@@ -1161,6 +1161,9 @@ at that directory. Use a separate results directory for a fresh tracking run.
 | Gamma correction | Power-law intensity redistribution | [gamma_correction.ipynb](examples/preprocessing/gamma_correction.ipynb) |
 | Sigmoid correction | Contrast adjustment around a selected intensity | [sigmoid_correction.ipynb](examples/preprocessing/sigmoid_correction.ipynb) |
 | Intensity inversion | Bright–dark reversal between known intensity bounds | [intensity_inversion.ipynb](examples/preprocessing/intensity_inversion.ipynb) |
+| Dtype-range conversion | Fixed integer dtype scaling to float32 | [dtype_range_to_float32.ipynb](examples/preprocessing/dtype_range_to_float32.ipynb) |
+| Fixed intensity gain | Scalar multiplication in the working precision | [intensity_gain.ipynb](examples/preprocessing/intensity_gain.ipynb) |
+| Fixed-range intensity clipping | Explicit endpoints without intensity rescaling | [intensity_clip.ipynb](examples/preprocessing/intensity_clip.ipynb) |
 | Gaussian | Spatial smoothing of high-frequency noise | [gaussian.ipynb](examples/preprocessing/gaussian.ipynb) |
 | Median | Removal of impulsive intensity outliers | [median.ipynb](examples/preprocessing/median.ipynb) |
 | Anscombe transformation | Approximate Poisson variance stabilization | [anscombe_transform.ipynb](examples/preprocessing/anscombe_transform.ipynb) |
@@ -1183,14 +1186,15 @@ at that directory. Use a separate results directory for a fresh tracking run.
 
 Launch JupyterLab or Jupyter Notebook from the repository root. Open a notebook
 with a Python kernel that has the current qlivecell checkout, IPython,
-ipykernel, and Matplotlib. The preprocessing notebooks use both the
+ipykernel, and Matplotlib. The fixed-intensity notebooks use model-free
+Sobel2D on synthetic data. The learned-model comparisons use both the
 `cellpose` and `stardist` extras, with the
 [`cpsam_v2` checkpoint](https://cellpose.readthedocs.io/en/latest/models.html)
 and the [`2D_versatile_fluo` checkpoint](https://github.com/stardist/stardist#pretrained-models-for-2d).
 The isotropization notebook uses direct 3D Cellpose.
 See [Installation](#installation) for the TensorFlow runtime.
-Select **Restart Kernel and Run All**. The preprocessing notebooks use
-CPU for StarDist by default. Set Cellpose's `use_gpu=False` for CPU inference.
+Select **Restart Kernel and Run All**. The StarDist comparisons use the CPU
+by default. Set Cellpose's `use_gpu=False` for CPU inference.
 The [preprocessing guide](examples/preprocessing/README.md#notebook-index)
 describes the local checkpoint path and intensity preparation.
 
@@ -1267,7 +1271,7 @@ intensity-weighted centers, visualization, and manual corrections use the
 reference hyperstack. Reopening uses the saved masks and reference images
 without regenerating preprocessed images.
 
-The preprocessing milestone includes 31 available operations, including native-grid
+The preprocessing milestone includes 34 available operations, including native-grid
 intensity corrections, spatial resampling, and isotropization. The
 [preprocessing catalogue](examples/preprocessing/README.md) records limitations
 and future operations. M10 will address persistence of operation parameters
