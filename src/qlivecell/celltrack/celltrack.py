@@ -212,15 +212,7 @@ class cellSegTrack(object):
         preprocessing_args=None,
     ):
         # check and fill segmentation arguments
-        check_segmentation_args(
-            segmentation_args,
-            available_segmentation=[
-                "cellpose2D",
-                "cellpose3D",
-                "stardist2D",
-                "stardist3D",
-            ],
-        )
+        check_segmentation_args(segmentation_args)
         self._seg_args, self._seg_method_args = fill_segmentation_args(
             segmentation_args
         )
@@ -393,8 +385,9 @@ class cellSegTrack(object):
         self._tz_actions = []
 
     def init_CT_info(self):
-        segargs = deepcopy(self._seg_args)
+        segargs = self._seg_args.copy()
         segargs["model"] = None
+        segargs = deepcopy(segargs)
         args = {
             "seg_args": segargs,
             "track_args": self._track_args,

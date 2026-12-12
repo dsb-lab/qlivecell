@@ -141,7 +141,7 @@ Each selection uses zero-based source channel indices.
 Set `input_channels` explicitly when segmenting multichannel
 images and set `analysis_channel` for a new multichannel
 experiment. The analysis channel supplies native intensity
-measurements, including the current 2D intensity gate.
+measurements, including the intensity gate for StarDist2D and Cellpose2D.
 Single-channel defaults select channel 0. When reopening results
 without inference, omit the model input channels and reuse the
 recorded analysis channel. An explicitly different analysis
@@ -149,6 +149,23 @@ channel is rejected. `plot_args["channels"]` only controls
 display and defaults to all source channels. With more than three
 display channels, the correction GUI overlays additional channels
 in the existing RGB slots in order.
+
+### Custom 2D segmentation
+
+Set `method="custom2D"` in `segmentation_args` and pass a function or
+callable object as `model`. Select source channels with `input_channels`.
+Extra settings in the same dictionary, such as `threshold`, are passed to
+the callable as keyword arguments.
+
+The callable receives one prepared `CYX` plane, even for one channel.
+Return a `YX` integer instance raster on that plane's grid, with zero
+for background and positive IDs for objects. qlivecell restores labels
+to the native grid after spatial preprocessing and extracts the instance
+masks. Custom predictions bypass the built-in 2D intensity gate.
+
+Use `load()` without the callable to reopen saved masks.
+The [custom2D notebook](examples/segmentation/custom2D.ipynb) shows the
+complete workflow with thresholding and connected-component labeling.
 
 ### Optional image preprocessing
 
@@ -1018,7 +1035,7 @@ rasters and `info.json` for reopening and editing experiments.
 
 - **2D time lapse** · [Generate images](examples/artifitial_data/generate_2D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_2D.py)
 - **3D time lapse** · [Generate volumes](examples/artifitial_data/generate_3D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_3D.py)
-- **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb)
+- **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
 
 The tracking scripts use Cellpose-SAM v2. The 3D script segments planes and

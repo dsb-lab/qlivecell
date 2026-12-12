@@ -94,6 +94,7 @@ def cell_segmentation3D_from2D(
     Outlines = []
     Masks = []
     cellpose = "cellpose" in segmentation_args["method"]
+    custom = segmentation_args["method"] == "custom2D"
 
     lost = 0
     slices = stack.shape[0]
@@ -104,8 +105,12 @@ def cell_segmentation3D_from2D(
         signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
-        img = plane[0] if not cellpose and plane.shape[0] == 1 else plane
-        if cellpose:
+        img = plane[0] if not (cellpose or custom) and plane.shape[0] == 1 else plane
+        if custom:
+            if np.shares_memory(img, stack) or np.shares_memory(img, reference):
+                img = img.copy()
+            raster = segmentation_args["model"](img, **segmentation_method_args)
+        elif cellpose:
             raster = cell_segmentation2D_cellpose(
                 img, segmentation_args, segmentation_method_args, reference=reference[z]
             )
@@ -117,16 +122,18 @@ def cell_segmentation3D_from2D(
         raster = np.asarray(raster)
         if raster.shape != (signal.shape if spatial_shape is None else spatial_shape):
             raise ValueError("2D segmentation must return a matching YX label raster.")
+        if custom and raster.dtype.kind not in "iu":
+            raise ValueError("custom2D must return an integer YX label raster.")
         if spatial_shape is not None:
             raster, plane_lost = restore_native_labels(raster, signal.shape, min_size=min_size)
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if masks else 0
+        min_signal = 0.05 * np.max(signal) if masks and not custom else 0
         retained_masks = []
         outlines = []
         for mask in masks:
-            if np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+            if not custom and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
             outlines.append(outline_from_mask_nb(mask))
@@ -222,7 +229,7 @@ def cell_segmentation3D(
         expected = getattr(getattr(model, "config", None), "n_channel_in", None)
         if isinstance(expected, (int, np.integer)) and channel_count != expected:
             raise ValueError(f"This StarDist model requires {expected} input channels, got {channel_count}.")
-    else:
+    elif "cellpose" in method:
         segmentation_method_args = _cellpose_args(model, channel_count, segmentation_method_args)
 
     min_size = 0
@@ -251,7 +258,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -261,6 +268,8 @@ def check_segmentation_args(
 
         if segmentation_args["method"] not in available_segmentation:
             raise Exception("invalid segmentation method")
+        if segmentation_args["method"] == "custom2D" and not callable(segmentation_args["model"]):
+            raise TypeError("custom2D requires a callable model.")
     return
 
 
@@ -277,7 +286,9 @@ def fill_segmentation_args(segmentation_args):
         new_segmentation_args["input_channels"] = segmentation_args.get("input_channels")
         return new_segmentation_args, dict()
 
-    if "cellpose" in segmentation_method:
+    if segmentation_method == "custom2D":
+        seg_method_args = {}
+    elif "cellpose" in segmentation_method:
         if "channels" in segmentation_args:
             raise ValueError("Use segmentation_args['input_channels'] for source channel selection.")
         model = segmentation_args["model"]
@@ -299,7 +310,7 @@ def fill_segmentation_args(segmentation_args):
     for sarg in segmentation_args.keys():
         if sarg in new_segmentation_args.keys():
             new_segmentation_args[sarg] = segmentation_args[sarg]
-        elif sarg in seg_method_args.keys():
+        elif segmentation_method == "custom2D" or sarg in seg_method_args.keys():
             seg_method_args[sarg] = segmentation_args[sarg]
         else:
             raise Exception(
