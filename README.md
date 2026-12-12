@@ -213,6 +213,37 @@ several interior distance peaks can split, and touching objects with one
 retained peak can merge. The [watershed2D notebook](examples/segmentation/watershed2D.ipynb)
 shows segmentation and reopening on the native grid.
 
+### Watershed 3D segmentation
+
+Set `method="watershed3D"` in `segmentation_args` for direct volumetric
+segmentation. Watershed3D uses one prepared channel and the same required
+intensity threshold and working-grid `min_distance` (default 3) as Watershed2D.
+
+```python
+segmentation_args = dict(
+    method="watershed3D", input_channels=[0], threshold=60, min_distance=8,
+)
+preprocessing_args = []
+```
+
+The distance transform uses the resolved native ZYX voxel sizes. After
+plane resampling it uses native Z and the achieved YX spacing. After
+volume resampling or isotropization it uses the achieved ZYX spacing,
+including the effect of rounding the working dimensions. If any axis
+lacks calibration, the distance transform uses unit sampling on all axes.
+Physical resampling still requires calibration for the axes it transforms.
+
+`min_distance` measures working-grid index steps, so peak suppression can
+span different physical distances along different axes. Fallback markers
+for unseeded foreground components can be closer than this setting. To
+make marker spacing more uniform in physical space, use volume-scope
+`isotropization` with a `target_spacing_um` suited to the experiment.
+Resampling can change the intensity mask. Weak fluorescence, irregular
+objects and touching objects remain subject to the same threshold and
+peak limitations as in 2D. The
+[watershed3D notebook](examples/segmentation/watershed3D.ipynb) shows
+segmentation and native-grid reopening on an anisotropic volume.
+
 ### Optional image preprocessing
 
 See the [preprocessing guide and catalogue](examples/preprocessing/README.md)

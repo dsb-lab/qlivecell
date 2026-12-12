@@ -8,7 +8,7 @@ from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
 from .preprocessing import preprocess_image, preprocess_planes
 from .segmentation_tools import check3Dmethod
-from .watershed import watershed2D
+from .watershed import watershed2D, watershed3D
 from .spatial_resampling import SPATIAL_METHODS, resample_image, restore_native_labels, warn_spatial_loss
 
 
@@ -172,7 +172,9 @@ def cell_segmentation3D_from3D(
 ):
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
     custom = segmentation_args["method"] == "custom3D"
-    if custom:
+    if segmentation_args["method"] == "watershed3D":
+        raster = watershed3D(stack, **segmentation_method_args)
+    elif custom:
         raster = np.asarray(segmentation_args["model"](stack, **segmentation_method_args))
     elif "cellpose" in segmentation_args["method"]:
         raster = np.asarray(cell_segmentation3D_cellpose(
@@ -204,7 +206,7 @@ def cell_segmentation3D_from3D(
 
 def cell_segmentation3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, analysis_channel=0, channel_selection=None,
-    preprocessing_args=(), time_index=None,
+    preprocessing_args=(), time_index=None, voxel_size=(None, None, None),
 ):
     """Segment selected ZCYX channels and measure intensity on the native reference."""
     if reference is None:
@@ -228,7 +230,7 @@ def cell_segmentation3D(
         if shape != native_shape:
             spatial_shape = shape
     if volume:
-        if method == "custom3D" and channel_selection is not None:
+        if method in ("custom3D", "watershed3D") and channel_selection is not None:
             stack = stack[:, channel_selection]
             channel_selection = None
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
@@ -257,6 +259,15 @@ def cell_segmentation3D(
     if volume:
         if spatial_shape is not None:
             stack = resample_image(stack, spatial_shape)
+        if method == "watershed3D":
+            spacing = voxel_size
+            if spatial_shape is not None:
+                spacing = spatial["voxel_size_um"]
+                if spatial["scope"] == "plane":
+                    spacing = (voxel_size[0], *spacing)
+            if None in spacing:
+                spacing = None
+            segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
         if method == "custom3D" and (
             np.shares_memory(stack, source) or np.shares_memory(stack, reference)
         ):
@@ -275,18 +286,18 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D", "custom3D", "watershed2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D", "custom3D", "watershed2D", "watershed3D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
     else:
-        if segmentation_args["method"] != "watershed2D" and "model" not in segmentation_args:
+        if segmentation_args["method"] not in ("watershed2D", "watershed3D") and "model" not in segmentation_args:
             raise Exception("no model provided")
 
         if segmentation_args["method"] not in available_segmentation:
             raise Exception("invalid segmentation method")
-        if segmentation_args["method"] == "watershed2D" and "threshold" not in segmentation_args:
-            raise ValueError("watershed2D requires a foreground threshold.")
+        if segmentation_args["method"] in ("watershed2D", "watershed3D") and "threshold" not in segmentation_args:
+            raise ValueError(f'{segmentation_args["method"]} requires a foreground threshold.')
         if segmentation_args["method"] in ("custom2D", "custom3D") and not callable(segmentation_args["model"]):
             raise TypeError(f'{segmentation_args["method"]} requires a callable model.')
     return
@@ -305,7 +316,10 @@ def fill_segmentation_args(segmentation_args):
         new_segmentation_args["input_channels"] = segmentation_args.get("input_channels")
         return new_segmentation_args, dict()
 
-    if segmentation_method == "watershed2D":
+    if segmentation_method == "watershed3D":
+        seg_method_args = dict(get_default_args(watershed3D), threshold=None)
+        seg_method_args.pop("spacing")
+    elif segmentation_method == "watershed2D":
         seg_method_args = dict(get_default_args(watershed2D), threshold=None)
     elif segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}

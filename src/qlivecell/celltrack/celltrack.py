@@ -820,6 +820,7 @@ class cellSegTrack(object):
                 stack_seg, self._seg_args, seg_m_args, reference=reference,
                 analysis_channel=self.analysis_channel, channel_selection=channel_selection,
                 preprocessing_args=operations, time_index=t,
+                voxel_size=self.calibration["voxel_size_um"],
             )
             del stack_seg, reference
 
