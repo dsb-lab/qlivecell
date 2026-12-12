@@ -185,6 +185,34 @@ without the callable to reopen saved masks.
 The [custom3D notebook](examples/segmentation/custom3D.ipynb) uses
 volume-wise normalization, thresholding, and connected-component labeling.
 
+### Watershed 2D segmentation
+
+Set `method="watershed2D"` in `segmentation_args` and leave out
+`model`. Choose one source channel with `input_channels`, or use
+preprocessing that produces one channel. For example, on a prepared
+image with intensities from 0 to 120 counts:
+
+```python
+segmentation_args = {
+    "method": "watershed2D",
+    "input_channels": [0],
+    "threshold": 60,
+    "min_distance": 8,
+}
+```
+
+Pixels strictly above `threshold` form the foreground. Set this required
+cutoff in the prepared image's intensity units. The watershed uses local
+maxima of the distance to background as markers. `min_distance` defaults
+to 3 working-grid pixel steps and controls peak separation. An isolated
+foreground component gets a marker even if peak suppression removes its
+candidates.
+
+Weak fluorescence can fall below the cutoff. Irregular objects with
+several interior distance peaks can split, and touching objects with one
+retained peak can merge. The [watershed2D notebook](examples/segmentation/watershed2D.ipynb)
+shows segmentation and reopening on the native grid.
+
 ### Optional image preprocessing
 
 See the [preprocessing guide and catalogue](examples/preprocessing/README.md)
