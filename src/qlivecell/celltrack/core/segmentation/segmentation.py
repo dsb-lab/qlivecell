@@ -167,16 +167,21 @@ def cell_segmentation3D_from3D(
     min_size=0, time_index=None,
 ):
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
-    if "cellpose" in segmentation_args["method"]:
-        segmentation_function = cell_segmentation3D_cellpose
+    custom = segmentation_args["method"] == "custom3D"
+    if custom:
+        raster = np.asarray(segmentation_args["model"](stack, **segmentation_method_args))
+    elif "cellpose" in segmentation_args["method"]:
+        raster = np.asarray(cell_segmentation3D_cellpose(
+            stack, segmentation_args, segmentation_method_args, reference=reference,
+        ))
     else:
-        segmentation_function = cell_segmentation3D_stardist
-
-    raster = np.asarray(
-        segmentation_function(stack, segmentation_args, segmentation_method_args, reference=reference)
-    )
+        raster = np.asarray(cell_segmentation3D_stardist(
+            stack, segmentation_args, segmentation_method_args, reference=reference,
+        ))
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
+    if custom and raster.dtype.kind not in "iu":
+        raise ValueError("custom3D must return an integer ZYX label raster.")
     if native_shape is not None:
         raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
         warn_spatial_loss(lost, time_index, "3D")
@@ -200,6 +205,7 @@ def cell_segmentation3D(
     """Segment selected ZCYX channels and measure intensity on the native reference."""
     if reference is None:
         reference = stack
+    source = stack
     method = segmentation_args["method"]
     model = segmentation_args["model"]
     volume = check3Dmethod(method)
@@ -218,6 +224,9 @@ def cell_segmentation3D(
         if shape != native_shape:
             spatial_shape = shape
     if volume:
+        if method == "custom3D" and channel_selection is not None:
+            stack = stack[:, channel_selection]
+            channel_selection = None
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
     channel_count = stack.shape[1] if channel_selection is None else len(channel_selection)
     if not volume and any(args["method"] == "channel_combination" for args in preprocessing_args):
@@ -244,6 +253,10 @@ def cell_segmentation3D(
     if volume:
         if spatial_shape is not None:
             stack = resample_image(stack, spatial_shape)
+        if method == "custom3D" and (
+            np.shares_memory(stack, source) or np.shares_memory(stack, reference)
+        ):
+            stack = stack.copy()
         return cell_segmentation3D_from3D(
             stack, segmentation_args, segmentation_method_args, reference=reference,
             native_shape=native_shape if spatial_shape is not None else None,
@@ -258,7 +271,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D", "custom3D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -268,8 +281,8 @@ def check_segmentation_args(
 
         if segmentation_args["method"] not in available_segmentation:
             raise Exception("invalid segmentation method")
-        if segmentation_args["method"] == "custom2D" and not callable(segmentation_args["model"]):
-            raise TypeError("custom2D requires a callable model.")
+        if segmentation_args["method"] in ("custom2D", "custom3D") and not callable(segmentation_args["model"]):
+            raise TypeError(f'{segmentation_args["method"]} requires a callable model.')
     return
 
 
@@ -286,7 +299,7 @@ def fill_segmentation_args(segmentation_args):
         new_segmentation_args["input_channels"] = segmentation_args.get("input_channels")
         return new_segmentation_args, dict()
 
-    if segmentation_method == "custom2D":
+    if segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}
     elif "cellpose" in segmentation_method:
         if "channels" in segmentation_args:
@@ -310,7 +323,7 @@ def fill_segmentation_args(segmentation_args):
     for sarg in segmentation_args.keys():
         if sarg in new_segmentation_args.keys():
             new_segmentation_args[sarg] = segmentation_args[sarg]
-        elif segmentation_method == "custom2D" or sarg in seg_method_args.keys():
+        elif segmentation_method in ("custom2D", "custom3D") or sarg in seg_method_args.keys():
             seg_method_args[sarg] = segmentation_args[sarg]
         else:
             raise Exception(

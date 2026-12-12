@@ -167,6 +167,24 @@ Use `load()` without the callable to reopen saved masks.
 The [custom2D notebook](examples/segmentation/custom2D.ipynb) shows the
 complete workflow with thresholding and connected-component labeling.
 
+### Custom 3D segmentation
+
+Set `method="custom3D"` in `segmentation_args` and pass a function or
+callable object as `model`. qlivecell selects source channels in the
+order given by `input_channels`, applies the configured preprocessing,
+and forwards extra settings such as `threshold` as keyword arguments.
+The callable receives one prepared `ZCYX` volume per time point, with
+the channel axis present even for one channel.
+
+Return a matching `ZYX` integer instance raster with zero for background
+and a positive ID for each object. Voxels with the same ID form one
+instance across Z. qlivecell restores labels to the native grid after
+spatial preprocessing and extracts the instance masks. Use `load()`
+without the callable to reopen saved masks.
+
+The [custom3D notebook](examples/segmentation/custom3D.ipynb) uses
+volume-wise normalization, thresholding, and connected-component labeling.
+
 ### Optional image preprocessing
 
 See the [preprocessing guide and catalogue](examples/preprocessing/README.md)

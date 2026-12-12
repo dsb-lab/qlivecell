@@ -129,7 +129,7 @@ def test_custom_callable_uses_python_keyword_errors():
 @pytest.mark.parametrize("options, error, message", [
     ({"method": "custom2D"}, Exception, "no model provided"),
     ({"method": "custom2D", "model": None}, TypeError, "requires a callable model"),
-    ({"method": "custom3D", "model": lambda image: image}, Exception, "invalid segmentation method"),
+    ({"method": "custom3D", "model": None}, TypeError, "custom3D requires a callable model"),
 ])
 def test_invalid_custom_configuration(options, error, message):
     with pytest.raises(error, match=message):
