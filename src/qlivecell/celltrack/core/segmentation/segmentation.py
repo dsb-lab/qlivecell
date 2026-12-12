@@ -8,6 +8,7 @@ from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
 from .preprocessing import preprocess_image, preprocess_planes
 from .segmentation_tools import check3Dmethod
+from .sobel import sobel2D
 from .watershed import watershed2D, watershed3D
 from .spatial_resampling import SPATIAL_METHODS, resample_image, restore_native_labels, warn_spatial_loss
 
@@ -97,6 +98,7 @@ def cell_segmentation3D_from2D(
     cellpose = "cellpose" in segmentation_args["method"]
     custom = segmentation_args["method"] == "custom2D"
     watershed = segmentation_args["method"] == "watershed2D"
+    sobel = segmentation_args["method"] == "sobel2D"
 
     lost = 0
     slices = stack.shape[0]
@@ -107,11 +109,13 @@ def cell_segmentation3D_from2D(
         signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
-        img = plane[0] if not (cellpose or custom or watershed) and plane.shape[0] == 1 else plane
+        img = plane[0] if not (cellpose or custom or watershed or sobel) and plane.shape[0] == 1 else plane
         if custom:
             if np.shares_memory(img, stack) or np.shares_memory(img, reference):
                 img = img.copy()
             raster = segmentation_args["model"](img, **segmentation_method_args)
+        elif sobel:
+            raster = sobel2D(img, **segmentation_method_args)
         elif watershed:
             raster = watershed2D(img, **segmentation_method_args)
         elif cellpose:
@@ -133,11 +137,11 @@ def cell_segmentation3D_from2D(
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if masks and not (custom or watershed) else 0
+        min_signal = 0.05 * np.max(signal) if masks and not (custom or watershed or sobel) else 0
         retained_masks = []
         outlines = []
         for mask in masks:
-            if not (custom or watershed) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+            if not (custom or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
             outlines.append(outline_from_mask_nb(mask))
@@ -286,12 +290,12 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D", "custom3D", "watershed2D", "watershed3D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
     else:
-        if segmentation_args["method"] not in ("watershed2D", "watershed3D") and "model" not in segmentation_args:
+        if segmentation_args["method"] not in ("watershed2D", "watershed3D", "sobel2D") and "model" not in segmentation_args:
             raise Exception("no model provided")
 
         if segmentation_args["method"] not in available_segmentation:
@@ -316,7 +320,9 @@ def fill_segmentation_args(segmentation_args):
         new_segmentation_args["input_channels"] = segmentation_args.get("input_channels")
         return new_segmentation_args, dict()
 
-    if segmentation_method == "watershed3D":
+    if segmentation_method == "sobel2D":
+        seg_method_args = get_default_args(sobel2D)
+    elif segmentation_method == "watershed3D":
         seg_method_args = dict(get_default_args(watershed3D), threshold=None)
         seg_method_args.pop("spacing")
     elif segmentation_method == "watershed2D":

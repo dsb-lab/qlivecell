@@ -244,6 +244,35 @@ peak limitations as in 2D. The
 [watershed3D notebook](examples/segmentation/watershed3D.ipynb) shows
 segmentation and native-grid reopening on an anisotropic volume.
 
+### Sobel 2D segmentation
+
+Set `method="sobel2D"` without a model and supply one prepared channel.
+
+```python
+segmentation_args = dict(
+    method="sobel2D", input_channels=[0], low_threshold=0.01,
+    high_threshold=0.05, min_component_area=10,
+)
+preprocessing_args = []
+```
+
+The two thresholds use Sobel gradient-magnitude units on the prepared
+float32 plane. Integer inputs are scaled by their dtype range before
+Sobel. Floating inputs retain their intensity scale. Optional
+preprocessing runs first, so smoothing raw integer counts can produce
+a floating input that still uses count units. Set the thresholds
+accordingly. `min_component_area` counts working-grid edge pixels before
+contour filling. It applies to edges rather than filled instance area.
+
+Sobel2D fills external contours. Identical fills keep the lowest
+component ID, and nested fills keep the outer footprint. This can fill
+genuine internal holes. After those rules, every partially overlapping
+candidate is rejected and the count is reported for that plane.
+Unrelated masks preserve their geometry. Touching cells may merge, and
+weak or broken boundaries may be missed. The
+[Sobel2D notebook](examples/segmentation/sobel2D.ipynb) shows irregular
+footprints, thin protrusions, and these ownership rules.
+
 ### Optional image preprocessing
 
 See the [preprocessing guide and catalogue](examples/preprocessing/README.md)
