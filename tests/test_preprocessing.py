@@ -81,8 +81,8 @@ def test_non_streaming_volume_operation_preserves_order(stream_normalization):
     before_volume = normalize(stack[:, channels], 10, 75, axis=(-2, -1))
     expected = before_volume + before_volume[:1] ** 2
     if stream_normalization:
-        expected = normalize(expected, axis=(0, 2, 3))
-    expected = normalize(expected, 5, 85, axis=(-2, -1), clip=True)
+        expected = normalize(expected, np.float64(3), np.float64(99.8), axis=(0, 2, 3))
+    expected = normalize(expected, np.float64(5), np.float64(85), axis=(-2, -1), clip=True)
 
     volume_step = {"method": "test_volume", "scope": "volume"}
     operations = [head, volume_step]

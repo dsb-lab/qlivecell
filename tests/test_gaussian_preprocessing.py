@@ -127,7 +127,7 @@ def test_gaussian_and_normalization_follow_configured_order(sequence):
     for i, method in enumerate(sequence):
         if method == "normalize":
             options.append(dict(method="stardist_normalizer", scope="volume", pmin=10, pmax=82, clip=True))
-            expected = normalize(expected, 10, 82, axis=(0, 2, 3), clip=True)
+            expected = normalize(expected, np.float64(10), np.float64(82), axis=(0, 2, 3), clip=True)
         else:
             sigma = 0.8 + i * 0.4
             options.append(dict(method="gaussian", scope=method, sigma=sigma, sigma_units="px"))

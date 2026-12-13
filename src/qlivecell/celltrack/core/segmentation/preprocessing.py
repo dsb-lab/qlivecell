@@ -283,7 +283,7 @@ def stardist_normalizer(image, scope, pmin, pmax, clip):
     from csbdeep.utils import normalize
 
     axes = (-2, -1) if scope == "plane" else (0, 2, 3)
-    return normalize(image, pmin, pmax, axis=axes, clip=clip)
+    return normalize(image, np.float64(pmin), np.float64(pmax), axis=axes, clip=clip)
 
 
 def preprocess_image(image, operations, *, time_index=None, z_index=None, native_reference=None, _kernels=None):

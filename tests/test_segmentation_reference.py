@@ -41,7 +41,7 @@ def test_segmentation_preserves_reference_and_native_results(tmp_path, method, g
         preprocessing_args.append({"method": "stardist_normalizer", "scope": scope})
         axes = (0, 2, 3) if scope == "volume" else (-2, -1)
         for t in range(len(images)):
-            prepared[t] = normalize(prepared[t], axis=axes)
+            prepared[t] = normalize(prepared[t], np.float64(3), np.float64(99.8), axis=axes)
 
     source = tmp_path / "movie.ome.tif"
     tifffile.imwrite(source, images, ome=True, photometric="minisblack", metadata={"axes": "TZCYX"})
