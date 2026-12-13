@@ -77,7 +77,8 @@ three channels in the order supplied. Use `gpu=False` for CPU
 inference. For GPU inference, select a PyTorch build for your
 driver and platform before installing the Cellpose extra, and
 verify `torch.cuda.is_available()`. The TensorFlow extras
-configure StarDist's runtime. [Cellpose settings](https://cellpose.readthedocs.io/en/latest/settings.html) · [PyTorch installation](https://pytorch.org/get-started/locally/)
+configure StarDist's runtime. See [Cellpose segmentation](#cellpose-segmentation)
+for the validated DINO setup. [Cellpose settings](https://cellpose.readthedocs.io/en/latest/settings.html) · [PyTorch installation](https://pytorch.org/get-started/locally/)
 
 ### Linux display troubleshooting
 
@@ -149,6 +150,105 @@ channel is rejected. `plot_args["channels"]` only controls
 display and defaults to all source channels. With more than three
 display channels, the correction GUI overlays additional channels
 in the existing RGB slots in order.
+
+### Cellpose segmentation
+
+qlivecell uses `cellpose2D` and `cellpose3D` with a user-initialized
+`models.CellposeModel`. The same methods accept Cellpose-SAM and
+Cellpose-DINO checkpoints. Cellpose provides the network, model
+normalization, tiling and flow-based mask prediction. qlivecell selects
+source channels, runs its configured preprocessing, reconstructs native
+masks and runs tracking and persistence.
+
+| Cellpose generation | Validated checkpoints | Encoder and inference tiles |
+| --- | --- | --- |
+| 3.1.1.2 | `cyto3` | Legacy Cellpose, validated for 2D on CPU and CUDA. |
+| 4.2.1.1 | `cpsam`, `cpsam_v2` | SAM ViT-L. Tile side length is fixed at 256 pixels. |
+| 4.2.1.1 | `cpdino`, `cpdino-vitb` | DINOv3 ViT-L and ViT-B, respectively. Default `bsize` is 384 pixels. Both also ran with `bsize=256`. |
+
+Use a separate environment for each generation. The DINO runs used
+Python 3.11.18, Cellpose 4.2.1.1, PyTorch 2.8.0 with the CUDA 12.8 wheel,
+TorchVision 0.23.0 with the matching CUDA wheel, and DINOv3 0.0.1 from the
+pinned source revision. The recommended Linux profile used NumPy 1.26.4
+and SciPy 1.15.3. The separate NumPy 2.3.5 and SciPy 1.16.3 environment
+was also used for qlivecell regression and Cellpose 4 inference. The
+Cellpose 3.1.1.2 runs used NumPy 1.26.4. Its package requires NumPy below
+2.1. These are tested combinations. [Pinned DINOv3 source](https://github.com/facebookresearch/dinov3/tree/6876159a11b4df116f30f667f8c9888617df0751) · [Cellpose model and tile documentation](https://cellpose.readthedocs.io/en/latest/models.html)
+
+DINO checkpoints require the additional DINOv3 package and its
+runtime dependencies. Use the pinned source with a matching PyTorch and
+TorchVision installation. The Cellpose constructor can download a named
+checkpoint from the official Cellpose registry when it is missing. For
+offline use, place the checkpoint file under its registered name in
+`CELLPOSE_LOCAL_MODELS_PATH` before importing Cellpose, or pass its local
+path to `pretrained_model`. Cellpose constructs the DINO encoder and
+loads the Cellpose checkpoint, so this path does not fetch separate Meta
+pretraining weights. Review the separate model and DINOv3 terms.
+[Cellpose checkpoint registry](https://huggingface.co/mouseland/cellpose-sam/tree/main) · [DINOv3 licence](https://github.com/facebookresearch/dinov3/blob/6876159a11b4df116f30f667f8c9888617df0751/LICENSE.md)
+
+```python
+import torch
+from cellpose import models
+
+model = models.CellposeModel(pretrained_model="cpdino-vitb", gpu=torch.cuda.is_available())
+segmentation_args = {
+    "method": "cellpose2D",
+    "model": model,
+    "input_channels": [0],
+    "batch_size": 1,
+    "normalize": True,
+}
+```
+
+Use `gpu=False` to select CPU and inspect `model.device` to confirm where
+inference runs. In the separate Cellpose 3 environment, initialize the
+legacy model with `models.CellposeModel(gpu=False, model_type="cyto3")`.
+A validated mixed-device profile used Cellpose on CUDA and StarDist on
+CPU. In that configuration, hide GPU devices from TensorFlow before it
+initializes them and leave CUDA visible to PyTorch.
+
+`input_channels` selects original channels in order. With the validated
+Cellpose 4 checkpoints, supply one to three prepared channels. For the
+validated Cellpose 3 `cyto3` model, supply the primary channel first and
+optionally a nuclear channel second. qlivecell selects the channels and
+supplies the required legacy channel argument internally. Keep
+`analysis_channel` separate when the measurement signal is different.
+qlivecell sets `channel_axis` and `z_axis` from its prepared layout.
+
+Cellpose inference settings go in `segmentation_args`. `normalize`
+controls model normalization independently of qlivecell preprocessing.
+`cellprob_threshold` sets the model foreground-score threshold and
+`flow_threshold` controls rejection by flow error in 2D. `min_size`
+sets the minimum mask sample count. When qlivecell changes the inference
+grid it applies the positive minimum size after native reconstruction.
+`batch_size` is the number of Cellpose tiles processed together.
+`tile_overlap` controls the internal tile overlap and `bsize` controls
+its tile side length subject to the checkpoint limits above. These
+options do not set qlivecell batches, the native TIFF geometry or the
+spatial preprocessing scale. [Cellpose inference API](https://cellpose.readthedocs.io/en/latest/api.html)
+
+- **One plane.** `cellpose2D` sends one prepared `CYX` plane to Cellpose.
+- **A stack segmented plane by plane.** `cellpose2D` applies the same
+  operation to each Z section. Use qlivecell’s `concatenation3D_args`
+  to associate sections across Z. This is separate from Cellpose's
+  own upstream stitching option.
+- **Direct 3D.** `cellpose3D` passes a prepared `ZCYX` volume and sets
+  `do_3D=True`. Cellpose estimates flows in three orientations and
+  integrates them in 3D. Its `anisotropy` is a backend setting for the
+  working grid. For square lateral spacing, use the working Z spacing
+  divided by the working lateral spacing when supplying it. After
+  isotropization that ratio is 1 on an isotropic achieved grid. The four
+  Cellpose 4 checkpoints were validated on CUDA using a small Z stack.
+
+Use qlivecell’s `spatial_resampling` or `isotropization` as the final
+preprocessing operation when a different working grid is needed.
+Plane scope changes YX for either method. Volume scope also changes Z
+and requires direct 3D segmentation. qlivecell restores the instance
+labels to the native grid before extracting sparse masks. The native
+reference image remains the source for intensity-dependent measurements.
+Saved results can reopen without the segmentation model.
+
+[Cellpose-DINO segmentation and tracking notebook](examples/segmentation/cellposeDINO.ipynb) · [Four-checkpoint comparison notebook](examples/segmentation/cellpose_comparison.ipynb)
 
 ### InstanSeg 2D segmentation
 
@@ -1188,6 +1288,7 @@ rasters and `info.json` for reopening and editing experiments.
 - **2D time lapse** · [Generate images](examples/artifitial_data/generate_2D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_2D.py)
 - **3D time lapse** · [Generate volumes](examples/artifitial_data/generate_3D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_3D.py)
 - **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb)
+- **Cellpose-DINO** · [Segment and track](examples/segmentation/cellposeDINO.ipynb) · [Compare four checkpoints](examples/segmentation/cellpose_comparison.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
 
 The tracking scripts use Cellpose-SAM v2. The 3D script segments planes and
