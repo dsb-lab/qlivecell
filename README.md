@@ -150,6 +150,52 @@ display and defaults to all source channels. With more than three
 display channels, the correction GUI overlays additional channels
 in the existing RGB slots in order.
 
+### InstanSeg 2D segmentation
+
+Pass a preloaded `InstanSeg` predictor as `model`, select source channels
+with `input_channels` and choose one `target` per execution.
+
+```python
+from instanseg import InstanSeg
+
+model = InstanSeg("single_channel_nuclei", device="cpu")
+segmentation_args = {
+    "method": "instanseg2D",
+    "model": model,
+    "input_channels": [0],
+    "target": "nuclei",
+}
+```
+
+Use `target="cells"` with an appropriate whole-cell checkpoint. InstanSeg
+0.1.2 can return nuclei when asked for `"cells"` from a nuclei-only
+checkpoint. Choose the model, channels and target for the biological
+structure you want to segment. Upstream models can also produce both
+compartments together. qlivecell currently stores one compartment per run.
+
+`normalise` defaults to `True` and controls InstanSeg's internal intensity
+normalization. It is independent of qlivecell preprocessing. Optional
+InstanSeg settings are `mask_threshold` (mask pixel score),
+`seed_threshold` (seed peak score), `fg_threshold` (foreground score for
+checkpoints that supply it), `peak_distance` (local peak neighborhood in
+model pixels), `overlap_threshold` (candidate IoU), `window_size` (local
+mask window half-width in model pixels) and `cleanup_fragments`
+(seed-connected mask cleanup). Omitted settings use checkpoint defaults.
+
+Lateral pixel sizes come from the calibrated image or the experiment's
+`calibration` argument. After configured spatial preprocessing, qlivecell
+uses the achieved Y and X spacings. If their difference is at most 1% of
+the larger spacing, it passes their mean in micrometres to InstanSeg.
+This is a qlivecell engineering approximation for the scalar pixel size
+accepted by InstanSeg. Missing lateral spacing or a larger mismatch
+raises an error. Specify measured spacing or explicitly resample to an
+approximately square grid as appropriate. qlivecell restores labels to
+the native grid and reopens saved results without the predictor.
+
+The [InstanSeg 2D notebook](examples/segmentation/instanseg2D.ipynb)
+shows separate nuclei and whole-cell runs, including multichannel input
+and calibrated resampling.
+
 ### Custom 2D segmentation
 
 Set `method="custom2D"` in `segmentation_args` and pass a function or

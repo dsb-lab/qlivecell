@@ -88,6 +88,57 @@ def cell_segmentation2D_stardist(img, segmentation_args, segmentation_method_arg
     return labels
 
 
+def _instanseg_masks(image, model, *, pixel_size, target, normalise, **inference_args):
+    """Return one InstanSeg label raster on the prepared YX grid.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        Selected CYX plane. InstanSeg 0.1.2 infers the channel axis
+        from the smallest dimension.
+    model : instanseg.InstanSeg
+        Preloaded InstanSeg predictor.
+    pixel_size : float
+        Achieved square lateral pixel size in micrometres.
+    target : {"nuclei", "cells"}
+        Compartment to predict.
+    normalise : bool
+        Apply InstanSeg's internal intensity normalization.
+    **inference_args
+        Optional InstanSeg prediction settings. Unset values leave the
+        checkpoint defaults in effect.
+
+    Returns
+    -------
+    numpy.ndarray
+        YX int32 instance IDs with zero as background. InstanSeg maps
+        its labels to this input grid using nearest-neighbor sampling.
+        Only the label tensor is transferred to the host.
+
+    Raises
+    ------
+    ValueError
+        If input axes cannot be inferred safely or the prediction has
+        incompatible dimensions or label values.
+    """
+    if min(image.shape[-2:]) < max(2, image.shape[0]):
+        raise ValueError("InstanSeg requires at least two pixels per spatial axis and CYX channel inference.")
+    tensor = model.eval_small_image(
+        image, pixel_size=pixel_size, target=target, normalise=normalise,
+        return_image_tensor=False, rescale_output=True,
+        **{name: value for name, value in inference_args.items() if value is not None},
+    )
+    result = tensor.detach().cpu().numpy()
+    if result.shape != (1, 1, *image.shape[-2:]):
+        raise ValueError("InstanSeg must return one instance channel on the prepared YX grid.")
+    labels = result[0, 0]
+    if (labels.dtype.kind not in "iuf" or not np.isfinite(labels).all()
+            or np.any(labels < 0) or np.any(labels >= 2**31)
+            or (labels.dtype.kind == "f" and np.any(labels != np.trunc(labels)))):
+        raise ValueError("InstanSeg must return nonnegative integer instance IDs in the int32 range.")
+    return labels.astype(np.int32, copy=False)
+
+
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
     preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
@@ -97,6 +148,7 @@ def cell_segmentation3D_from2D(
     Masks = []
     cellpose = "cellpose" in segmentation_args["method"]
     custom = segmentation_args["method"] == "custom2D"
+    instanseg = segmentation_args["method"] == "instanseg2D"
     watershed = segmentation_args["method"] == "watershed2D"
     sobel = segmentation_args["method"] == "sobel2D"
 
@@ -109,11 +161,14 @@ def cell_segmentation3D_from2D(
         signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
-        img = plane[0] if not (cellpose or custom or watershed or sobel) and plane.shape[0] == 1 else plane
-        if custom:
+        img = plane[0] if not (cellpose or custom or instanseg or watershed or sobel) and plane.shape[0] == 1 else plane
+        if custom or instanseg:
             if np.shares_memory(img, stack) or np.shares_memory(img, reference):
                 img = img.copy()
-            raster = segmentation_args["model"](img, **segmentation_method_args)
+            if instanseg:
+                raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
+            else:
+                raster = segmentation_args["model"](img, **segmentation_method_args)
         elif sobel:
             raster = sobel2D(img, **segmentation_method_args)
         elif watershed:
@@ -137,11 +192,11 @@ def cell_segmentation3D_from2D(
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if masks and not (custom or watershed or sobel) else 0
+        min_signal = 0.05 * np.max(signal) if masks and not (custom or instanseg or watershed or sobel) else 0
         retained_masks = []
         outlines = []
         for mask in masks:
-            if not (custom or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+            if not (custom or instanseg or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
             outlines.append(outline_from_mask_nb(mask))
@@ -233,6 +288,19 @@ def cell_segmentation3D(
             shape = (stack.shape[0], *shape)
         if shape != native_shape:
             spatial_shape = shape
+    if method == "instanseg2D":
+        y, x = voxel_size[-2:] if spatial_shape is None else spatial["voxel_size_um"]
+        if any(value is None or not np.isfinite(value) or value <= 0 for value in (y, x)):
+            raise ValueError("instanseg2D requires known positive Y and X pixel sizes in micrometres.")
+        # Approximate nearly square working pixels by their mean spacing.
+        if abs(y - x) > 0.01 * max(y, x):
+            raise ValueError(
+                "instanseg2D requires approximately square pixels on the prepared grid."
+            )
+        segmentation_method_args = dict(
+            segmentation_method_args,
+            pixel_size=float((y + x) / 2),
+        )
     if volume:
         if method in ("custom3D", "watershed3D") and channel_selection is not None:
             stack = stack[:, channel_selection]
@@ -290,7 +358,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -327,6 +395,26 @@ def fill_segmentation_args(segmentation_args):
         seg_method_args.pop("spacing")
     elif segmentation_method == "watershed2D":
         seg_method_args = dict(get_default_args(watershed2D), threshold=None)
+    elif segmentation_method == "instanseg2D":
+        target = segmentation_args.get("target")
+        if target not in ("nuclei", "cells"):
+            raise ValueError("instanseg2D requires target='nuclei' or target='cells'.")
+        model = segmentation_args["model"]
+        if not callable(getattr(model, "eval_small_image", None)):
+            raise TypeError("instanseg2D requires a preloaded InstanSeg predictor.")
+        if not isinstance(segmentation_args.get("normalise", True), bool):
+            raise TypeError("instanseg2D normalise must be True or False.")
+        seg_method_args = {
+            "target": target,
+            "normalise": True,
+            "mask_threshold": None,
+            "seed_threshold": None,
+            "fg_threshold": None,
+            "peak_distance": None,
+            "overlap_threshold": None,
+            "window_size": None,
+            "cleanup_fragments": None,
+        }
     elif segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}
     elif "cellpose" in segmentation_method:
