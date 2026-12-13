@@ -296,6 +296,57 @@ The [InstanSeg 2D notebook](examples/segmentation/instanseg2D.ipynb)
 shows separate nuclei and whole-cell runs, including multichannel input
 and calibrated resampling.
 
+### micro-SAM 2D segmentation
+
+Initialize a micro-SAM v2 predictor and segmenter, then pass the pair to
+`microsam2D`. Choose the automatic mode when building the pair.
+
+```python
+from micro_sam.v2.automatic_segmentation import get_predictor_and_segmenter
+
+model = get_predictor_and_segmenter(
+    model_type="hvit_t_cells", device="cpu", segmentation_mode="ais",
+)
+segmentation_args = {
+    "method": "microsam2D",
+    "model": model,
+    "input_channels": [0],
+}
+```
+
+Use `segmentation_mode="amg"` for grid prompts or `"apg"` for automatic
+prompts from learned predictions. The factory accepts the device,
+checkpoint and AMG initialization settings such as `points_per_side`
+and `points_per_batch`. Install micro-SAM in its own validated
+[dependency profile](examples/segmentation/README.md#micro-sam-dependency-profile).
+
+qlivecell passes one prepared fluorescence channel per Z plane. Select
+one original channel or explicitly combine selected channels in
+preprocessing. Micro-SAM applies its own intensity normalization and
+uses its automatic tiling on large working planes. qlivecell restores
+integer labels to the native grid after spatial preprocessing and
+extracts the instance masks. This method uses the existing plane-wise
+3D concatenation when enabled. Saved results can reopen without the
+model.
+
+| Engine | Optional generation settings |
+| --- | --- |
+| AIS | `foreground_threshold`, `density_threshold`, `min_size` |
+| AMG | `min_object_size`, `max_object_size`, `with_background` |
+| APG | `foreground_threshold`, `candidate_threshold`, `score_threshold`, `max_overlap`, `min_size` |
+
+Omit settings to use the loaded model's defaults. Area thresholds count
+working-grid pixels. In AMG, `with_background=True` removes the largest
+raster ID as presumed background. This can remove a genuine foreground
+object. Use `False` to disable the heuristic. AMG lets smaller candidates
+paint over overlapping pixels from larger ones. APG gives higher-scoring
+candidates first claim and rejects excess overlap. qlivecell consumes the
+exclusive raster produced by the selected engine.
+
+The [micro-SAM example](examples/segmentation/microsam2D.ipynb) compares
+AIS, AMG and APG on the same simulated fluorescence movie and reopens
+all three sets of tracked masks.
+
 ### Custom 2D segmentation
 
 Set `method="custom2D"` in `segmentation_args` and pass a function or

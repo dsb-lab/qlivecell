@@ -139,6 +139,38 @@ def _instanseg_masks(image, model, *, pixel_size, target, normalise, **inference
     return labels.astype(np.int32, copy=False)
 
 
+def _microsam_masks(image, model, **generate_args):
+    """Segment one prepared CYX plane with the initialized micro-SAM pair.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        A single prepared fluorescence channel in CYX order.
+    model : tuple
+        The predictor and segmenter returned by the micro-SAM v2 factory.
+    **generate_args
+        Optional upstream mask generation settings. Unset values leave
+        upstream defaults in effect.
+
+    Returns
+    -------
+    numpy.ndarray
+        YX instance labels on the prepared grid, with zero as background.
+    """
+    if image.shape[0] != 1:
+        raise ValueError("microsam2D requires one prepared input channel.")
+    if min(image.shape[-2:]) < 2:
+        raise ValueError("microsam2D requires at least two pixels along Y and X.")
+
+    from micro_sam.v2.automatic_segmentation import automatic_instance_segmentation
+
+    predictor, segmenter = model
+    return automatic_instance_segmentation(
+        predictor, segmenter, image[0], ndim=2, verbose=False,
+        **{name: value for name, value in generate_args.items() if value is not None},
+    )
+
+
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
     preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
@@ -149,6 +181,7 @@ def cell_segmentation3D_from2D(
     cellpose = "cellpose" in segmentation_args["method"]
     custom = segmentation_args["method"] == "custom2D"
     instanseg = segmentation_args["method"] == "instanseg2D"
+    microsam = segmentation_args["method"] == "microsam2D"
     watershed = segmentation_args["method"] == "watershed2D"
     sobel = segmentation_args["method"] == "sobel2D"
 
@@ -161,12 +194,14 @@ def cell_segmentation3D_from2D(
         signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
-        img = plane[0] if not (cellpose or custom or instanseg or watershed or sobel) and plane.shape[0] == 1 else plane
-        if custom or instanseg:
+        img = plane[0] if not (cellpose or custom or instanseg or microsam or watershed or sobel) and plane.shape[0] == 1 else plane
+        if custom or instanseg or microsam:
             if np.shares_memory(img, stack) or np.shares_memory(img, reference):
                 img = img.copy()
             if instanseg:
                 raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
+            elif microsam:
+                raster = _microsam_masks(img, segmentation_args["model"], **segmentation_method_args)
             else:
                 raster = segmentation_args["model"](img, **segmentation_method_args)
         elif sobel:
@@ -187,16 +222,18 @@ def cell_segmentation3D_from2D(
             raise ValueError("2D segmentation must return a matching YX label raster.")
         if custom and raster.dtype.kind not in "iu":
             raise ValueError("custom2D must return an integer YX label raster.")
+        if microsam and raster.dtype.kind not in "iu":
+            raise ValueError("microsam2D must return an integer YX label raster.")
         if spatial_shape is not None:
             raster, plane_lost = restore_native_labels(raster, signal.shape, min_size=min_size)
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if masks and not (custom or instanseg or watershed or sobel) else 0
+        min_signal = 0.05 * np.max(signal) if masks and not (custom or instanseg or microsam or watershed or sobel) else 0
         retained_masks = []
         outlines = []
         for mask in masks:
-            if not (custom or instanseg or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+            if not (custom or instanseg or microsam or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
             outlines.append(outline_from_mask_nb(mask))
@@ -358,7 +395,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -414,6 +451,24 @@ def fill_segmentation_args(segmentation_args):
             "overlap_threshold": None,
             "window_size": None,
             "cleanup_fragments": None,
+        }
+    elif segmentation_method == "microsam2D":
+        model = segmentation_args["model"]
+        if not isinstance(model, tuple) or len(model) != 2 or model[0] is None:
+            raise TypeError("microsam2D requires a preloaded (predictor, segmenter) pair.")
+        if not (callable(getattr(model[1], "initialize", None))
+                and callable(getattr(model[1], "generate", None))):
+            raise TypeError("microsam2D requires a preloaded (predictor, segmenter) pair.")
+        seg_method_args = {
+            "foreground_threshold": None,
+            "density_threshold": None,
+            "min_size": None,
+            "min_object_size": None,
+            "max_object_size": None,
+            "with_background": None,
+            "candidate_threshold": None,
+            "score_threshold": None,
+            "max_overlap": None,
         }
     elif segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}
