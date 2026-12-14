@@ -57,7 +57,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
                                           "z_th": 2, "z_th_units": "planes"},
                            batch_args={"name_format": "frame{:04d}", "dtype": "uint8",
                                        "batch_size": 3, "batch_overlap": 1})
-    tracker.cell_segmentation()
+    tracker.segment()
     assert seen == list(range(5))
     info = json.loads((results / "info.json").read_text())
     expected_source = {
@@ -68,7 +68,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
         "rescale": {"dtype": "uint8", "bounds": [0, 65535]},
     }
     assert info["source"] == expected_source
-    tracker.cell_tracking()
+    tracker.track()
     tracker.load(load_ct_info=False)
     tracker.apoptotic_events.append(List([2, 4]))
     tracker.mitotic_events.append(List([List([0, 1]), List([1, 2]), List([2, 2])]))

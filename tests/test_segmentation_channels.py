@@ -60,9 +60,9 @@ def test_model_analysis_and_display_channels_are_independent(tmp_path, channel_m
                            "z_th": 0, "z_th_units": "planes"},
         )
         np.testing.assert_array_equal(tracker.hyperstack, images[:1])
-        tracker.cell_segmentation()
+        tracker.segment()
         with patch("qlivecell.celltrack.celltrack.get_labels_centers", wraps=get_labels_centers) as measure:
-            tracker.cell_tracking()
+            tracker.track()
         for t, call in enumerate(measure.call_args_list):
             np.testing.assert_array_equal(call.args[0], images[t:t + 2, :, analysis])
         tracker.load(load_ct_info=False)
@@ -117,7 +117,7 @@ def test_reopen_recovers_analysis_without_segmentation_channels(tmp_path, channe
     options = {"method": "cellpose3D", "model": SimpleNamespace(eval=infer)}
     original = cellSegTrack(source, str(results), analysis_channel=3,
                             segmentation_args=dict(options, input_channels=[2, 0]))
-    original.cell_segmentation()
+    original.segment()
     info = results / "info.json"
     assert load_CT_info(original.path_to_save).args["seg_args"]["input_channels"] == [2, 0]
     saved = json.loads(info.read_text())
@@ -172,7 +172,7 @@ def test_multichannel_input_roles_must_be_explicit_for_new_segmentation(tmp_path
         cellSegTrack(source, str(results), analysis_channel=1, segmentation_args=dict(args, channels=[0, 0]))
     tracker = cellSegTrack(source, str(results), analysis_channel=1, segmentation_args=args)
     with pytest.raises(ValueError, match="input_channels"):
-        tracker.cell_segmentation()
+        tracker.segment()
     model.eval.assert_not_called()
     assert not list(results.glob("*.npy"))
 
@@ -184,7 +184,7 @@ def test_single_channel_defaults(tmp_path):
     model = SimpleNamespace(eval=Mock(return_value=(np.ones_like(image),)))
     tracker = cellSegTrack(source, str(tmp_path / "results"),
                           segmentation_args={"method": "cellpose2D", "model": model})
-    tracker.cell_segmentation()
+    tracker.segment()
     assert tracker.analysis_channel == 0
     assert tracker._plot_args["channels"] == [0]
     np.testing.assert_array_equal(model.eval.call_args.args[0], image[None])
@@ -202,7 +202,7 @@ def test_stardist_uses_configured_channel_count_and_axes(tmp_path, channel_movie
     args = {"method": method, "model": model, "input_channels": channels}
     tracker = cellSegTrack(source, str(tmp_path / "results"), analysis_channel=3, segmentation_args=args,
                           concatenation3D_args={"do_3Dconcatenation": False})
-    tracker.cell_segmentation()
+    tracker.segment()
     for i, call in enumerate(infer.call_args_list):
         if volume:
             expected, axes = images[i][:, channels], "ZCYX"
@@ -217,7 +217,7 @@ def test_stardist_uses_configured_channel_count_and_axes(tmp_path, channel_movie
     infer.reset_mock()
     model.config.n_channel_in += 1
     with pytest.raises(ValueError, match="StarDist model requires"):
-        tracker.cell_segmentation()
+        tracker.segment()
     infer.assert_not_called()
 
 
@@ -256,7 +256,7 @@ def test_cellpose_input_count_axes_and_order(tmp_path, channel_movie, version, s
     args = {"method": "cellpose3D", "model": model, "input_channels": selected}
     tracker = cellSegTrack(source, str(tmp_path / "results"), analysis_channel=1, segmentation_args=args)
     with patch("qlivecell.celltrack.core.segmentation.segmentation.version", return_value=version):
-        tracker.cell_segmentation()
+        tracker.segment()
     kwargs = {"channel_axis": 1, "z_axis": 0, "do_3D": True}
     if version.startswith("3"):
         kwargs["channels"] = None

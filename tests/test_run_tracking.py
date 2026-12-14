@@ -53,8 +53,8 @@ def test_run_tracks_adjacent_observations(tmp_path, capsys, units, method, local
                            batch_args={"batch_size": 1, "batch_overlap": 0})
 
     calls = Mock()
-    with (patch.object(tracker, "cell_segmentation", wraps=tracker.cell_segmentation) as segmentation,
-          patch.object(tracker, "cell_tracking", wraps=tracker.cell_tracking) as tracking,
+    with (patch.object(tracker, "segment", wraps=tracker.segment) as segmentation,
+          patch.object(tracker, "track", wraps=tracker.track) as tracking,
           patch.object(tracker, "load", wraps=tracker.load) as load):
         calls.attach_mock(segmentation, "segmentation")
         calls.attach_mock(tracking, "tracking")

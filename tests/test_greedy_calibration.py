@@ -156,7 +156,7 @@ def test_greedy_resolves_once_and_preserves_saved_geometry(tmp_path):
                            calibration={"voxel_size_um": (1.5, .30, .20)},
                            tracking_args={"distance_th": 1., "z_th": 2., "z_th_units": "planes"})
     with patch.object(celltrack, "tracking_distances", wraps=tracking_distances) as resolve:
-        tracker.cell_tracking()
+        tracker.track()
     assert resolve.call_count == 1
     expected = labels.copy()
     expected[labels == 51] = 11

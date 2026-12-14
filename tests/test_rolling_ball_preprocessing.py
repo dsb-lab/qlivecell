@@ -113,7 +113,7 @@ def test_centre_only_support_rejected_before_model_and_saved_results(tmp_path):
     segmentation = dict(method="stardist2D", model=SimpleNamespace(predict_instances=predict))
     calibration = {"voxel_size_um": (1.5, .3, .2)}
     tracker = cellSegTrack(source, str(results), segmentation_args=segmentation, calibration=calibration)
-    tracker.cell_segmentation()
+    tracker.segment()
     predict.reset_mock()
     before = {path.relative_to(results): path.read_bytes() for path in results.rglob("*") if path.is_file()}
     assert (results / "0.npy").is_file() and (results / "info.json").is_file()
@@ -265,14 +265,14 @@ def test_rolling_ball_adapter_preserves_native_tracks(tmp_path, method, scope):
                            preprocessing_args=[settings(scope=scope, radius=radius, radius_units="um")],
                            analysis_channel=1, calibration={"voxel_size_um": (1.5, .3, .2)},
                            batch_args=batch, concatenation3D_args={"do_3Dconcatenation": False})
-    tracker.cell_segmentation()
+    tracker.segment()
     saved = raster if volume else np.stack([(geometry > 0) * (z + 1) for z in range(3)])
     for t in range(2):
         np.testing.assert_array_equal(np.load(results / f"{t}.npy"), saved)
     seen = 2 if volume else 6
     assert len(calls) == seen and all(previous() is None for previous in calls)
     with patch("qlivecell.celltrack.celltrack.get_labels_centers", wraps=get_labels_centers) as measure:
-        tracker.cell_tracking()
+        tracker.track()
     for t, call in enumerate(measure.call_args_list):
         np.testing.assert_array_equal(call.args[0], native[t:t + 2, :, 1])
     tracker.load()

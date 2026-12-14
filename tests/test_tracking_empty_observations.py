@@ -91,7 +91,7 @@ def test_tracking_and_reopening_saved_observations(tmp_path, method, local_label
     save_CT_info(tracker.CT_info, tracker.path_to_save)
 
     with patch.object(celltrack, "substitute_labels", wraps=celltrack.substitute_labels) as substitute:
-        tracker.cell_tracking()
+        tracker.track()
 
     changes = substitute.call_args.args[3]
     # The correspondence uses logical labels, one below the positive raster values.
@@ -155,10 +155,10 @@ def test_tracking_label_capacity_after_empty_observation(tmp_path, method, exhau
 
     if exhausted:
         with pytest.raises(OverflowError, match=r"^Maximum cell label capacity exceeded\.$"):
-            tracker.cell_tracking()
+            tracker.track()
         assert [path.read_bytes() for path in [*paths, results / "info.json"]] == before
     else:
-        tracker.cell_tracking()
+        tracker.track()
         expected = segmented.copy()
         expected[1, 0, 2:5, 2:5] = MAX_CELL_LABEL
         expected[3, 0, 2:5, 2:5] = MAX_CELL_LABEL + 1

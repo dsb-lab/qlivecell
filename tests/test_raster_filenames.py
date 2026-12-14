@@ -57,11 +57,11 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
     paths = [results / f"{index}.npy" for index in source_indices]
     with patch.object(os, "listdir", wraps=os.listdir) as listings, \
             patch.object(os, "scandir", wraps=os.scandir) as scans:
-        tracker.cell_segmentation()
+        tracker.segment()
         assert frames_seen == list(range(len(tracked)))
         np.testing.assert_array_equal([np.load(path) for path in paths], segmented)
         with patch.object(celltrack, "substitute_labels", wraps=celltrack.substitute_labels) as substitute:
-            tracker.cell_tracking()
+            tracker.track()
         changes = substitute.call_args.args[3]
         expected_changes = [[[0, 1], [1, 0]] if t % 2 else [] for t in range(total)]
         assert [sorted(table.tolist()) for table in changes] == expected_changes
@@ -127,7 +127,7 @@ def test_complete_raster_operations_use_only_expected_source_indices(tmp_path, m
     save_CT_info(tracker.CT_info, tracker.path_to_save)
     saved = {file: file.read_bytes() for file in results.iterdir() if file.is_file()}
 
-    for action in (tracker.cell_tracking, lambda: tracker.load(load_ct_info=False)):
+    for action in (tracker.track, lambda: tracker.load(load_ct_info=False)):
         if missing is None:
             action()
         else:

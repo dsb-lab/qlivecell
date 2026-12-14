@@ -46,7 +46,7 @@ def test_stardist_overlap_label_rejected_before_inference_or_save(
     )
 
     with pytest.raises(ValueError, match=r"^StarDist overlap labels are not supported by qlivecell\.$"):
-        tracker.cell_segmentation()
+        tracker.segment()
 
     model.predict_instances.assert_not_called()
     assert saved.read_bytes() == original

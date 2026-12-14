@@ -235,7 +235,7 @@ def test_median_adapter_preserves_reference_and_saved_geometry(tmp_path, method,
                            analysis_channel=1, calibration={"voxel_size_um": (1.5, 0.3, 0.2)},
                            batch_args={"batch_size": 1, "batch_overlap": 0},
                            concatenation3D_args={"do_3Dconcatenation": False})
-    tracker.cell_segmentation()
+    tracker.segment()
     saved = raster if volume else np.stack([(geometry > 0) * (z + 1) for z in range(3)])
     for t in range(2):
         np.testing.assert_array_equal(np.load(results / f"{t}.npy"), saved)

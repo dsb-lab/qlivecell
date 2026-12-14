@@ -209,7 +209,7 @@ def test_fixed_transformation_sequence_through_sobel_segmentation(tmp_path):
             dict(method="intensity_clip", scope="plane", lower=0, upper=1),
         ],
     )
-    tracker.cell_segmentation()
+    tracker.segment()
     expected = ndi.gaussian_filter(img_as_float32(image), 1.3)
     expected = sobel2D(np.clip(expected * 1.3, 0, 1)[None])
     assert expected.any()

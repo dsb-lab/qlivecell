@@ -265,7 +265,7 @@ def test_native_masks_and_volume_ids_reopen_without_microsam(tmp_path):
     with patch_microsam(infer):
         tracker = cellSegTrack(source, str(results), segmentation_args=options,
                                preprocessing_args=[dict(method="spatial_resampling", scope="volume", scale=2)])
-        tracker.cell_segmentation()
+        tracker.segment()
     assert infer.call_count == 2 and tracker._seg_args["model"] is options["model"]
     assert infer.call_args.kwargs["min_size"] == 100
     np.testing.assert_array_equal(np.load(results / "0.npy"), native)

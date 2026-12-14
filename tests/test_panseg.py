@@ -95,7 +95,7 @@ def test_panseg_reopens_without_dependency(tmp_path):
     path = tmp_path / 'results'
     tracker = cellSegTrack(source, str(path), segmentation_args=dict(method='panseg3D', model='zoo', patch=(3, 7, 9)))
     with upstream(Mock(return_value=np.zeros(result.shape)), Mock(return_value=result), Mock(return_value=result)):
-        tracker.cell_segmentation()
+        tracker.segment()
     with patch.dict(sys.modules, {'panseg': None}):
         reopened = cellSegTrack(source, str(path))
         reopened.load()

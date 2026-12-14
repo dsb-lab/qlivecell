@@ -122,7 +122,7 @@ def test_custom_volume_reopens_without_callable(tmp_path):
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results),
                            segmentation_args={"method": "custom3D", "model": model})
-    tracker.cell_segmentation()
+    tracker.segment()
     np.testing.assert_array_equal(np.load(results / "0.npy"), raster)
     assert not np.load(results / "1.npy").any()
     reopened = cellSegTrack(source, str(results))

@@ -86,7 +86,7 @@ def test_apg_reopens_without_microsam(tmp_path):
     path = tmp_path / 'results'
     tracker = cellSegTrack(source, str(path), segmentation_args=dict(method='microsam3D', model=(VideoPredictor(), APG())))
     with upstream(Mock(side_effect=[raster, np.zeros_like(raster)])):
-        tracker.cell_segmentation()
+        tracker.segment()
     with patch.dict(sys.modules, {'micro_sam': None}):
         reopened = cellSegTrack(source, str(path))
         reopened.load()

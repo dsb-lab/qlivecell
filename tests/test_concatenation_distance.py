@@ -115,14 +115,14 @@ def test_physical_concatenation_resolves_calibration_before_inference(tmp_path):
     results = tmp_path / "uncalibrated"
     tracker = cellSegTrack(source, str(results), segmentation_args=segmentation.copy())
     with pytest.raises(ValueError, match="requires X and Y pixel sizes"):
-        tracker.cell_segmentation()
+        tracker.segment()
     model.eval.assert_not_called()
     assert list(results.glob("*.npy")) == []
 
     results = tmp_path / "calibrated"
     tracker = cellSegTrack(source, str(results), segmentation_args=segmentation,
                            calibration={"voxel_size_um": (None, .30, .20)})
-    tracker.cell_segmentation()
+    tracker.segment()
     # Four native pixels along X correspond to .8 µm, within the default 3 µm.
     np.testing.assert_array_equal(np.load(results / "0.npy"), labels)
 

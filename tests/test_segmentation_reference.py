@@ -99,7 +99,7 @@ def test_segmentation_preserves_reference_and_native_results(tmp_path, method, g
 
         with patch("qlivecell.celltrack.core.segmentation.gaussian.gaussian_filter",
                    side_effect=filter_image):
-            tracker.cell_segmentation()
+            tracker.segment()
             assert len(inputs) == (2 if volume else 4)
             assert all(image() is None for image in inputs + filtered)
             np.testing.assert_array_equal(tracker.hyperstack, images[1:])

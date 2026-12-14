@@ -110,7 +110,7 @@ class TestTrackingCapacity(unittest.TestCase):
             with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
                 tracker, paths, raw = self.make_saved_movie(Path(directory), method, exhaust=False)
                 before = paths[0].read_bytes()
-                tracker.cell_tracking()
+                tracker.track()
                 expected = raw.copy()
                 expected[raw == 2] = MAX_CELL_LABEL
                 expected[raw == 3] = MAX_CELL_LABEL + 1
@@ -126,7 +126,7 @@ class TestTrackingCapacity(unittest.TestCase):
                 sparse = [(cell.label, observations([cell])) for cell in tracker.jitcells]
                 inputs = tracker.hyperstack.copy()
                 with self.assertRaisesRegex(OverflowError, CAPACITY_ERROR):
-                    tracker.cell_tracking()
+                    tracker.track()
                 self.assertEqual([path.read_bytes() for path in paths], before)
                 np.testing.assert_array_equal(np.stack([np.load(path) for path in paths]), raw)
                 np.testing.assert_array_equal(tracker.hyperstack, inputs)

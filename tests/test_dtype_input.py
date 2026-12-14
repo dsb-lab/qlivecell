@@ -194,9 +194,9 @@ def test_uint8_uses_same_pixels_through_batches(tmp_path, kind, batch_size, over
                            batch_args=dict(conversion, batch_size=batch_size,
                                            batch_overlap=overlap))
     np.testing.assert_array_equal(tracker.hyperstack, expected[:1])
-    tracker.cell_segmentation()
+    tracker.segment()
     np.testing.assert_array_equal(calls, expected)
-    tracker.cell_tracking()
+    tracker.track()
     tracker.load(load_ct_info=False, batch_args={"batch_size": batch_size,
                                                  "batch_overlap": overlap})
     assert tracker.hyperstack.dtype == np.uint8

@@ -48,7 +48,7 @@ def test_model_free_watershed_saves_and_reopens(tmp_path):
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results),
                            segmentation_args={"method": "watershed2D", "threshold": 50})
-    tracker.cell_segmentation()
+    tracker.segment()
     labels = np.load(results / "0.npy")[0]
     np.testing.assert_array_equal(labels > 0, image > 0)
     assert labels.max() == 2

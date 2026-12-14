@@ -227,7 +227,7 @@ def test_segmentation_initializes_cell_caches_before_save(tmp_path, case, center
         patch(target + "update_jitcells", wraps=update_jitcells) as update,
         patch(target + "save_cells_to_labels_stack", side_effect=check_before_save) as save,
     ):
-        tracker.cell_segmentation()
+        tracker.segment()
     save.assert_called_once()
 
 
@@ -250,12 +250,12 @@ def test_allocated_2d_labels_are_checked_before_correspondence(tmp_path, count):
     ):
         if count > MAX_CELL_LABEL + 1:
             with pytest.raises(OverflowError, match="Maximum cell label capacity"):
-                tracker.cell_segmentation()
+                tracker.segment()
             centers.assert_not_called()
             assert not list((tmp_path / "results").glob("*.npy"))
         else:
             centers.return_value = ([[]], [], [], [])
-            tracker.cell_segmentation()
+            tracker.segment()
             assert centers.call_args.args[1] == [[list(range(MAX_CELL_LABEL + 1))]]
 
 
@@ -293,13 +293,13 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
         tracking_args.update(distance_units="px", z_th_units="planes")
     tracker = make_tracker(tmp_path, images, method, model,
                            tracking_args=tracking_args, concatenation3D_args=concat_args)
-    tracker.cell_segmentation()
+    tracker.segment()
     segmented = read_split_times(tracker.path_to_save, range(3), extension=".npy")
     mapping = np.array([0, 1, 2] if method == "cellpose2D" else [0, 4, 7], dtype=np.uint16)
     expected = mapping[np.where(model_raster == 4, 1, np.where(model_raster == 7, 2, 0))]
     np.testing.assert_array_equal(segmented, expected)
 
-    tracker.cell_tracking()
+    tracker.track()
     tracked = read_split_times(tracker.path_to_save, range(3), extension=".npy")
     np.testing.assert_array_equal(tracked != 0, model_raster != 0)
     for t in range(3):
@@ -347,10 +347,10 @@ def test_concatenated_nonconsecutive_labels_track_and_reopen(tmp_path):
     expected = raster.copy()
     expected[expected == 2] = 0
 
-    tracker.cell_segmentation()
+    tracker.segment()
     np.testing.assert_array_equal(read_split_times(tracker.path_to_save, range(3), extension=".npy"), expected)
 
-    tracker.cell_tracking()
+    tracker.track()
     np.testing.assert_array_equal(read_split_times(tracker.path_to_save, range(3), extension=".npy"), expected)
 
     tracker.load()

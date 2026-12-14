@@ -52,7 +52,7 @@ def test_photobleaching_uses_dense_time_with_nonzero_source_indices(tmp_path, me
         batch_args=dict(name_format="t{:03d}", batch_size=2, batch_overlap=1),
         concatenation3D_args=dict(do_3Dconcatenation=False),
     )
-    tracker.cell_segmentation()
+    tracker.segment()
     assert tracker.source_indices == [5, 6, 7]
     assert inputs == ([100, 104, 108] if method == "cellpose3D" else [100, 100, 104, 104, 108, 108])
     np.testing.assert_array_equal(tracker.hyperstack, 27)

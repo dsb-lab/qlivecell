@@ -199,7 +199,7 @@ def test_tracker_returns_native_rasters_and_uses_native_background_across_batche
             concatenation3D_args=dict(do_3Dconcatenation=False),
         )
         with pytest.warns(UserWarning, match="dropped 2 2D") as caught:
-            tracker.cell_segmentation()
+            tracker.segment()
         assert len(caught) == 1 and len(calls) == 8
         rasters = [np.load(save / f"{index}.npy") for index in range(4)]
         expected = np.zeros((2, 6, 8), dtype=np.uint16)
@@ -284,7 +284,7 @@ def test_direct_3d_time_lapse_projects_before_saving_and_can_reopen_empty(tmp_pa
         batch_args=dict(batch_size=2, batch_overlap=1),
     )
     with pytest.warns(UserWarning, match=r"dropped 1 3D instance") as caught:
-        tracker.cell_segmentation()
+        tracker.segment()
     assert len(caught) == 3 and seen == [300, 350, 400]
     expected = np.zeros((3, 5, 6), dtype=np.uint16)
     np.testing.assert_array_equal(np.load(save / "0.npy"), expected)

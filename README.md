@@ -138,6 +138,10 @@ cST.run()
 
 ```
 
+To run the stages separately, call `cST.segment()` to save instance masks,
+then `cST.track()` to link them across time. Call `cST.load()` to reopen saved
+results for inspection or curation.
+
 Each selection uses zero-based source channel indices.
 Set `input_channels` explicitly when segmenting multichannel
 images and set `analysis_channel` for a new multichannel

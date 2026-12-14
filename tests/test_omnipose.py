@@ -93,7 +93,7 @@ def test_omnipose_reopens_without_backend(tmp_path):
     path = tmp_path / 'results'
     tracker = cellSegTrack(source, str(path), segmentation_args=dict(method='omnipose2D', model=model))
     with patch.object(model, 'eval', side_effect=[(result, None, None), (np.zeros_like(result), None, None)]):
-        tracker.cell_segmentation()
+        tracker.segment()
     with patch.dict(sys.modules, {'cellpose_omni': None, 'omnipose': None}):
         reopened = cellSegTrack(source, str(path))
         reopened.load()

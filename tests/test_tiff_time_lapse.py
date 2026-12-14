@@ -95,7 +95,7 @@ class TestTiffTimeLapse(unittest.TestCase):
             tracker = self.tracker(source, results, segmentation_args={
                 "method": "cellpose3D", "model": model, "input_channels": [0, 1],
             })
-            tracker.cell_segmentation()
+            tracker.segment()
             np.testing.assert_array_equal(model.images, self.images)
             before = read_split_times(str(results), self.times, extension=".npy")
             self.assertTrue(np.all(before[self.labels == 0] == 0))
@@ -105,7 +105,7 @@ class TestTiffTimeLapse(unittest.TestCase):
 
             with patch("qlivecell.celltrack.celltrack.get_labels_centers",
                        wraps=get_labels_centers) as centers:
-                tracker.cell_tracking()
+                tracker.track()
             self.assertEqual(centers.call_count, len(self.times) - 1)
             for t, call in enumerate(centers.call_args_list):
                 np.testing.assert_array_equal(call.args[0], self.images[t:t + 2, :, 0])

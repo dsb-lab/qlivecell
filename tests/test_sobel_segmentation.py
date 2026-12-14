@@ -79,7 +79,7 @@ def test_sobel_model_free_run_and_reopen(tmp_path):
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results),
                            segmentation_args={"method": "sobel2D", "min_component_area": 5})
-    tracker.cell_segmentation()
+    tracker.segment()
     labels = np.load(results / "0.npy")[0]
     np.testing.assert_array_equal(labels > 0, sobel2D(image[None], min_component_area=5) > 0)
     reopened = cellSegTrack(source, str(results))
@@ -132,7 +132,7 @@ def test_sobel_plane_resampling_restores_native_grid(tmp_path):
         segmentation_args=dict(method="sobel2D", low_threshold=600, high_threshold=1200),
         preprocessing_args=[dict(method="spatial_resampling", scope="plane", scale=2)],
     )
-    tracker.cell_segmentation()
+    tracker.segment()
     working = resample_image(image[None], (32, 46))
     masks = sobel2D(working, low_threshold=600, high_threshold=1200)
     assert np.unique(masks).tolist() == [0, 1]
@@ -152,7 +152,7 @@ def test_sobel_partial_conflict_does_not_stop_a_movie(tmp_path, capsys):
     tracker = cellSegTrack(source, str(results), segmentation_args={"method": "sobel2D"})
     with patch("qlivecell.celltrack.core.segmentation.sobel.sobel_candidates",
                side_effect=[fills, fills[:2], fills[2:]]):
-        tracker.cell_segmentation()
+        tracker.segment()
     assert capsys.readouterr().out.count("Sobel2D rejected 2 candidate(s) with partial overlap.") == 2
 
     expected = np.zeros((1, 10, 13), dtype=np.uint16)

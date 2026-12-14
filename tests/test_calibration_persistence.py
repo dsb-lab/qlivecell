@@ -279,7 +279,7 @@ def test_reject_malformed_or_obsolete_saved_metadata(tmp_path, field, value, mes
     assert info.read_bytes() == before
 
 
-@pytest.mark.parametrize("entry", ["load", "load_without_annotations", "run", "cell_segmentation", "cell_tracking"])
+@pytest.mark.parametrize("entry", ["load", "load_without_annotations", "run", "segment", "track"])
 def test_open_tracker_checks_disk_calibration_before_reusing_results(tmp_path, entry):
     source = tmp_path / "movie.ome.tif"
     image = write_movie(source)

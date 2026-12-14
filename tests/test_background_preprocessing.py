@@ -120,7 +120,7 @@ def test_segmentation_keeps_native_pixels_and_maps_time_dependent_background(tmp
         batch_args=dict(name_format="t{:03d}", batch_size=2, batch_overlap=1),
         concatenation3D_args=dict(do_3Dconcatenation=False),
     )
-    tracker.cell_segmentation()
+    tracker.segment()
     assert tracker.source_indices == [4, 5, 6]
     for index, image in enumerate(received):
         expected = signal if method == "cellpose3D" else signal[index % len(signal)]
@@ -181,6 +181,6 @@ def test_paired_reference_is_native_and_available_outside_model_channels(tmp_pat
         segmentation_args=dict(method=method, model=SimpleNamespace(eval=infer), input_channels=[1]),
         concatenation3D_args=dict(do_3Dconcatenation=False),
     )
-    tracker.cell_segmentation()
+    tracker.segment()
     np.testing.assert_array_equal(np.stack(received).reshape((3, *clean.shape)), np.broadcast_to(clean, (3, *clean.shape)))
     np.testing.assert_array_equal(tracker.hyperstack[0], movie[-1])

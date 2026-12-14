@@ -89,7 +89,7 @@ def test_temporal_preflight_is_reused_and_independent_of_review_batches(tmp_path
         )
         with patch("qlivecell.celltrack.core.segmentation.temporal_background._estimate_tiff_background",
                    wraps=_estimate_tiff_background) as estimate:
-            tracker.cell_segmentation()
+            tracker.segment()
         assert estimate.call_count == 1
         np.testing.assert_array_equal(np.stack(received).reshape(target.shape), target - 1.5 * expected_bg)
         np.testing.assert_array_equal(tracker.hyperstack[0], movie[-1])

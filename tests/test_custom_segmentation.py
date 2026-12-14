@@ -32,7 +32,7 @@ def test_custom_function_threshold_and_empty_results(tmp_path, options, keep):
 
     tracker = cellSegTrack(source, str(results),
                            segmentation_args=dict(method="custom2D", model=segment, **options))
-    tracker.cell_segmentation()
+    tracker.segment()
     expected = (image > 0) if keep else np.zeros_like(image)
     np.testing.assert_array_equal(np.load(results / "0.npy"), expected[None])
 

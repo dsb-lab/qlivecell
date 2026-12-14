@@ -57,7 +57,7 @@ def test_model_free_watershed_volume_saves_and_reopens(tmp_path):
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), segmentation_args=options,
                            calibration={"voxel_size_um": (2, 1, 1)})
-    tracker.cell_segmentation()
+    tracker.segment()
     raster = np.load(results / "0.npy")
     np.testing.assert_array_equal(raster > 0, image > 0)
     assert raster.max() == 2
@@ -111,7 +111,7 @@ def test_watershed_automatic_spacing_matches_explicit(tmp_path, voxel_size, oper
     tracker = cellSegTrack(source, str(results), segmentation_args=options,
                            preprocessing_args=[] if operation is None else [operation])
     with patch("qlivecell.celltrack.core.segmentation.segmentation.watershed3D", wraps=watershed3D) as predict:
-        tracker.cell_segmentation()
+        tracker.segment()
     predict.assert_called_once()
     actual_spacing = predict.call_args.kwargs["spacing"]
     if spacing is None:

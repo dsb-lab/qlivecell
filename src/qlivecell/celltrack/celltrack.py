@@ -647,10 +647,10 @@ class cellSegTrack(object):
         self.jitcells_selected = self.jitcells
 
     def run(self):
-        self.cell_segmentation()
+        self.segment()
 
         if self.total_times > 1:
-            self.cell_tracking()
+            self.track()
             printclear(3)
             print("###############           TRACKING FINISHED           ################")
             printfancy()
@@ -738,7 +738,7 @@ class cellSegTrack(object):
             raise ValueError("Saved manual_calibration in info.json changed after initialization. "
                              "Reopen the experiment before accessing results.")
 
-    def cell_segmentation(self):
+    def segment(self):
         if self._seg_args["method"] is None:
             raise Exception("no segmentation method provided")
 
@@ -885,7 +885,7 @@ class cellSegTrack(object):
         print("###############      ALL SEGMENTATIONS COMPLEATED     ################")
         printfancy("")
 
-    def cell_tracking(self):
+    def track(self):
         if os.path.isfile(self.path_to_save + "info.json"):
             self._check_saved_calibration(load_CT_info(self.path_to_save))
         self._track_sequence(*self._resolve_tracking_distances())

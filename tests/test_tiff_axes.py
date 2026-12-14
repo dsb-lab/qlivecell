@@ -216,9 +216,9 @@ def test_axis_normalization_reaches_segmentation_tracking_and_batches(tmp_path, 
     if "axes" in batch_args:
         with pytest.raises(ValueError, match="when constructing"):
             tracker.load(load_ct_info=False, batch_args={"axes": "TZCYX"})
-    tracker.cell_segmentation()
+    tracker.segment()
     np.testing.assert_array_equal(calls, expected)
-    tracker.cell_tracking()
+    tracker.track()
     for t in range(4):
         np.testing.assert_array_equal(np.load(tmp_path / "results" / f"{t}.npy"), labels)
     tracker.load(load_ct_info=False, batch_args={"batch_size": 3})
