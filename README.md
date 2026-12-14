@@ -391,6 +391,43 @@ The [micro-SAM 3D notebook](examples/segmentation/microsam3D.ipynb) compares
 volumetric and plane-wise AIS on the same synthetic image and demonstrates
 tracking and model-free reopening.
 
+### CellSeg3D volumetric segmentation
+
+`cellseg3D` uses a user-initialized PyTorch foreground model with parameters on
+the intended inference device. It requires one prepared fluorescence channel.
+The [CellSeg3D notebook](examples/segmentation/cellseg3D.ipynb) loads the public
+SegResNet weights and illustrates scoring, watershed, tracking and model-free
+reopening. The checkpoint was trained on cleared-brain fluorescence images.
+
+```python
+segmentation_args = {
+    "method": "cellseg3D",
+    "model": model,
+    "input_channels": [0],
+    "roi_size": (64, 64, 64),
+    "overlap": 0.25,
+}
+```
+
+With `normalise=True` (the default), each window is clipped to its first and
+99th percentiles. CellSeg3D remaps each window's output scores to [0, 1] even
+when `normalise=False`. This rescaling does not calibrate probabilities and
+can amplify weak background variation. Constant model scores yield nonfinite
+values during remapping, which cause inference to raise a `ValueError`.
+Empty or homogeneous images can still yield upstream detections.
+
+`roi_size` gives working-grid ZYX voxel lengths compatible with the loaded
+network. `overlap` is the requested fractional window overlap. Gaussian
+blending uses `sigma_scale=0.01` by default, relative to the window size. The
+scores are merged on CPU before one CellSeg3D watershed. `thres_objects=0.3`
+and `thres_seeding=0.9` are thresholds on those scores. `thres_small=10` and
+`rem_seed_thres=3` are upstream object and seed size cutoffs in working-grid
+voxels. qlivecell retains the existing native-grid reconstruction. Physical
+image resampling remains explicit through spatial preprocessing.
+
+See the [CellSeg3D dependency notes](examples/segmentation/README.md#cellseg3d-dependency-profile)
+for the tested reconstruction behavior and runtime profile limitations.
+
 ### Custom 2D segmentation
 
 Set `method="custom2D"` in `segmentation_args` and pass a function or

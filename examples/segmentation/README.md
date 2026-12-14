@@ -31,3 +31,24 @@ Load `hvit_t_cells` through the upstream `get_predictor_and_segmenter` factory. 
 Use `device="cpu"` for CPU inference. SAM2 1.1.0 can still allocate a positional-encoding cache on a visible GPU during model initialization. To avoid GPU allocation for a CPU-only session, launch Python or Jupyter with `CUDA_VISIBLE_DEVICES=-1` set before startup. The CUDA validation used an NVIDIA RTX 3060 with driver 580.196.11. CPU and CUDA can return different boundaries and instance counts because micro-SAM uses device-specific inference precision. The notebook compares AIS, AMG and APG on one synthetic movie. Its results describe those observations and settings.
 
 The [volumetric AIS example](microsam3D.ipynb) uses the same profile to track synthetic fluorescent instances, compare voxel and physical smoothing, and demonstrate explicit volumetric blocks.
+
+## CellSeg3D dependency profile
+
+The [CellSeg3D volumetric example](cellseg3D.ipynb) was validated with
+`napari-cellseg3d==0.2.6`, `monai==1.6.2`, Python 3.11.18 and PyTorch
+2.8.0 with CUDA 12.8. The runtime experiments used separate add-on profiles
+for Cellpose 4 (NumPy 1.26.4) and single-owner micro-SAM (NumPy 2.3.5).
+Both used SciPy 1.16.3 and scikit-image 0.25.2. The CellSeg3D inference
+path loads napari and Qt dependencies in headless mode, without opening
+its graphical interface.
+
+Use scikit-image 0.25.2 as the scientific reference for the upstream size
+cutoffs. With identical foreground scores, scikit-image 0.26.0 removed
+seed sizes equal to the cutoff and changed the instance count. See
+[scikit-image issue #8001](https://github.com/scikit-image/scikit-image/issues/8001).
+
+The shared profiles establish runtime coexistence. Strict installation
+validation remains unresolved because the tested ITK umbrella wheels have
+malformed wheel tags. There is no verified public installation profile for
+these combinations yet. The public example requires the source TIFF and
+checkpoint from the upstream repositories linked in the notebook.

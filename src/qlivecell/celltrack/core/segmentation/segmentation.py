@@ -278,6 +278,89 @@ def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_a
     return labels
 
 
+def _cellseg3d_masks(
+    image, model, roi_size=(64, 64, 64), overlap=.25, sigma_scale=.01,
+    normalise=True, thres_objects=.3, thres_seeding=.9, thres_small=10, rem_seed_thres=3,
+):
+    """Reconstruct one instance raster from CellSeg3D foreground scores.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        Prepared ZCYX image with one fluorescence channel and at least two
+        samples along Z, Y and X. Input intensities are converted to float32.
+    model : torch.nn.Module
+        User-initialized single-input, single-output foreground model. The
+        model's parameter device determines where tiles are evaluated.
+    roi_size : tuple of int, optional
+        ZYX tile lengths in working-grid voxels. Default is (64, 64, 64).
+        Supported tile lengths depend on the architecture.
+    overlap : float, optional
+        Fractional tile overlap passed to MONAI. Default is 0.25.
+    sigma_scale : float, optional
+        Gaussian blend standard deviation relative to the tile length along
+        each axis. Default is 0.01. This weights overlapping scores.
+    normalise : bool, optional
+        Apply CellSeg3D's per-tile quantile clipping. Default is True.
+    thres_objects, thres_seeding : float, optional
+        Strict foreground and seed thresholds on the remapped scores. The
+        defaults are 0.3 and 0.9 respectively.
+    thres_small, rem_seed_thres : int, optional
+        Object and seed size cutoffs in working-grid voxels, respectively.
+        The defaults are 10 and 3. Boundary behavior follows upstream.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer ZYX labels on the working grid, with zero as background.
+
+    Notes
+    -----
+    MONAI pads tiles as needed and blends their scores on CPU. The upstream
+    score watershed runs once over the merged volume. Padding and blending
+    operate in index units and do not resample the image. No physical spacing
+    enters inference. Quantile clipping and score remapping create tile-sized
+    temporaries. The merged scores and watershed temporaries occupy CPU RAM.
+
+    Raises
+    ------
+    ValueError
+        If the input axes, model output shape or finite score requirement
+        is violated.
+    """
+    if image.shape[1] != 1 or min(image.shape[0], *image.shape[-2:]) < 2:
+        raise ValueError("cellseg3D requires one prepared channel and at least two samples per spatial axis.")
+
+    import torch
+    from monai.inferers import sliding_window_inference
+    from napari_cellseg3d.code_models.instance_segmentation import binary_watershed
+    from napari_cellseg3d.code_models.workers_utils import QuantileNormalization, RemapTensor
+
+    volume = torch.from_numpy(np.ascontiguousarray(image[:, 0], dtype=np.float32))[None, None]
+    normalize = QuantileNormalization()
+    remap = RemapTensor(new_min=0., new_max=1.)
+    model.eval()
+
+    def predict(tile):
+        scores = model(normalize(tile) if normalise else tile)
+        if not isinstance(scores, torch.Tensor) or scores.shape != tile.shape:
+            raise ValueError("cellseg3D requires one foreground score per tile voxel.")
+        return remap(scores)
+
+    with torch.inference_mode():
+        scores = sliding_window_inference(
+            volume, roi_size=roi_size, sw_batch_size=1, predictor=predict,
+            sw_device=next(model.parameters()).device, device="cpu",
+            overlap=overlap, mode="gaussian", sigma_scale=sigma_scale,
+        )[0, 0].numpy()
+    if not np.isfinite(scores).all():
+        raise ValueError("cellseg3D produced nonfinite foreground scores.")
+    return binary_watershed(
+        scores, thres_objects=thres_objects, thres_seeding=thres_seeding,
+        thres_small=thres_small, rem_seed_thres=rem_seed_thres,
+    )
+
+
 def cell_segmentation3D_from3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, native_shape=None,
     min_size=0, time_index=None,
@@ -285,8 +368,11 @@ def cell_segmentation3D_from3D(
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
     custom = segmentation_args["method"] == "custom3D"
     microsam = segmentation_args["method"] == "microsam3D"
+    cellseg = segmentation_args["method"] == "cellseg3D"
     if segmentation_args["method"] == "watershed3D":
         raster = watershed3D(stack, **segmentation_method_args)
+    elif cellseg:
+        raster = np.asarray(_cellseg3d_masks(stack, segmentation_args["model"], **segmentation_method_args))
     elif microsam:
         raster = np.asarray(_microsam_masks(stack, segmentation_args["model"], ndim=3,
                                            **segmentation_method_args))
@@ -302,7 +388,7 @@ def cell_segmentation3D_from3D(
         ))
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
-    if (custom or microsam) and raster.dtype.kind not in "iu":
+    if (custom or microsam or cellseg) and raster.dtype.kind not in "iu":
         raise ValueError(f'{segmentation_args["method"]} must return an integer ZYX label raster.')
     if native_shape is not None:
         raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
@@ -359,7 +445,7 @@ def cell_segmentation3D(
             pixel_size=float((y + x) / 2),
         )
     if volume:
-        if method in ("custom3D", "watershed3D", "microsam3D") and channel_selection is not None:
+        if method in ("custom3D", "watershed3D", "microsam3D", "cellseg3D") and channel_selection is not None:
             stack = stack[:, channel_selection]
             channel_selection = None
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
@@ -406,7 +492,7 @@ def cell_segmentation3D(
             if None in spacing:
                 spacing = None
             segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
-        if method in ("custom3D", "microsam3D") and (
+        if method in ("custom3D", "microsam3D", "cellseg3D") and (
             np.shares_memory(stack, source) or np.shares_memory(stack, reference)
         ):
             stack = stack.copy()
@@ -424,7 +510,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -481,6 +567,13 @@ def fill_segmentation_args(segmentation_args):
             "window_size": None,
             "cleanup_fragments": None,
         }
+    elif segmentation_method == "cellseg3D":
+        model = segmentation_args["model"]
+        if not callable(model) or not callable(getattr(model, "parameters", None)) or not callable(getattr(model, "eval", None)):
+            raise TypeError("cellseg3D requires a preloaded PyTorch foreground model.")
+        if not isinstance(segmentation_args.get("normalise", True), bool):
+            raise TypeError("cellseg3D normalise must be True or False.")
+        seg_method_args = get_default_args(_cellseg3d_masks)
     elif segmentation_method in ("microsam2D", "microsam3D"):
         model = segmentation_args["model"]
         if not isinstance(model, tuple) or len(model) != 2 or model[0] is None:
