@@ -428,6 +428,58 @@ image resampling remains explicit through spatial preprocessing.
 See the [CellSeg3D dependency notes](examples/segmentation/README.md#cellseg3d-dependency-profile)
 for the tested reconstruction behavior and runtime profile limitations.
 
+### Omnipose 2D segmentation
+
+Pass an initialized Omnipose model to `omnipose2D`. The external Omnipose
+package provides the learned predictions and instance reconstruction.
+qlivecell selects and prepares each `CYX` plane, restores the `YX` labels
+to the native grid, and uses the sparse masks for tracking and persistence.
+
+```python
+import torch
+from cellpose_omni.models import CellposeModel
+
+model = CellposeModel(
+    model_type="bact_phase_omni", gpu=torch.cuda.is_available(), omni=True, net_avg=False,
+)
+segmentation_args = {
+    "method": "omnipose2D",
+    "model": model,
+    "input_channels": [0],
+    "flow_threshold": 0.4,
+    "mask_threshold": 0.0,
+}
+```
+
+Select zero-based source channels in the order expected by the model.
+The prepared channel count must be one or match the model's full input
+count. Omnipose can zero-pad a single selected channel. Choose this only
+when appropriate for the checkpoint and specimen. qlivecell rejects other
+mismatches because upstream can truncate or incorrectly pad channels.
+For a new multichannel experiment, set `analysis_channel` independently
+of segmentation channel selection. Explicit multichannel calls can log a misleading upstream layout warning.
+The prepared plane must have at least two pixels along both Y and X.
+
+The qlivecell default is `omni=True`. The inherited legacy path changes
+both normalization and instance reconstruction, ignores several
+Omni-specific options, and can raise an upstream exception with extremely
+sparse foreground. In Omni mode, choose either boundary or affinity
+reconstruction when overriding standard dynamics. Plain tiled inference
+can apply extra intensity scaling even with `normalize=False`.
+
+Network averaging is disabled because Omnipose 1.1.4 can use previously
+resident weights when starting an ensemble. If the model contains a list
+of checkpoint paths, upstream loads and evaluates only the first entry
+for each plane. qlivecell rejects multiple paths stored in a tuple
+because that path can evaluate whichever weights are already resident.
+qlivecell keeps `resample=True` because upstream can otherwise return
+an empty raster on the wrong grid. Internal model tiling acts on
+prediction fields within the prepared plane. External qlivecell spatial
+tiling is a separate future capability.
+
+See the [Omnipose profile and parameter table](examples/segmentation/README.md#omnipose-dependency-profile)
+and the [executed segmentation and tracking notebook](examples/segmentation/omnipose2D.ipynb).
+
 ### Custom 2D segmentation
 
 Set `method="custom2D"` in `segmentation_args` and pass a function or
@@ -1419,7 +1471,7 @@ rasters and `info.json` for reopening and editing experiments.
 
 - **2D time lapse** · [Generate images](examples/artifitial_data/generate_2D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_2D.py)
 - **3D time lapse** · [Generate volumes](examples/artifitial_data/generate_3D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_3D.py)
-- **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb)
+- **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb) · [Omnipose 2D notebook](examples/segmentation/omnipose2D.ipynb)
 - **Cellpose-DINO** · [Segment and track](examples/segmentation/cellposeDINO.ipynb) · [Compare four checkpoints](examples/segmentation/cellpose_comparison.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
 

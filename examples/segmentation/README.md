@@ -52,3 +52,67 @@ validation remains unresolved because the tested ITK umbrella wheels have
 malformed wheel tags. There is no verified public installation profile for
 these combinations yet. The public example requires the source TIFF and
 checkpoint from the upstream repositories linked in the notebook.
+
+## Omnipose dependency profile
+
+The [Omnipose 2D notebook](omnipose2D.ipynb) uses Omnipose 1.1.4.
+The tested Linux profile used CPython 3.11.18, `ncolor==1.4.3`,
+NumPy 1.26.4, SciPy 1.15.3, Numba 0.63.1, scikit-image 0.25.2,
+and PyTorch 2.8.0 with TorchVision 0.23.0 and matching CUDA 12.8 wheels.
+Use the upstream installation instructions in a separate environment
+and pin ncolor to 1.4.3 for this profile. Omnipose 1.1.4 imports
+`ncolor.unique_nonzero`, which is missing in ncolor 2.3.0.
+[Omnipose 1.1.4 package](https://pypi.org/project/omnipose/1.1.4/) · [Upstream installation instructions](https://omnipose.readthedocs.io/installation.html)
+
+Omnipose exposes its Cellpose-derived code through `cellpose_omni`.
+The specialized environment also contained Cellpose 4.2.1.1, and
+its Cellpose-SAM and Omnipose predictors ran in the same CPU process.
+A combined single-owner micro-SAM environment and simultaneous CUDA
+residency of both predictors remain untested. The core suite exercises
+qlivecell's adapter without requiring Omnipose in either core environment.
+
+Initialize `bact_phase_omni`, `bact_phase_affinity` or `cyto2_omni`
+from the upstream registry for the tested cases. The first accepts a
+single phase image with a zero-filled auxiliary slot, the second is a
+genuine one-input model, and the third uses two selected source channels
+in model order. The CUDA validation used an NVIDIA RTX 3060 with driver
+580.196.11. Set `gpu=False` for CPU inference, or check
+`torch.cuda.is_available()` and `model.device` for CUDA.
+For offline execution, populate the upstream cache with the model files
+under their registered names before importing Omnipose.
+[Checkpoint catalogue](https://omnipose.readthedocs.io/models.html) · [Weight registry](https://github.com/kevinjohncutler/omnipose-models)
+
+### Omnipose parameter reference
+
+These options belong to `segmentation_args` unless noted. They extend
+the [main channel, reconstruction and checkpoint guide](../../README.md#omnipose-2d-segmentation).
+
+| Setting | Type and default | Meaning and interactions |
+| --- | --- | --- |
+| `method` | String, set to `"omnipose2D"` | Select independent two-dimensional inference on the prepared planes. |
+| `model` | Initialized Omnipose `CellposeModel`, required | Select the checkpoint and device upstream. With a list of paths, qlivecell evaluates the first checkpoint. |
+| `input_channels` | Ordered list of zero-based source channel indices | Omission selects the single channel of a single-channel source. Set it explicitly for multichannel sources. Validate the final channel count after preprocessing. |
+| `compute_center_method` | String, `"weighted_centroid"` | Native-grid cell center calculation in qlivecell. Use `"centroid"` for a geometric centroid. The experiment's independent `analysis_channel` provides weights. |
+| `normalize` | Boolean, `True` | Normalize eligible channels independently on each plane. Omni clips the 0.01st to 99.99th percentile range to [0, 1]. Legacy rescales from the 1st and 99th percentiles. Plain tiling can apply an additional transformation. |
+| `invert` | Boolean, `False` | Reverse intensity polarity on eligible channels. Setting it to `True` also triggers upstream normalization even if `normalize=False`. |
+| `rescale` | Positive real scale factor or `None` | Set the internal network image scale. An explicit factor takes precedence over `diameter`. qlivecell keeps upstream field restoration active. |
+| `diameter` | Positive real or `None`, prepared-grid pixels | If `rescale` is unset, Omnipose uses the model's training diameter divided by this value. Omission uses unit scale. |
+| `flow_threshold` | Nonnegative real, 0.4, or `None` | Reject reconstructed masks with inconsistent predicted flows above this model error cutoff. Zero or `None` disables the error check. |
+| `mask_threshold` | Real, 0.0, model field units | Select potential foreground. Omni uses hysteresis with a lower threshold one unit below this value. Legacy applies a strict field threshold. |
+| `min_size` | Integer, 15, working-grid pixels, or `None` | Minimum Omni mask area. `-1` disables removal and `None` uses the upstream 2D fallback. The pinned legacy call uses its own default. |
+| `max_size` | Positive integer, working-grid pixels, or `None` | Optional Omni maximum mask area. Use a positive `min_size` to enable the size rejection branch. Legacy ignores this setting. |
+| `tile` | Boolean, `False` | Use upstream tiled network inference, blending prediction fields before instance reconstruction. |
+| `tile_overlap` | Real fraction, 0.1 | Overlap for ordinary internal tiles. Omnipose clips it to 0.05–0.50. Augmentation chooses its own tile spacing. |
+| `bsize` | Positive integer, 224 model-grid pixels | Side length of an internal inference tile. |
+| `batch_size` | Positive integer, 8 | Number of upstream tiles evaluated together. qlivecell time batching is configured separately. |
+| `augment` | Boolean, `False` | Run on flipped overlapping tiles, undo the flips in the predicted fields, and blend. It activates tiling independently of `tile`. |
+| `interp` | Boolean, `True` | Interpolate flow along trajectories. Omni bilinear sampling requires `interp=True` and suppression off. Legacy uses its own interpolation. |
+| `niter` | Positive integer iteration count or `None` | Override the flow integration length. Omission delegates to the selected reconstruction path. |
+| `suppress` | Boolean or `None` | Control Omni Euler suppression. `None` enables it in standard Omni and disables it in affinity mode. Boundary reconstruction bypasses trajectories. |
+| `cluster` | Boolean, `False` | Cluster subpixel flow endpoints in ordinary Omni. In affinity mode, form components directly from the affinity graph. |
+| `diam_threshold` | Real, 12.0, working-grid pixels | Enable automatic subpixel clustering at or below this estimated diameter in ordinary Omni. Independent of `diameter`, which controls inference scale. |
+| `boundary_seg` | Boolean, `False` | Use flow-derived boundaries to reconstruct instances. In Omni mode it is mutually exclusive with `affinity_seg`. |
+| `affinity_seg` | Boolean, `False` | Reconstruct using flow-derived neighbor connectivity. Choose `cluster=True` for direct graph components. |
+| `despur` | Boolean, `False` | Prune spur connections during Omni 2D affinity reconstruction. |
+| `omni` | Boolean, `True` in qlivecell | Choose Omni normalization and reconstruction. `False` selects the inherited Cellpose path and can change masks. |
+| `verbose` | Boolean, `False` | Print additional upstream inference and reconstruction diagnostics. |

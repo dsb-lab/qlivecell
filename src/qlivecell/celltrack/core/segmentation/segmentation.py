@@ -187,6 +187,54 @@ def _microsam_masks(image, model, ndim=2, **generate_args):
     )
 
 
+def _omnipose_masks(image, model, **eval_args):
+    """Segment one prepared CYX plane with Omnipose.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        Selected input channels in model order. Y and X must each have
+        at least two pixels. Supply all model channels, or a single channel
+        to let Omnipose fill any additional input slots with zeros.
+    model : cellpose_omni.models.CellposeModel
+        Initialized 2D model with a positive input channel count.
+    **eval_args
+        Options accepted by the Omnipose evaluator.
+
+    Returns
+    -------
+    numpy.ndarray
+        YX instance labels on the prepared grid, with zero as background.
+        An empty boolean raster from Omnipose is returned as uint8 labels.
+
+    Raises
+    ------
+    ValueError
+        If either spatial dimension is too short or the prepared channel
+        count is incompatible with the model.
+
+    Notes
+    -----
+    An explicit channel axis and channels=None bypass the legacy selector.
+    The input is converted to float32 as in the legacy path. Conversion
+    allocates a plane only when the dtype differs. The caller protects
+    prepared views that share memory with the native images.
+    """
+    if min(image.shape[-2:]) < 2:
+        raise ValueError("omnipose2D requires at least two pixels along Y and X.")
+    if image.shape[0] not in (1, model.nchan):
+        raise ValueError(f"Omnipose requires one prepared input channel or all {model.nchan} model channels.")
+    image = image.astype(np.float32, copy=False)
+    raster = np.asarray(model.eval(
+        image, channels=None, channel_axis=0, z_axis=None, do_3D=False,
+        stitch_threshold=0., net_avg=False, resample=True, compute_masks=True, **eval_args,
+    )[0])
+    # Upstream returns a boolean foreground array when there is no foreground.
+    if raster.dtype.kind == "b" and not raster.any():
+        raster = raster.astype(np.uint8)
+    return raster
+
+
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
     preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
@@ -198,6 +246,7 @@ def cell_segmentation3D_from2D(
     custom = segmentation_args["method"] == "custom2D"
     instanseg = segmentation_args["method"] == "instanseg2D"
     microsam = segmentation_args["method"] == "microsam2D"
+    omnipose = segmentation_args["method"] == "omnipose2D"
     watershed = segmentation_args["method"] == "watershed2D"
     sobel = segmentation_args["method"] == "sobel2D"
 
@@ -210,12 +259,14 @@ def cell_segmentation3D_from2D(
         signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
-        img = plane[0] if not (cellpose or custom or instanseg or microsam or watershed or sobel) and plane.shape[0] == 1 else plane
-        if custom or instanseg or microsam:
+        img = plane[0] if not (cellpose or custom or instanseg or microsam or omnipose or watershed or sobel) and plane.shape[0] == 1 else plane
+        if custom or instanseg or microsam or omnipose:
             if np.shares_memory(img, stack) or np.shares_memory(img, reference):
                 img = img.copy()
             if instanseg:
                 raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
+            elif omnipose:
+                raster = _omnipose_masks(img, segmentation_args["model"], **segmentation_method_args)
             elif microsam:
                 raster = _microsam_masks(img, segmentation_args["model"], **segmentation_method_args)
             else:
@@ -238,18 +289,18 @@ def cell_segmentation3D_from2D(
             raise ValueError("2D segmentation must return a matching YX label raster.")
         if custom and raster.dtype.kind not in "iu":
             raise ValueError("custom2D must return an integer YX label raster.")
-        if microsam and raster.dtype.kind not in "iu":
-            raise ValueError("microsam2D must return an integer YX label raster.")
+        if (microsam or omnipose) and raster.dtype.kind not in "iu":
+            raise ValueError(f'{segmentation_args["method"]} must return an integer YX label raster.')
         if spatial_shape is not None:
             raster, plane_lost = restore_native_labels(raster, signal.shape, min_size=min_size)
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if masks and not (custom or instanseg or microsam or watershed or sobel) else 0
+        min_signal = 0.05 * np.max(signal) if masks and not (custom or instanseg or microsam or omnipose or watershed or sobel) else 0
         retained_masks = []
         outlines = []
         for mask in masks:
-            if not (custom or instanseg or microsam or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+            if not (custom or instanseg or microsam or omnipose or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
             outlines.append(outline_from_mask_nb(mask))
@@ -510,7 +561,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D", "omnipose2D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -547,6 +598,28 @@ def fill_segmentation_args(segmentation_args):
         seg_method_args.pop("spacing")
     elif segmentation_method == "watershed2D":
         seg_method_args = dict(get_default_args(watershed2D), threshold=None)
+    elif segmentation_method == "omnipose2D":
+        model = segmentation_args["model"]
+        nchan = getattr(model, "nchan", None)
+        if (not callable(getattr(model, "eval", None)) or getattr(model, "dim", None) != 2
+                or isinstance(nchan, bool) or not isinstance(nchan, (int, np.integer)) or nchan < 1):
+            raise TypeError("omnipose2D requires an initialized 2D Omnipose model with a positive input channel count.")
+        checkpoints = getattr(model, "pretrained_model", None)
+        if isinstance(checkpoints, tuple) and len(checkpoints) > 1:
+            raise TypeError("omnipose2D requires a list for multiple checkpoint paths.")
+        seg_method_args = get_default_args(model.eval)
+        for name in (
+            "channels", "channel_axis", "z_axis", "do_3D", "anisotropy", "stitch_threshold",
+            "net_avg", "resample", "compute_masks", "loop_run", "model_loaded",
+            "indices", "num_workers", "loader_batch_size", "progress", "show_progress",
+            "calc_trace", "transparency", "hdbscan", "flow_factor", "hysteresis",
+            "cellprob_threshold", "dist_threshold",
+        ):
+            seg_method_args.pop(name, None)
+        seg_method_args["omni"] = True
+        if (segmentation_args.get("omni", True) and segmentation_args.get("boundary_seg")
+                and segmentation_args.get("affinity_seg")):
+            raise ValueError("Omnipose boundary_seg and affinity_seg cannot be combined.")
     elif segmentation_method == "instanseg2D":
         target = segmentation_args.get("target")
         if target not in ("nuclei", "cells"):
