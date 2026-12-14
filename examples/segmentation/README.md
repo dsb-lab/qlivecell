@@ -200,3 +200,110 @@ the [main channel, reconstruction and checkpoint guide](../../README.md#omnipose
 | `despur` | Boolean, `False` | Prune spur connections during Omni 2D affinity reconstruction. |
 | `omni` | Boolean, `True` in qlivecell | Choose Omni normalization and reconstruction. `False` selects the inherited Cellpose path and can change masks. |
 | `verbose` | Boolean, `False` | Print additional upstream inference and reconstruction diagnostics. |
+
+## PanSeg 3D dependency profile
+
+The [PanSeg 3D notebook](panseg3D.ipynb) uses a separate Linux x86-64 CPU
+inference profile. PanSeg remains an optional dependency. The validated
+profile uses Python 3.12.16 and PanSeg 2.3.0 from the unmodified upstream
+source at `805efae6e344d4d0865ec03dc0b576cab1b6d133`. It uses NumPy 2.3.5,
+Numba 0.63.1, llvmlite 0.46.0, SciPy 1.18.1, scikit-image 0.26.0,
+CSBDeep 0.8.2, CPU PyTorch 2.13.0 and TorchVision 0.28.0. Compiled graph
+and image packages include python-elf 0.9.2, bioimage-cpp 0.10.0, nifty
+1.2.4 and vigra 1.12.3. [PanSeg 2.3.0 source](https://github.com/kreshuklab/panseg/tree/805efae6e344d4d0865ec03dc0b576cab1b6d133)
+
+The official PanSeg Conda recipe pins NumPy 2.5.3. With that version,
+Numba 0.68.1 does not expose `numba.np.extensions.cross2d`, which qlivecell
+currently imports. The source-built profile uses compatible versions of
+NumPy and Numba in the same environment. It omits `zmesh`, which the
+upstream Python 3.12 Conda builds tie to NumPy 2.5.3 or later and which
+PanSeg uses for optional mesh export. Validation covers CPU inference and
+reconstruction through qlivecell. PanSeg desktop functionality and mesh
+export are outside this profile's validation. [Upstream Conda recipe](https://github.com/kreshuklab/panseg/blob/805efae6e344d4d0865ec03dc0b576cab1b6d133/conda-recipe/meta.yaml)
+
+With a separate environment containing the tested dependencies above active,
+run the following from the qlivecell checkout. This installs the pinned PanSeg
+source release and qlivecell with `PYTHONPATH` unset.
+
+```bash
+curl -fL https://codeload.github.com/kreshuklab/panseg/tar.gz/805efae6e344d4d0865ec03dc0b576cab1b6d133 \
+    -o panseg-2.3.0-source.tar.gz
+printf '%s\n' '3639b7cd0685b8bcbb6ac90cd69cd7a958444eaa6fb4e792734003a9e4cf79cd  panseg-2.3.0-source.tar.gz' \
+    | sha256sum -c -
+env -u PYTHONPATH python -m pip install --no-build-isolation \
+    ./panseg-2.3.0-source.tar.gz . csbdeep==0.8.2
+env -u PYTHONPATH python -m pip check
+```
+
+Select this Python as the notebook's kernel. To reproduce the focused test
+run, also install `pytest==8.4.2`, `iniconfig==2.1.0` and `pluggy==1.6.0`
+inside that environment, then run `python -m pytest -q tests/test_panseg.py`.
+The ordinary qlivecell core tests use synthetic PanSeg stand-ins and do
+not require PanSeg.
+
+Use a zoo name such as `generic_confocal_3D_unet` in `segmentation_args`.
+PanSeg downloads missing zoo files and caches them. It initializes its model
+and loads the cached weights on every inference call. Use `PANSEG_HOME`
+to select a separate upstream cache root before importing PanSeg. For the
+validated checkpoint, the SHA-256 of `best_checkpoint.pytorch` is
+`0f11cbd0608d12ef161892586408c6ec1a074f1f27ea6afef9d1ceece3dd3c1f` and
+that of `config_train.yml` is
+`224e7844dc6b2c7155be1f091721a92d2eac4e60298705450df454c3b1199f66`.
+[PanSeg model zoo](https://kreshuklab.github.io/panseg/2.3.0/)
+
+### PanSeg 3D parameter reference
+
+Select source channels with `input_channels`. The adapter requires one
+prepared channel in ZCYX order and at least two samples in each spatial
+axis. The checkpoint must return one finite ZYX boundary score field.
+Choose the checkpoint and settings for the intended modality and signal.
+`analysis_channel` remains separate and refers to native intensities.
+
+| Parameter | Type and default | Units and effect |
+| --- | --- | --- |
+| `patch` | Positive integer ZYX tuple or `None`, default `None` | Core dimensions in working voxels. Auto-sizing uses upstream model and device probes. Explicit cores must fit the input and model geometry. |
+| `patch_halo` | Nonnegative integer ZYX tuple or `None`, default `None` | Context voxels per side. PanSeg derives it when omitted and mirrors data at outer faces. In auto mode it may adjust the effective halo. |
+| `device` | String, default `"cpu"` | PyTorch device for the neural stage, such as `"cpu"` or `"cuda:0"`. Watershed and multicut run on CPU. |
+| `amp` | `"off"`, `"auto"`, or Boolean alias, default `"off"` | `"off"` disables mixed-precision autocast. `"auto"` permits bfloat16 on supported CUDA devices. `False` and `True` are aliases, respectively. Scores are accumulated in float32. |
+| `threshold` | Float, default `0.5` | Dimensionless membrane score cutoff for the distance transform. Scores strictly above it define membrane sites. |
+| `sigma_seeds` | Nonnegative float, default `1.0` | Gaussian width in working voxels for the seed-distance field. Zero disables smoothing. |
+| `sigma_weights` | Nonnegative float, default `2.0` | Gaussian width in working voxels for boundary scores in the watershed height map. Zero uses the original boundary field. |
+| `min_size` | Nonnegative integer, default `100` | Superpixel cleanup cutoff in working voxels. Small markers are removed and their areas are reflooded. Zero disables cleanup. |
+| `beta` | Float strictly between 0 and 1, default `0.5` | Dimensionless multicut bias. Increasing it generally favours cuts. Boundary evidence and interface size also contribute to the costs. |
+| `post_minsize` | Nonnegative integer, default `50` | Final cleanup cutoff in working voxels. Zero disables cleanup. A sole compartment below the cutoff uses the same ELF reflooding as other undersized regions. |
+| `distance_units` | `"px"` or `"um"`, default `"px"` | Unit voxel-index sampling or calibrated ZYX sampling in micrometres. Physical mode requires positive calibration and uses achieved spacing after spatial preprocessing. This controls the distance transform only. |
+| `alpha` | Float in [0, 1], default `1.0` | Weight of boundary scores relative to the inverted normalized distance map in the watershed height map. Distance peaks still provide seeds at either extreme. |
+| `apply_nonmax_suppression` | Boolean, default `False` | Enable upstream distance-based seed pruning before watershed. Its effect depends on the distance field and peak geometry. |
+
+Use an explicit `patch=(32, 48, 48)` and `patch_halo=(8, 8, 8)` to reproduce
+the notebook's tiled settings on its teaching data. Automatic geometry can
+vary with input and device. Neural tiling reduces patch activation memory,
+while the full continuous score field, watershed labels and graph still
+require host memory. qlivecell applies explicit spatial preprocessing and
+reconstructs labels on the native grid. PanSeg's model-specific spatial
+preprocessing is outside this adapter. Physical distance sampling leaves
+Gaussian widths and size cutoffs in voxels. [PanSeg prediction and reconstruction API](https://kreshuklab.github.io/panseg/2.3.0/chapters/python_api/functionals/segmentation/)
+
+Valid complete partitions assign every voxel to one compartment. A mixed
+background/positive watershed is rejected. An all-zero watershed is an empty
+result. In the constant high-boundary demonstration, upstream distance
+normalization emits an `invalid value encountered in divide` warning and
+returns that empty raster. The `min_size` and `post_minsize` cutoffs govern
+cleanup. If every region is removed, an upstream fallback can seed new
+regions, so final sizes can be below the cutoff. The notebook demonstrates
+an initial 330-voxel region that yields 276-, 27- and 27-voxel regions after
+cleanup at `post_minsize=331`. It also demonstrates reopening saved native
+masks without loading the model.
+
+### Experimental PanSeg CUDA validation
+
+The separate experimental CUDA profile used the official CUDA-enabled
+PanSeg package with a compatible NumPy/Numba layer. The tested RTX 3060 ran
+one eager FP32 `48 × 64 × 64` patch with PyTorch 2.13.0 built for CUDA 13.4
+and linked to CUDA runtime 13.5. The diagnostic disabled TF32 via PyTorch
+before prediction. qlivecell leaves the process precision settings alone.
+The boundary scores and final qlivecell masks matched direct upstream
+inference on the same device. Watershed and graph reconstruction ran on
+CPU. The small test used 221.8 MiB peak live CUDA allocation. Automatic
+CUDA patch selection, AMP, other GPU configurations and coexistence with
+other learned backends remain unvalidated.

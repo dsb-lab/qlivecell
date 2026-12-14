@@ -499,6 +499,45 @@ tiling is a separate future capability.
 See the [Omnipose profile and parameter table](examples/segmentation/README.md#omnipose-dependency-profile)
 and the [executed segmentation and tracking notebook](examples/segmentation/omnipose2D.ipynb).
 
+### PanSeg 3D compartment segmentation
+
+`panseg3D` uses a PanSeg zoo checkpoint to predict a membrane-boundary field,
+then partitions the volume with distance-transform watershed and multicut.
+Use a separate [PanSeg CPU inference profile](examples/segmentation/README.md#panseg-3d-dependency-profile)
+and select a model that produces one boundary score per voxel.
+
+```python
+segmentation_args = {
+    "method": "panseg3D",
+    "model": "generic_confocal_3D_unet",
+    "input_channels": [0],
+    "device": "cpu",
+}
+```
+
+Pass this dictionary to `cellSegTrack`. PanSeg caches its zoo weight files
+and initializes and loads the model on each inference call. The prepared
+volume has ZCYX axes with one channel and at least two samples on every
+spatial axis. `patch=None` delegates sizing to PanSeg. For explicit tiling,
+set the ZYX `patch` and `patch_halo` in working-grid voxels. qlivecell uses
+its explicit preprocessing configuration for spatial resampling. With
+`distance_units="um"`, it uses the achieved working-grid spacing for the
+distance transform and returns the masks to the original image grid.
+
+A complete PanSeg partition assigns the entire volume to compartments.
+An all-zero watershed is a valid empty result. A watershed containing both
+background and positive labels is rejected before multicut. The upstream
+size cutoffs control cleanup and reflooding. If all regions are removed,
+reseeding can produce new regions that still fall below the cutoff.
+
+Reopen existing results with the source and results paths and call `load()`
+without providing the model. The [PanSeg notebook](examples/segmentation/panseg3D.ipynb)
+shows automatic and explicit patch geometry, segmentation, tracking, and
+exact reopening on a synthetic membrane time lapse. See the
+[full parameter reference](examples/segmentation/README.md#panseg-3d-parameter-reference)
+for defaults, calibration and limitations. Choose the checkpoint and
+settings for the signal and specimen being studied.
+
 ### Custom 2D segmentation
 
 Set `method="custom2D"` in `segmentation_args` and pass a function or
@@ -1491,6 +1530,7 @@ rasters and `info.json` for reopening and editing experiments.
 - **2D time lapse** · [Generate images](examples/artifitial_data/generate_2D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_2D.py)
 - **3D time lapse** · [Generate volumes](examples/artifitial_data/generate_3D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_3D.py)
 - **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb) · [Omnipose 2D notebook](examples/segmentation/omnipose2D.ipynb)
+- **3D membrane compartments** · [PanSeg 3D notebook](examples/segmentation/panseg3D.ipynb)
 - **Cellpose-DINO** · [Segment and track](examples/segmentation/cellposeDINO.ipynb) · [Compare four checkpoints](examples/segmentation/cellpose_comparison.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
 

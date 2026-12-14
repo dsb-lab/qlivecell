@@ -439,6 +439,137 @@ def _cellseg3d_masks(
     )
 
 
+def _panseg_masks(image, model, patch=None, patch_halo=None, device="cpu", amp="off",
+                  threshold=.5, sigma_seeds=1., sigma_weights=2., min_size=100,
+                  beta=.5, post_minsize=50, pixel_pitch=None, alpha=1.,
+                  apply_nonmax_suppression=False):
+    """Reconstruct 3D compartments from PanSeg membrane-boundary scores.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        Prepared ZCYX intensities for one time point, with one channel and
+        at least two samples per spatial axis. PanSeg converts the channel
+        to float32 and standardizes it using statistics from the full volume.
+    model : str
+        PanSeg model zoo name. The model must predict one boundary field.
+        PanSeg initializes the model and loads its weights for each call.
+    patch : tuple of int or None, optional
+        ZYX core patch dimensions in working-grid voxels. By default PanSeg
+        chooses feasible patch dimensions and halo for the model and device.
+    patch_halo : tuple of int or None, optional
+        ZYX context in working-grid voxels per side. PanSeg derives it from
+        the model if omitted and mirrors the input at volume borders.
+    device : str, optional
+        PyTorch inference device, by default ``"cpu"``. Watershed and graph
+        reconstruction run on the CPU.
+    amp : {"off", "auto"} or bool, optional
+        PanSeg inference precision. The default ``"off"`` uses float32;
+        ``"auto"`` permits bfloat16 on supported CUDA devices. Booleans
+        correspond to ``"auto"`` for true and ``"off"`` for false.
+    threshold : float, optional
+        Membrane score cutoff, by default 0.5. Higher scores form the
+        zero-distance set for the Euclidean distance transform.
+    sigma_seeds, sigma_weights : float, optional
+        Gaussian widths in working-grid voxels for the seed-distance map
+        and boundary scores, respectively. Defaults are 1 and 2.
+    min_size : int, optional
+        Watershed size cleanup in working-grid voxels, by default 100.
+        Small regions are cleared and reflooded by the upstream watershed.
+    beta : float, optional
+        Multicut bias between 0 and 1, by default 0.5. Higher values favour
+        splitting adjacent regions.
+    post_minsize : int, optional
+        Apply upstream size cleanup after partitioning, by default 50
+        working-grid voxels. Zero disables cleanup. If every region is
+        removed, ELF seeds again from local minima. This can create new
+        regions and does not guarantee a final minimum size.
+    pixel_pitch : tuple of float or None, optional
+        Spacing in micrometres on the working ZYX grid for the distance
+        transform only. The default uses unit spacing on all axes.
+    alpha : float, optional
+        Weight of the smoothed boundary scores in the watershed height
+        map, between 0 and 1. The default 1 uses only boundary scores for
+        flooding. Distance peaks still provide the initial seeds.
+    apply_nonmax_suppression : bool, optional
+        Apply PanSeg's distance-based marker suppression before watershed.
+        Disabled by default.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer ZYX labels on the working grid. A valid empty watershed
+        returns all zeros. Otherwise each voxel has a positive instance ID;
+        the adapter reserves zero for qlivecell background.
+
+    Raises
+    ------
+    ValueError
+        If the input spatial dimensions or channel count are unsupported,
+        or if the scores or partitions do not have the required shape and
+        valid values. A watershed with mixed background and regions is
+        unsupported because this adapter uses a complete partition.
+    OverflowError
+        If reserving zero would exceed the persistent label capacity.
+
+    Notes
+    -----
+    PanSeg and ELF allocate a full working-grid score field and labels on
+    the host even when the network runs in patches. The prepared input is
+    not modified by the adapter. Native-grid reconstruction follows this
+    function. See PanSeg's ``unet_prediction``, ``dt_watershed`` and
+    ``multicut``, and ELF's ``apply_size_filter``.
+    """
+    if image.shape[1] != 1 or min(image.shape[0], *image.shape[-2:]) < 2:
+        raise ValueError("panseg3D requires one prepared channel and at least two samples per spatial axis.")
+
+    from panseg.functionals.prediction.prediction import unet_prediction
+    from panseg.functionals.segmentation.segmentation import dt_watershed, multicut
+
+    shape = (image.shape[0], *image.shape[-2:])
+    boundary = np.asarray(unet_prediction(
+        image[:, 0], input_layout="ZYX", model_name=model, model_id=None, patch=patch,
+        patch_halo=patch_halo, device=device, amp=amp, disable_tqdm=True,
+    ))
+    if boundary.shape == (1, *shape):
+        boundary = boundary[0]
+    if boundary.shape != shape or not np.isfinite(boundary).all():
+        raise ValueError("panseg3D requires one finite ZYX boundary score per voxel.")
+    superpixels = np.asarray(dt_watershed(
+        boundary, threshold=threshold, sigma_seeds=sigma_seeds, sigma_weights=sigma_weights,
+        min_size=min_size, pixel_pitch=pixel_pitch, alpha=alpha,
+        apply_nonmax_suppression=apply_nonmax_suppression,
+    ))
+    if superpixels.shape != shape or superpixels.dtype.kind not in "iu":
+        raise ValueError("panseg3D watershed must return a matching nonnegative integer ZYX raster.")
+    first_label = superpixels.min()
+    if first_label < 0:
+        raise ValueError("panseg3D watershed must return a matching nonnegative integer ZYX raster.")
+    last_label = superpixels.max()
+    if last_label == 0:
+        return superpixels
+    if first_label == 0:
+        raise ValueError("panseg3D requires a complete watershed partition before multicut.")
+    if first_label == last_label:
+        # A one-region graph has no edges. Cleanup is needed only if that region is removed.
+        if superpixels.size >= post_minsize:
+            return superpixels
+        from elf.segmentation.watershed import apply_size_filter
+
+        raster, _ = apply_size_filter(np.ones(shape, dtype=np.uint32), boundary, post_minsize)
+    else:
+        raster = np.asarray(multicut(boundary, superpixels, beta=beta, post_minsize=post_minsize))
+    if raster.shape != shape or raster.dtype.kind not in "iu" or raster.min() < 0:
+        raise ValueError("panseg3D multicut must return a matching nonnegative integer ZYX raster.")
+    if raster.min() == 0:
+        # Multicut labels all graph nodes, so zero here is an assigned region.
+        if raster.max() >= np.iinfo(np.uint16).max:
+            raise OverflowError("panseg3D instance labels exceed persistent label capacity after reserving zero.")
+        raster = raster.astype(np.uint32)
+        raster += 1
+    return raster
+
+
 def cell_segmentation3D_from3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, native_shape=None,
     min_size=0, time_index=None,
@@ -447,8 +578,11 @@ def cell_segmentation3D_from3D(
     custom = segmentation_args["method"] == "custom3D"
     microsam = segmentation_args["method"] == "microsam3D"
     cellseg = segmentation_args["method"] == "cellseg3D"
+    panseg = segmentation_args["method"] == "panseg3D"
     if segmentation_args["method"] == "watershed3D":
         raster = watershed3D(stack, **segmentation_method_args)
+    elif panseg:
+        raster = _panseg_masks(stack, segmentation_args["model"], **segmentation_method_args)
     elif cellseg:
         raster = np.asarray(_cellseg3d_masks(stack, segmentation_args["model"], **segmentation_method_args))
     elif microsam:
@@ -523,7 +657,7 @@ def cell_segmentation3D(
             pixel_size=float((y + x) / 2),
         )
     if volume:
-        if method in ("custom3D", "watershed3D", "microsam3D", "cellseg3D") and channel_selection is not None:
+        if method in ("custom3D", "watershed3D", "microsam3D", "cellseg3D", "panseg3D") and channel_selection is not None:
             stack = stack[:, channel_selection]
             channel_selection = None
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
@@ -556,6 +690,9 @@ def cell_segmentation3D(
         if method == "microsam3D":
             segmentation_method_args = segmentation_method_args.copy()
             use_spacing = segmentation_method_args.pop("sigma_units", "px") == "um"
+        if method == "panseg3D":
+            segmentation_method_args = segmentation_method_args.copy()
+            use_spacing = segmentation_method_args.pop("distance_units", "px") == "um"
         if use_spacing:
             spacing = voxel_size
             if spatial_shape is not None:
@@ -567,10 +704,18 @@ def cell_segmentation3D(
                 or any(value is None or not np.isfinite(value) or value <= 0 for value in spacing)
             ):
                 raise ValueError("microsam3D sigma_units='um' requires finite positive working-grid ZYX voxel sizes.")
+            if method == "panseg3D" and (
+                len(spacing) != 3
+                or any(value is None or not np.isfinite(value) or value <= 0 for value in spacing)
+            ):
+                raise ValueError("panseg3D distance_units='um' requires finite positive working-grid ZYX voxel sizes.")
             if None in spacing:
                 spacing = None
-            segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
-        if method in ("custom3D", "microsam3D", "cellseg3D") and (
+            if method == "panseg3D":
+                segmentation_method_args["pixel_pitch"] = spacing
+            else:
+                segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
+        if method in ("custom3D", "microsam3D", "cellseg3D", "panseg3D") and (
             np.shares_memory(stack, source) or np.shares_memory(stack, reference)
         ):
             stack = stack.copy()
@@ -588,7 +733,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D", "omnipose2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D", "omnipose2D", "panseg3D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -625,6 +770,15 @@ def fill_segmentation_args(segmentation_args):
         seg_method_args.pop("spacing")
     elif segmentation_method == "watershed2D":
         seg_method_args = dict(get_default_args(watershed2D), threshold=None)
+    elif segmentation_method == "panseg3D":
+        model = segmentation_args["model"]
+        if not isinstance(model, str) or not model:
+            raise TypeError("panseg3D requires a PanSeg model zoo name.")
+        units = segmentation_args.get("distance_units", "px")
+        if not isinstance(units, str) or units not in ("px", "um"):
+            raise ValueError("panseg3D distance_units must be 'px' or 'um'.")
+        seg_method_args = dict(get_default_args(_panseg_masks), distance_units=units)
+        seg_method_args.pop("pixel_pitch")
     elif segmentation_method == "omnipose2D":
         model = segmentation_args["model"]
         nchan = getattr(model, "nchan", None)
