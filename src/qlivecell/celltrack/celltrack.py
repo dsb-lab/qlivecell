@@ -647,20 +647,15 @@ class cellSegTrack(object):
         self.jitcells_selected = self.jitcells
 
     def run(self):
-        distances = None
-        if self.total_times > 2:
-            distances = self._resolve_tracking_distances()
         self.cell_segmentation()
 
-        if distances is not None:
-            self._track_sequence(*distances)
-            
-        printclear(3)
-        print("###############           TRACKING FINISHED           ################")
-        printfancy()
+        if self.total_times > 1:
+            self.cell_tracking()
+            printclear(3)
+            print("###############           TRACKING FINISHED           ################")
+            printfancy()
 
         self.CT_info = self.init_CT_info()
-
         self.load(load_ct_info=False)
 
     def load(self, load_ct_info=True, batch_args=None):
