@@ -247,7 +247,7 @@ def hungarian_tracking(
             FinalLabels_t.append(label1)
 
         for lab in labs2:
-            if lab not in np.array(label_correspondance_t)[:, 0]:
+            if lab not in np.array(label_correspondance_t).reshape(-1, 2)[:, 0]:
                 if labmax == MAX_CELL_LABEL:
                     raise OverflowError("Maximum cell label capacity exceeded.")
                 labmax += 1

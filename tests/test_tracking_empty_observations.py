@@ -8,9 +8,14 @@ from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
 from qlivecell.celltrack.core.dataclasses import MAX_CELL_LABEL
 from qlivecell.celltrack.core.tools.save_tools import save_CT_info
-from qlivecell.celltrack.core.tracking.tracking import greedy_tracking
+from qlivecell.celltrack.core.tracking.tracking import (
+    fill_tracking_args,
+    greedy_tracking,
+    hungarian_tracking,
+)
 
 
+@pytest.mark.parametrize("method", ["greedy", "hungarian"])
 @pytest.mark.parametrize("labels, expected, changes", [
     pytest.param([[4, 8], [9, 3]], [[4, 8], [4, 8]],
                  [[[4, 4], [8, 8]], [[9, 4], [3, 8]]], id="populated-to-populated"),
@@ -20,16 +25,25 @@ from qlivecell.celltrack.core.tracking.tracking import greedy_tracking
                  [[], [[9, 21], [3, 22]]], id="empty-to-populated"),
     pytest.param([[], []], [[], []], [[], []], id="empty-to-empty"),
 ])
-def test_greedy_adjacent_observations(labels, expected, changes):
+def test_tracking_adjacent_observations(method, labels, expected, changes):
     positions = [[0, 3, 2], [0, 11, 2]]
     centers = [positions[:len(frame)] for frame in labels]
 
-    final_labels, correspondance = greedy_tracking(labels, centers, (1., 1.), 4., 0., lab_max=20)
+    if method == "greedy":
+        final_labels, correspondance = greedy_tracking(labels, centers, (1., 1.), 4., 0., lab_max=20)
+    else:
+        outlines = [np.array([[[x, y], [x + 1, y], [x, y + 1]] for _, x, y in frame])
+                    for frame in centers]
+        args = fill_tracking_args({"method": "hungarian"})
+        final_labels, correspondance = hungarian_tracking(
+            labels, centers, outlines, outlines, (1., 1.), 0., args, lab_max=20
+        )
 
     assert final_labels == expected
     assert correspondance == changes
 
 
+@pytest.mark.parametrize("method", ["greedy", "hungarian"])
 @pytest.mark.parametrize("local_labels, tracked_labels", [
     pytest.param([(3, 6), (6, 3)], [(3, 6), (3, 6)], id="label-swap"),
     pytest.param([(3, 6), (0, 0)], [(3, 6), (0, 0)], id="empty-final"),
@@ -40,7 +54,7 @@ def test_greedy_adjacent_observations(labels, expected, changes):
                  [(3, 6), (0, 0), (0, 0), (8, 7), (0, 0), (9, 10)], id="several-gaps"),
     pytest.param([(0, 0), (0, 0), (0, 0)], [(0, 0), (0, 0), (0, 0)], id="entirely-empty"),
 ])
-def test_greedy_tracks_and_reopens_saved_observations(tmp_path, local_labels, tracked_labels):
+def test_tracking_and_reopening_saved_observations(tmp_path, method, local_labels, tracked_labels):
     # The pairs are stored raster values for the left and right objects.
     regions = np.zeros((len(local_labels), 2, 8, 15), dtype=np.uint8)
     for t, frame in enumerate(regions):
@@ -65,10 +79,12 @@ def test_greedy_tracks_and_reopens_saved_observations(tmp_path, local_labels, tr
 
     results = tmp_path / "results"
     batch_args = {"name_format": "frame{:04d}", "batch_size": len(segmented), "batch_overlap": 0}
-    tracker = cellSegTrack(str(source), str(results), batch_args=batch_args,
-                           tracking_args={"method": "greedy", "distance_th": 4,
-                                          "distance_th_units": "px", "z_th": 0,
-                                          "z_th_units": "planes"})
+    args = {"method": method, "z_th": 0, "z_th_units": "planes"}
+    if method == "greedy":
+        args.update(distance_th=4, distance_th_units="px")
+    else:
+        args["distance_units"] = "px"
+    tracker = cellSegTrack(str(source), str(results), batch_args=batch_args, tracking_args=args)
     paths = [results / f"{index}.npy" for index in indices]
     for path, frame in zip(paths, segmented):
         np.save(path, frame)
@@ -111,8 +127,9 @@ def test_greedy_tracks_and_reopens_saved_observations(tmp_path, local_labels, tr
     assert [path.read_bytes() for path in inputs] == original_bytes
 
 
+@pytest.mark.parametrize("method", ["greedy", "hungarian"])
 @pytest.mark.parametrize("exhausted", [False, True], ids=["last-available-label", "exhausted"])
-def test_greedy_label_capacity_after_empty_observation(tmp_path, exhausted):
+def test_tracking_label_capacity_after_empty_observation(tmp_path, method, exhausted):
     segmented = np.zeros((4, 1, 8, 15), dtype=np.uint16)
     segmented[0, 0, 2:5, 2:5] = MAX_CELL_LABEL
     segmented[1, 0, 2:5, 2:5] = segmented[3, 0, 2:5, 2:5] = 2
@@ -124,8 +141,12 @@ def test_greedy_label_capacity_after_empty_observation(tmp_path, exhausted):
     tifffile.imwrite(source, images, photometric="minisblack", metadata={"axes": "TZYX"})
     original = source.read_bytes()
     results = tmp_path / "results"
-    tracker = cellSegTrack(str(source), str(results),
-                           tracking_args={"method": "greedy", "distance_th_units": "px"})
+    args = {"method": method}
+    if method == "greedy":
+        args["distance_th_units"] = "px"
+    else:
+        args["distance_units"] = "px"
+    tracker = cellSegTrack(str(source), str(results), tracking_args=args)
     paths = [results / f"{t}.npy" for t in range(len(segmented))]
     for path, frame in zip(paths, segmented):
         np.save(path, frame)
