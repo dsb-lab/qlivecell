@@ -92,46 +92,46 @@ def greedy_tracking(
         # if not first time, we need to fill the correspondance
         FinalLabels.append([])
         FinalCenters.append([])
-        # pre-allocate distance matrix of shape [labs at t-1, labs at t]
-        Dists = np.ones((len(FinalLabels[t - 1]), len(TLabels[t])))
-
-        # for each label at t-1
-        for i in range(len(FinalLabels[t - 1])):
-            z1, x1, y1 = FinalCenters[t - 1][i]
-            for j in range(len(TLabels[t])):
-                z2, x2, y2 = TCenters[t][j]
-                if abs(z1 - z2) * z_scale > z_th:
-                    Dists[i, j] = 100.0
-                else:
-                    dx = (x1 - x2) * x_size
-                    dy = (y1 - y2) * y_size
-                    Dists[i, j] = hypot(dx, dy)
-
-        # for each future cell, which is their closest past one
-        a = np.argmin(Dists, axis=0)  # max prob for each future cell to be a past cell
-
-        # for each past cell, which is their closest future one
-        b = np.argmin(Dists, axis=1)  # max prob for each past cell to be a future one
-
         matched = set()
+        if len(FinalLabels[t - 1]) and len(labs):
+            # pre-allocate distance matrix of shape [labs at t-1, labs at t]
+            Dists = np.ones((len(FinalLabels[t - 1]), len(TLabels[t])))
 
-        # for each past cell
-        for i, j in enumerate(b):
-            # j is the index of the closest future cell to cell i
-            # check if the closes cell to j cell is i
-            if i == a[j]:
-                # check if their distance is below a th
-                if Dists[i, j] < dist_th:
-                    # save correspondance and final label
-                    matched.add(j)
-                    label_correspondance[t].append(
-                        [TLabels[t][j], FinalLabels[t - 1][i]]
-                    )
-                    FinalLabels[t].append(FinalLabels[t - 1][i])
-                    FinalCenters[t].append(TCenters[t][j])
+            # for each label at t-1
+            for i in range(len(FinalLabels[t - 1])):
+                z1, x1, y1 = FinalCenters[t - 1][i]
+                for j in range(len(TLabels[t])):
+                    z2, x2, y2 = TCenters[t][j]
+                    if abs(z1 - z2) * z_scale > z_th:
+                        Dists[i, j] = 100.0
+                    else:
+                        dx = (x1 - x2) * x_size
+                        dy = (y1 - y2) * y_size
+                        Dists[i, j] = hypot(dx, dy)
+
+            # for each future cell, which is their closest past one
+            a = np.argmin(Dists, axis=0)  # max prob for each future cell to be a past cell
+
+            # for each past cell, which is their closest future one
+            b = np.argmin(Dists, axis=1)  # max prob for each past cell to be a future one
+
+            # for each past cell
+            for i, j in enumerate(b):
+                # j is the index of the closest future cell to cell i
+                # check if the closes cell to j cell is i
+                if i == a[j]:
+                    # check if their distance is below a th
+                    if Dists[i, j] < dist_th:
+                        # save correspondance and final label
+                        matched.add(j)
+                        label_correspondance[t].append(
+                            [TLabels[t][j], FinalLabels[t - 1][i]]
+                        )
+                        FinalLabels[t].append(FinalLabels[t - 1][i])
+                        FinalCenters[t].append(TCenters[t][j])
 
         # for each future cell
-        for j in range(len(a)):
+        for j in range(len(labs)):
             # check if the future cell is in the correspondance
             if j not in matched:
                 # if not, save it as a new label
