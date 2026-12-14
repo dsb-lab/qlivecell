@@ -137,6 +137,45 @@ malformed wheel tags. There is no verified public installation profile for
 these combinations yet. The public example requires the source TIFF and
 checkpoint from the upstream repositories linked in the notebook.
 
+### WNet3D semantic output selection
+
+The [WNet3D notebook](cellseg3D_WNet.ipynb) uses the same `cellseg3D` method
+and the Cellpose-family CellSeg3D add-on profile above. The real CPU and
+CUDA comparisons used the two-output `wnet_latest.pth` checkpoint. Extract
+it from `wnet_latest.tar.gz` in the official model collection. The notebook
+accepts `CELLSEG3D_WNET_WEIGHTS` and `CELLSEG3D_PUBLIC_TIFF` or the two files
+beside the notebook. Use the existing CellSeg3D profile and scikit-image
+0.25.2 for the published reconstruction settings. The ITK package metadata
+limitation above still applies. [Official WNet3D checkpoint](https://huggingface.co/C-Achard/cellseg3d/tree/09f946501deea177be59a7a2c4dc1c7ba36f3c94) · [Public example crop](https://github.com/AdaptiveMotorControlLab/CellSeg3D/blob/main/examples/c5image.tif)
+
+`output_channel` is a nonnegative integer or `None`, default `None`.
+Omission or `None` requires one output score field. For a multi-output
+model, set an explicit zero-based semantic index. qlivecell validates the
+index against the actual tensor output on each window. `input_channels`
+selects the original microscopy channels. A model's output order depends
+on its checkpoint, and the researcher chooses the semantic field of
+interest. An explicit `0` also works for a single-output model.
+
+The model computes all channels. CellSeg3D remaps scores using the joint
+minimum and maximum of each window, then selects the requested field.
+The remapped scores are relative intensities without probability calibration,
+and the selected field depends on the extremes of the other outputs.
+MONAI accumulates the selected field with Gaussian overlap weights. The
+existing CellSeg3D watershed runs once on the merged working-grid volume.
+`normalise=False` disables the adapter's input quantile clipping. WNet3D
+still rescales its input, and that transform can yield nonfinite values on
+constant tiles. The existing finite-score check remains before watershed.
+
+The input to the notebook's WNet3D is a single fluorescence channel. On
+that crop, output 0 had no surviving seeds and returned zero instances.
+Output 1 had 100% foreground eligibility and 15 surviving seed components.
+The resulting full-crop partition contains a region covering 76.365% of
+the crop. Those results characterize the selected fields and thresholds.
+The crop has no independent instance references for evaluating biological
+accuracy. Saved native masks reopen without the model. Keep the checkpoint
+and settings separately to reproduce inference, since model-specific
+arguments such as `output_channel` are not stored in the experiment metadata.
+
 ## Omnipose dependency profile
 
 The [Omnipose 2D notebook](omnipose2D.ipynb) uses Omnipose 1.1.4.

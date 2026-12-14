@@ -447,6 +447,47 @@ image resampling remains explicit through spatial preprocessing.
 See the [CellSeg3D dependency notes](examples/segmentation/README.md#cellseg3d-dependency-profile)
 for the tested reconstruction behavior and runtime profile limitations.
 
+#### WNet3D semantic output selection
+
+Use `output_channel` with `cellseg3D` to select one zero-based semantic output
+from WNet3D. Omission or `None` requires one output field and keeps the
+existing SegResNet workflow. Multi-output models require an explicit
+nonnegative integer, checked against the actual number of output channels.
+`input_channels` selects microscopy channels independently. Interpret the
+semantic channels for the checkpoint and specimen being studied.
+
+```python
+import torch
+from napari_cellseg3d.code_models.models.model_WNet import WNet_
+
+weights = "wnet_latest.pth"
+model = WNet_(out_channels=WNet_.num_classes_from_weights(weights))
+model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
+model.eval()
+
+segmentation_args = {
+    "method": "cellseg3D",
+    "model": model,
+    "input_channels": [0],
+    "output_channel": 1,
+    "normalise": False,
+}
+```
+
+WNet3D computes all output channels. CellSeg3D jointly remaps their scores
+within each window before selecting a channel. Thus the selected scores
+depend on the other outputs' numerical extremes. MONAI accumulates only
+the selected continuous field, then the existing upstream watershed runs
+once. WNet3D also remaps its own input intensities when `normalise=False`.
+A constant input tile can make that upstream transform nonfinite.
+
+The [WNet3D notebook](examples/segmentation/cellseg3D_WNet.ipynb) compares both
+outputs, with the original watershed thresholds and exact native-mask
+reopening. With output 1, all voxels were eligible for flooding and the
+largest region covered 76.365% of the crop. The example has no independent
+reference labels. See the [semantic output reference](examples/segmentation/README.md#wnet3d-semantic-output-selection)
+for the tested runtime, weights and parameter interactions.
+
 ### Omnipose 2D segmentation
 
 Pass an initialized Omnipose model to `omnipose2D`. The external Omnipose
@@ -1530,6 +1571,7 @@ rasters and `info.json` for reopening and editing experiments.
 - **2D time lapse** · [Generate images](examples/artifitial_data/generate_2D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_2D.py)
 - **3D time lapse** · [Generate volumes](examples/artifitial_data/generate_3D_agent_based_data.py) · [Segment, track and curate](examples/artifitial_data/segmentation_tracking_3D.py)
 - **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb) · [Omnipose 2D notebook](examples/segmentation/omnipose2D.ipynb)
+- **3D semantic output selection** · [CellSeg3D WNet3D notebook](examples/segmentation/cellseg3D_WNet.ipynb)
 - **3D membrane compartments** · [PanSeg 3D notebook](examples/segmentation/panseg3D.ipynb)
 - **Cellpose-DINO** · [Segment and track](examples/segmentation/cellposeDINO.ipynb) · [Compare four checkpoints](examples/segmentation/cellpose_comparison.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)

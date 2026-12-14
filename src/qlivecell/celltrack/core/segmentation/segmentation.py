@@ -359,6 +359,7 @@ def cell_segmentation3D_stardist(stack, segmentation_args, segmentation_method_a
 def _cellseg3d_masks(
     image, model, roi_size=(64, 64, 64), overlap=.25, sigma_scale=.01,
     normalise=True, thres_objects=.3, thres_seeding=.9, thres_small=10, rem_seed_thres=3,
+    output_channel=None,
 ):
     """Reconstruct one instance raster from CellSeg3D foreground scores.
 
@@ -368,8 +369,8 @@ def _cellseg3d_masks(
         Prepared ZCYX image with one fluorescence channel and at least two
         samples along Z, Y and X. Input intensities are converted to float32.
     model : torch.nn.Module
-        User-initialized single-input, single-output foreground model. The
-        model's parameter device determines where tiles are evaluated.
+        User-initialized single-input foreground model. The model parameter
+        device determines where tiles are evaluated.
     roi_size : tuple of int, optional
         ZYX tile lengths in working-grid voxels. Default is (64, 64, 64).
         Supported tile lengths depend on the architecture.
@@ -386,6 +387,9 @@ def _cellseg3d_masks(
     thres_small, rem_seed_thres : int, optional
         Object and seed size cutoffs in working-grid voxels, respectively.
         The defaults are 10 and 3. Boundary behavior follows upstream.
+
+    output_channel : int or None, optional
+        Zero-based semantic output index. None requires one output score channel.
 
     Returns
     -------
@@ -421,6 +425,13 @@ def _cellseg3d_masks(
 
     def predict(tile):
         scores = model(normalize(tile) if normalise else tile)
+        if output_channel is not None:
+            if (not isinstance(scores, torch.Tensor) or scores.ndim != tile.ndim
+                    or scores.shape[0] != tile.shape[0] or scores.shape[2:] != tile.shape[2:]
+                    or output_channel >= scores.shape[1]):
+                raise ValueError("cellseg3D output_channel requires a valid semantic channel on the tile grid.")
+            # Match the upstream worker by remapping all channels before selecting one.
+            return remap(scores)[:, output_channel:output_channel + 1]
         if not isinstance(scores, torch.Tensor) or scores.shape != tile.shape:
             raise ValueError("cellseg3D requires one foreground score per tile voxel.")
         return remap(scores)
@@ -828,6 +839,13 @@ def fill_segmentation_args(segmentation_args):
         if not isinstance(segmentation_args.get("normalise", True), bool):
             raise TypeError("cellseg3D normalise must be True or False.")
         seg_method_args = get_default_args(_cellseg3d_masks)
+        if "output_channel" in segmentation_args:
+            channel = segmentation_args["output_channel"]
+            if channel is not None and (isinstance(channel, (bool, np.bool_))
+                    or not isinstance(channel, (int, np.integer)) or channel < 0):
+                raise ValueError("cellseg3D output_channel must be a nonnegative integer or None.")
+        else:
+            seg_method_args.pop("output_channel")
     elif segmentation_method in ("microsam2D", "microsam3D"):
         model = segmentation_args["model"]
         if not isinstance(model, tuple) or len(model) != 2 or model[0] is None:
@@ -888,6 +906,9 @@ def fill_segmentation_args(segmentation_args):
                 "key %s is not a correct argument for the selected segmentation method"
                 % sarg
             )
+
+    if segmentation_method == "cellseg3D" and seg_method_args.get("output_channel") is not None:
+        seg_method_args["output_channel"] = int(seg_method_args["output_channel"])
 
     assert new_segmentation_args["compute_center_method"] in [
         "centroid",
