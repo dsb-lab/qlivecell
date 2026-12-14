@@ -32,6 +32,90 @@ Use `device="cpu"` for CPU inference. SAM2 1.1.0 can still allocate a positional
 
 The [volumetric AIS example](microsam3D.ipynb) uses the same profile to track synthetic fluorescent instances, compare voxel and physical smoothing, and demonstrate explicit volumetric blocks.
 
+The [volumetric APG example](microsam3D_APG.ipynb) uses the same validated
+micro-SAM 2.0.2 profile with bioimage-py 0.2.2 and bioimage-cpp 0.10.0. It runs
+the upstream APG video predictor through [`microsam3D`](../../README.md#micro-sam-3d-segmentation),
+compares preprocessing and internal tiling, and reopens native masks without the
+model. In the documented lateral-resampling case, direct upstream CPU inference
+returned an extra mask covering about 86% of the native volume. It fell entirely
+outside the synthetic reference objects. CUDA produced no such mask for the same
+prepared image and settings. The cause of the extra CPU mask remains unidentified.
+A separate gap example shows how refinement can remove false sections while
+leaving one reference object split across two labels.
+
+### Volumetric APG parameters
+
+The default column gives the upstream settings for the tested `hvit_t_cells`
+volume and identifies settings supplied by qlivecell. Other upstream models can
+choose different generation defaults. These parameters refer to the prepared
+working grid. Researchers select appropriate models and settings for their data.
+
+Omitting `early_stop_patience` keeps the upstream default. An explicit `None`
+requests full propagation within the available volume or tile. Omitting
+`refinement` delegates to the model's `"default"`. With `hvit_t_cells` in 3D it
+resolves to no refinement. Explicit `refinement=None` disables refinement for
+any model. Other optional generation settings use their upstream defaults when left unset.
+
+`density_threshold` remains an AIS setting. Upstream sparse AIS also uses
+`n_iter` and `dt` internally. qlivecell exposes them here for APG and retains the
+existing public AIS settings.
+
+#### Shared volumetric settings
+
+| qlivecell setting | Type and accepted values | Default and origin | Units | Effect and upstream argument |
+| --- | --- | --- | --- | --- |
+| `foreground_threshold` | Real in [0, 1], or omitted | Upstream APG `hvit_t_cells` 0.8 | Decoder foreground score | `foreground_threshold`. The strict `foreground > threshold` comparison selects voxels for flow integration and thus for generating candidate points. AIS also uses its foreground threshold to constrain segmentation. APG's propagated masks can extend outside the thresholded map. |
+| `min_size` | Nonnegative integer, or omitted | Upstream APG `hvit_t_cells` 25 | Working-grid voxels | `min_size`. Tests the original candidate size and remaining unclaimed area at the final merge. In tiled APG the check operates per haloed block before stitching. Anchor candidates use the model's separate 2D size default, 25 pixels for the tested model. |
+| `sigma` | Finite nonnegative real or upstream ZYX sequence of three such values, or omitted | Upstream APG `hvit_t_cells` 1.0 | Working-grid voxel units or μm | `sigma`. Smoothing of flow convergence density precedes component thresholding. It can change peak count, location and separation. The upstream flow backend also accepts a per-axis width and divides it by achieved spacing when supplied. This proposal tests scalar sigma. Zero requests no Gaussian smoothing. This parameter does not smooth the intensity input or the output labels. |
+| `sigma_units` | String `"px"` or `"um"` | qlivecell `"px"` | Unit selector | No upstream argument of this name. `"um"` supplies finite positive achieved working `spacing=(z, y, x)` in μm to the upstream density smoother. `"px"` omits `spacing`. Neither alters video slice indices or the stopping distance. |
+| `tile_shape` | Positive integer `(Z, Y, X)` core shape, omitted, or all-zero tuple to disable explicit/automatic XY tiling | qlivecell omits this value. Upstream auto-tiles when Y or X exceeds 768. Upstream default XY core `(512, 512)` and Z core `min(4, Z)` | Working-grid voxels | Frontend `tile_shape`. The 2.0.2 implementation also accepts a YX pair and infers Z, although its volumetric API docs prescribe ZYX. An all-zero tuple with a nonzero halo gives an upstream error. Z chunking of the dense decoder can still occur during a full-volume APG call. |
+| `halo` | Nonnegative integer `(Z, Y, X)` context per side, or omitted | qlivecell omits this value. Upstream uses XY halo `(128, 128)` when tiling. For inferred/default Z chunking the Z halo is 2 when chunks are needed. An explicit Z core with no Z halo is resolved as zero. | Working-grid voxels per side | Frontend `halo`. Supplies neighboring context for inference, anchor generation and propagation. Reconstructed masks in the halo supply seam-overlap evidence. Final writes use the tile core. A zero halo supplies no overlap on that axis. Upstream derives context geometry at borders. |
+
+#### APG options in `microsam3D`
+
+| qlivecell and upstream name | Type and accepted values | Default and origin | Units | Effect and interactions |
+| --- | --- | --- | --- | --- |
+| `candidate_threshold` | Nonnegative real or nonempty sequence of finite nonnegative reals | Upstream APG `hvit_t_cells` `(1.5, 10.0)` | Convergence-density units | Tests `density > threshold`. A sequence is converted to float32 and sorted highest first. Each connected peak yields an anchor unless the same location was already proposed. Higher thresholds can resolve peaks merged at lower levels. Changes follow the foreground mask, flow integration and calibrated or index-space smoothing. |
+| `score_threshold` | Real threshold for predicted IoU, ordinarily [0, 1] | Upstream APG `hvit_t_cells` 0.7 | Dimensionless model-predicted IoU | Rejects anchor masks below the cutoff and filters final candidate records by their inherited score. The mask choice uses the highest predicted IoU when several are predicted. Ownership ordering also uses mask stability. The score is the model’s estimate of anchor-mask IoU. Reference IoU and volume accuracy require independent evaluation. |
+| `max_overlap` | Real in [0, 1] | Upstream APG `hvit_t_cells` 0.3 | Fraction of candidate pixels or voxels | If more than this fraction of a candidate already belongs to accepted masks, reject it. Otherwise paint unclaimed pixels or voxels, subject to the size cutoff. Applied on each anchor plane and during final volume ownership. Multi-wave propagation also uses it to prune anchors covered by previously propagated masks. Separate from the metric used for halo stitching. |
+| `n_objects_per_pass` | Positive integer | Upstream 16 | Objects per same-anchor pass | Caps the number of tracked objects in a video-predictor pass. It can change memory and wall time. It can also change the point at which a pass stops because stopping depends on all its objects. The patch does not validate batch size values. |
+| `early_stop_patience` | Positive integer, explicit `None`, or omitted | Upstream 2 if omitted. The patch deliberately forwards explicit `None`. | Consecutive predicted-empty Z planes, per direction and pass | Stops the current direction once all objects of a pass are empty for this many visited slices. `None` disables this stop and requests propagation to the bounds of the current volume or block. Empty masks are decided from returned logits at threshold 0.0. A missing biological observation is not the stop signal. This does not link candidates from opposite sides of a gap. |
+| `propagation_waves` | Positive integer | Upstream 1 | Candidate-processing rounds | One wave propagates all surviving anchors. More waves score-sort the proposals, propagate earlier high-scoring groups first, and can prune later candidates already covered. Tile halos protect edge candidates from this particular prune. The upstream docstring calls it tiled-only, but the installed full-volume `_propagate_candidates` actually uses `_candidate_waves` and `_is_claimed` on the same path. An untiled effect is possible by source inspection. The archived runs used the one-wave default and did not measure the effect of this control. |
+| `n_iter` | Nonnegative integer, or `None` | Upstream APG `hvit_t_cells` 50 | Maximum advection iterations | `derive_volume_prompts()` converts with `int()` and the flow library rejects negative counts after conversion. Pass an integer to avoid truncation. Zero disables advection. Combined with `dt`, this determines how much the convergence peak can move before candidate thresholds are applied. Tracing can stop earlier on convergence or at the foreground boundary. This does not set the number of propagated planes. |
+| `dt` | Finite real ≥ 0, or `None` | Upstream APG 0.5 | Multiplier of the predicted working-grid flow per tracing step | Changes displacement per integration step. Zero gives no movement. The n_iter × dt product gives the nominal integration budget and does not guarantee identical peaks for different step sizes because integration samples the field and tests for convergence at each step. This value has no time or physical spacing units. |
+| `min_candidate_size` | Integer component size, or `None` | Upstream APG `hvit_t_cells` 1 | Working-grid voxels in a density component | Counts voxels in each thresholded density component before choosing its anchor. Values ≤ 0 skip this discard in the installed code. The comparison is strict `<`, so a component of exactly the specified size is kept. The final reconstructed mask cutoff is the separate `min_size`. |
+| `multimasking` | Boolean | Upstream APG `True` | — | Enables multiple SAM2 mask alternatives for each first-round point. Only the highest predicted IoU alternative goes to thresholding and anchor ownership. `False` uses single-mask prediction. This setting is independent of `refinement_kwargs['multimasking']`. |
+| `refinement` | `"default"`, `None`, or a valid mode string below | Upstream `"default"` resolves from the selected model and dimensionality. `hvit_t_cells` 3D resolves to `None`. | — | Chooses a second SAM2 pass on the anchor plane before video propagation. Explicit `None` skips that pass, including for upstream models whose default enables refinement. The accepted second round can change the video conditioning and merge rank. |
+| `refinement_kwargs` | Dictionary of the keys valid for the selected mode, or `None` | Upstream `None` fills the per-key defaults | Per key | Configures only an active refinement stage. See the table below. Nested `None` is forwarded unchanged, including where it disables a threshold. A dictionary supplied with refinement disabled has no effect in the installed path. |
+| `max_size_factor` | Finite positive real, or `None` | Upstream `None`, no relative maximum | Multiple of median candidate voxel count | Rejects a record with pre-ownership voxel count strictly greater than this factor × median candidate size within the final merge. Applies after propagation and before painting. In tiled APG the median is local to a haloed block. It can reject a genuinely large object. A value of `1` rejects records larger than the median. Upstream performs the comparison directly without scientific range validation. |
+
+### Volumetric APG anchor refinement
+
+The installed parser accepts exact lowercase tokens `points`, `boxes` and `masks` joined with `+`. Each token may appear once. The valid component sets are `points`, `boxes`, `points+boxes`, `points+masks`, `boxes+masks` and `points+boxes+masks`. Reordering unique components is accepted and does not change the assembly order. The standalone `masks` mode is rejected by upstream because a dense mask can condition a re-prompt but cannot drive it alone. These settings describe one joint **image** re-prompt per anchor. The later **video** conditioning is chosen separately.
+
+| `refinement_kwargs` key | Allowed with | Type and accepted values | 3D upstream default | Units and effect |
+| --- | --- | --- | --- | --- |
+| `policy` | Any active mode | `"replace"` or `"keep-if-better"` | `"replace"` | `replace` accepts a nonempty second mask that passes the gates. `keep-if-better` also requires the second predicted IoU × stability to exceed the first combined score. |
+| `multimasking` | Any active mode | Boolean | `False` | Multiple mask alternatives for the second image pass only. Highest predicted IoU wins before stability is applied to its score. |
+| `min_consistency` | Any active mode | Fraction in [0, 1] or `None` | `0.85` | Lowest IoU with the original owned anchor mask. `None` disables the gate. |
+| `max_foreign_overlap` | Any active mode | Fraction in [0, 1] or `None` | `0.15` | Upper fraction of second-round mask pixels on other first-round anchor instances. `None` disables the gate. This is separate from global `max_overlap`. |
+| `conditioning` | Any active mode | `"mask"`, `"prompts"`, `"prompts-grouped"`, `"prompts-joint"` | `"prompts"` | Selects video conditioning after a second mask passes. See the four modes below. |
+| `n_positives` | `points` | Positive integer | `1` | Maximum positive points including the original anchor. Extra points come from unused proposals lying within its owned anchor mask. Greedy farthest-point subsampling spreads them. |
+| `n_negatives` | `points` | Nonnegative integer | `4` | Maximum nearby negative points. Zero selects none. Their source is restricted to this anchor plane. |
+| `max_negative_distance` | `points` | Nonnegative real or `None` | `None` | Maximum XY distance from the anchor bounding box in working pixels. `None` allows candidates at any distance, with nearest selected first. |
+| `negative_source` | `points` | `"prompts"` or `"interior"` | `"prompts"` | Take negatives from other first-round prompt locations, or from the deepest interior point of each other anchor mask. |
+| `min_negative_distance` | `points` | Nonnegative real | `0` | Minimum XY distance from the first-round mask in working pixels. Zero leaves this exclusion off. |
+| `box_extension` | `boxes` | Nonnegative integer | `0` | Grow the XY bounding box in each direction by this many working pixels, clipped to the image. |
+
+The numeric domains in this table describe supported scientific inputs. The pinned upstream parser validates components, keys and enumerated options. Several numeric controls are used directly for comparisons or slicing. The candidate adds no independent type coercion or numerical validation. `masks` has no dedicated kwargs. It converts the first-round owned mask to a dense logit prior alongside the point or box prompts in the refinement **image** pass.
+
+- `mask` supplies the accepted second-round binary mask to the video predictor as its conditioning mask without another refinement. This transfers the new geometry at the anchor plane directly.
+- `prompts` supplies the box first when available, then the points through the sequential point-prompt API. The video predictor decodes them on the anchor with its prompt history.
+- `prompts-grouped` supplies the box first when available, then appends all positive and negative points in one group.
+- `prompts-joint` supplies the available points and box together in one prompt-set call.
+
+The three prompt modes do not transfer the dense prior or the accepted second-round mask into the video predictor. They let video conditioning decode the box and points that were available in the second round. If the second mask is empty or fails a gate, all modes keep the original point-only video conditioning. When a new result is accepted, the second combined score supplies the candidate score used for later reconstruction.
+
 ## CellSeg3D dependency profile
 
 The [CellSeg3D volumetric example](cellseg3D.ipynb) was validated with

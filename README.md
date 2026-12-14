@@ -349,16 +349,21 @@ all three sets of tracked masks.
 
 ### micro-SAM 3D segmentation
 
-Initialize a micro-SAM v2 AIS predictor and segmenter for direct volumetric
-inference. qlivecell selects one prepared channel per volume, returns the
-instance labels to the native grid after spatial preprocessing and retains
-volumetric identity across Z. Saved results reopen without the model.
+Select sparse AIS or volumetric APG when initializing the upstream pair.
+Both use `microsam3D`. The adapter requires one prepared fluorescence channel
+and at least two samples on each Z, Y and X axis. qlivecell passes a ZYX
+volume to the selected engine, returns its integer instance labels to the
+native grid and retains identities across Z. Saved masks reopen without the
+model.
 
 ```python
 from micro_sam.v2.automatic_segmentation import get_predictor_and_segmenter
 
 model = get_predictor_and_segmenter(
-    "hvit_t_cells", device="cuda", segmentation_mode="ais", ndim=3,
+    "hvit_t_cells",
+    device="cuda",
+    segmentation_mode="apg",
+    ndim=3,
 )
 segmentation_args = {
     "method": "microsam3D",
@@ -367,29 +372,43 @@ segmentation_args = {
 }
 ```
 
-Use the separate [micro-SAM dependency profile](examples/segmentation/README.md#micro-sam-dependency-profile).
-The method uses the sparse AIS reconstruction. Its optional
-`foreground_threshold` controls the learned foreground gate, and
-`density_threshold` controls seed selection. `min_size` counts working-grid
-voxels at the upstream AIS size-filter step. `sigma` smooths the flow
-convergence density after neural inference. The `gaussian` preprocessing
-operation instead smooths the image before inference.
+Use the separate [micro-SAM 2.0.2 dependency profile](examples/segmentation/README.md#micro-sam-dependency-profile).
+The engine is selected by the initialized pair. With `segmentation_mode="ais"`,
+`foreground_threshold` governs the learned foreground gate, `density_threshold`
+controls seed selection, and `min_size` counts working-grid voxels at the
+upstream AIS size-filter step. With `segmentation_mode="apg"`, upstream proposes
+anchors from the convergence density, scores their SAM2 masks and propagates
+accepted candidates in both Z directions. Propagated masks can extend beyond
+the decoder's thresholded foreground. Anchor refinement can change mask shape
+without resolving an identity split. A relative size cap can reject genuine
+objects. See the [complete parameters and refinement syntax](examples/segmentation/README.md#volumetric-apg-parameters).
 
 With `sigma_units="px"` (the default), `sigma` is in working-grid voxels.
 With `sigma_units="um"`, it is in micrometres and requires complete,
 positive ZYX calibration. After spatial preprocessing, qlivecell uses the
-achieved spacing, including dimension rounding. Physical smoothing leaves
-the neural sampling unchanged. Use explicit volume isotropization to change
-that grid.
+achieved spacing, including dimension rounding. This calibration affects
+convergence-density smoothing. SAM2 propagation and APG early stopping operate
+in slice-index space. The `gaussian` preprocessing operation instead smooths
+the intensity image before inference. Use explicit volume isotropization to
+change the sampling grid.
 
 `tile_shape` and `halo` optionally set the working-grid ZYX core dimensions
-and context on each side. Block geometry can change memory use and masks.
-Omitted settings or `None` preserve the upstream defaults for each setting
-except `sigma_units`, which accepts `"px"` or `"um"`.
+and context per side. In tiled APG, upstream independently predicts and propagates
+within haloed tiles, then reconciles tile labels. Tiling can change segmentation
+geometry and identity. External qlivecell tiling is a separate future capability.
+Omission keeps upstream generation defaults. Explicit `early_stop_patience=None`
+and `refinement=None` disable their respective steps for APG.
 
-The [micro-SAM 3D notebook](examples/segmentation/microsam3D.ipynb) compares
-volumetric and plane-wise AIS on the same synthetic image and demonstrates
-tracking and model-free reopening.
+Engine validation checks the pinned upstream APG classes and their internal
+video-predictor attributes. Researchers select the checkpoint and inference
+settings. CPU and CUDA can return substantially different segmentation. An
+archived lateral-resampling comparison found an extra upstream CPU mask
+covering about 86% of the native volume, with the cause still unidentified.
+
+The [volumetric AIS notebook](examples/segmentation/microsam3D.ipynb) compares
+volumetric and plane-wise AIS and demonstrates tracking and reopening. The
+[volumetric APG notebook](examples/segmentation/microsam3D_APG.ipynb) demonstrates
+refinement, resampling, tiling and exact native-mask reopening.
 
 ### CellSeg3D volumetric segmentation
 

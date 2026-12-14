@@ -139,6 +139,14 @@ def _instanseg_masks(image, model, *, pixel_size, target, normalise, **inference
     return labels.astype(np.int32, copy=False)
 
 
+# These settings are exposed only for volumetric APG. Upstream AIS also uses n_iter and dt.
+_MICROSAM3D_APG_ARGS = (
+    "candidate_threshold", "score_threshold", "max_overlap", "n_objects_per_pass",
+    "early_stop_patience", "propagation_waves", "n_iter", "dt", "min_candidate_size",
+    "multimasking", "refinement", "refinement_kwargs", "max_size_factor",
+)
+
+
 def _microsam_masks(image, model, ndim=2, **generate_args):
     """Segment a prepared plane or volume with the initialized micro-SAM pair.
 
@@ -150,10 +158,13 @@ def _microsam_masks(image, model, ndim=2, **generate_args):
         The predictor and segmenter returned by the micro-SAM v2 factory.
     ndim : int, optional
         Number of spatial dimensions. The default is 2. Volumes require
-        an AIS generator and at least two samples on each spatial axis.
+        an AIS or volumetric APG generator and at least two samples on
+        each spatial axis.
     **generate_args
         Optional upstream mask generation and tiling settings. Unset
-        values leave upstream defaults in effect.
+        values leave upstream defaults in effect. For volumetric APG,
+        explicit None for early_stop_patience or refinement disables the
+        corresponding step instead of selecting the upstream default.
 
     Returns
     -------
@@ -170,20 +181,36 @@ def _microsam_masks(image, model, ndim=2, **generate_args):
     from micro_sam.v2.automatic_segmentation import automatic_instance_segmentation
 
     predictor, segmenter = model
+    apg = False
     if ndim == 3:
         from micro_sam.v2.instance_segmentation import (
             TiledUniSAM2InstanceSegmentation, UniSAM2InstanceSegmentation,
         )
 
-        # APG is an AIS subclass but has different propagation and ownership semantics.
-        if type(segmenter) not in (UniSAM2InstanceSegmentation, TiledUniSAM2InstanceSegmentation):
-            raise TypeError("microsam3D requires a micro-SAM pair initialized with segmentation_mode='ais'.")
+        if type(segmenter) in (UniSAM2InstanceSegmentation, TiledUniSAM2InstanceSegmentation):
+            if any(name in generate_args for name in _MICROSAM3D_APG_ARGS):
+                raise ValueError("microsam3D APG parameters require a volumetric APG pair.")
+        else:
+            if not callable(getattr(predictor, "propagate_in_video", None)):
+                raise TypeError("microsam3D requires segmentation_mode='ais' or a volumetric APG pair.")
+            from micro_sam.v2.automatic_prompt_generation import AutomaticPromptGenerator, TiledAutomaticPromptGenerator
+
+            if type(segmenter) not in (AutomaticPromptGenerator, TiledAutomaticPromptGenerator):
+                raise TypeError("microsam3D requires segmentation_mode='ais' or a volumetric APG pair.")
+            video_attribute = "_video_predictor" if type(segmenter) is AutomaticPromptGenerator else "_predictor"
+            video_predictor = getattr(segmenter, video_attribute, None)
+            if not callable(getattr(video_predictor, "propagate_in_video", None)):
+                raise TypeError("microsam3D requires an APG pair initialized with ndim=3.")
+            if generate_args.get("density_threshold") is not None:
+                raise ValueError("Use candidate_threshold, not density_threshold, with volumetric APG.")
+            apg = True
         image = image[:, 0]
     else:
         image = image[0]
     return automatic_instance_segmentation(
         predictor, segmenter, image, ndim=ndim, verbose=False,
-        **{name: value for name, value in generate_args.items() if value is not None},
+        **{name: value for name, value in generate_args.items()
+           if value is not None or (apg and name in ("early_stop_patience", "refinement"))},
     )
 
 
@@ -673,6 +700,9 @@ def fill_segmentation_args(segmentation_args):
             if not isinstance(units, str) or units not in ("px", "um"):
                 raise ValueError("microsam3D sigma_units must be 'px' or 'um'.")
             seg_method_args.update(sigma=None, sigma_units=units, tile_shape=None, halo=None)
+            for name in _MICROSAM3D_APG_ARGS:
+                if name in segmentation_args:
+                    seg_method_args[name] = segmentation_args[name]
     elif segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}
     elif "cellpose" in segmentation_method:
