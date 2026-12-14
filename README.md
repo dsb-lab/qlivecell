@@ -347,6 +347,50 @@ The [micro-SAM example](examples/segmentation/microsam2D.ipynb) compares
 AIS, AMG and APG on the same simulated fluorescence movie and reopens
 all three sets of tracked masks.
 
+### micro-SAM 3D segmentation
+
+Initialize a micro-SAM v2 AIS predictor and segmenter for direct volumetric
+inference. qlivecell selects one prepared channel per volume, returns the
+instance labels to the native grid after spatial preprocessing and retains
+volumetric identity across Z. Saved results reopen without the model.
+
+```python
+from micro_sam.v2.automatic_segmentation import get_predictor_and_segmenter
+
+model = get_predictor_and_segmenter(
+    "hvit_t_cells", device="cuda", segmentation_mode="ais", ndim=3,
+)
+segmentation_args = {
+    "method": "microsam3D",
+    "model": model,
+    "input_channels": [0],
+}
+```
+
+Use the separate [micro-SAM dependency profile](examples/segmentation/README.md#micro-sam-dependency-profile).
+The method uses the sparse AIS reconstruction. Its optional
+`foreground_threshold` controls the learned foreground gate, and
+`density_threshold` controls seed selection. `min_size` counts working-grid
+voxels at the upstream AIS size-filter step. `sigma` smooths the flow
+convergence density after neural inference. The `gaussian` preprocessing
+operation instead smooths the image before inference.
+
+With `sigma_units="px"` (the default), `sigma` is in working-grid voxels.
+With `sigma_units="um"`, it is in micrometres and requires complete,
+positive ZYX calibration. After spatial preprocessing, qlivecell uses the
+achieved spacing, including dimension rounding. Physical smoothing leaves
+the neural sampling unchanged. Use explicit volume isotropization to change
+that grid.
+
+`tile_shape` and `halo` optionally set the working-grid ZYX core dimensions
+and context on each side. Block geometry can change memory use and masks.
+Omitted settings or `None` preserve the upstream defaults for each setting
+except `sigma_units`, which accepts `"px"` or `"um"`.
+
+The [micro-SAM 3D notebook](examples/segmentation/microsam3D.ipynb) compares
+volumetric and plane-wise AIS on the same synthetic image and demonstrates
+tracking and model-free reopening.
+
 ### Custom 2D segmentation
 
 Set `method="custom2D"` in `segmentation_args` and pass a function or

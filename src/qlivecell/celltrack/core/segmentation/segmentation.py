@@ -139,34 +139,50 @@ def _instanseg_masks(image, model, *, pixel_size, target, normalise, **inference
     return labels.astype(np.int32, copy=False)
 
 
-def _microsam_masks(image, model, **generate_args):
-    """Segment one prepared CYX plane with the initialized micro-SAM pair.
+def _microsam_masks(image, model, ndim=2, **generate_args):
+    """Segment a prepared plane or volume with the initialized micro-SAM pair.
 
     Parameters
     ----------
     image : numpy.ndarray
-        A single prepared fluorescence channel in CYX order.
+        One prepared fluorescence channel in CYX or ZCYX order.
     model : tuple
         The predictor and segmenter returned by the micro-SAM v2 factory.
+    ndim : int, optional
+        Number of spatial dimensions. The default is 2. Volumes require
+        an AIS generator and at least two samples on each spatial axis.
     **generate_args
-        Optional upstream mask generation settings. Unset values leave
-        upstream defaults in effect.
+        Optional upstream mask generation and tiling settings. Unset
+        values leave upstream defaults in effect.
 
     Returns
     -------
     numpy.ndarray
-        YX instance labels on the prepared grid, with zero as background.
+        YX or ZYX instance labels on the prepared grid, with zero as background.
     """
-    if image.shape[0] != 1:
-        raise ValueError("microsam2D requires one prepared input channel.")
+    if image.shape[-3] != 1:
+        raise ValueError(f"microsam{ndim}D requires one prepared input channel.")
     if min(image.shape[-2:]) < 2:
-        raise ValueError("microsam2D requires at least two pixels along Y and X.")
+        raise ValueError(f"microsam{ndim}D requires at least two pixels along Y and X.")
+    if ndim == 3 and image.shape[0] < 2:
+        raise ValueError("microsam3D requires at least two prepared Z planes.")
 
     from micro_sam.v2.automatic_segmentation import automatic_instance_segmentation
 
     predictor, segmenter = model
+    if ndim == 3:
+        from micro_sam.v2.instance_segmentation import (
+            TiledUniSAM2InstanceSegmentation, UniSAM2InstanceSegmentation,
+        )
+
+        # APG is an AIS subclass but has different propagation and ownership semantics.
+        if type(segmenter) not in (UniSAM2InstanceSegmentation, TiledUniSAM2InstanceSegmentation):
+            raise TypeError("microsam3D requires a micro-SAM pair initialized with segmentation_mode='ais'.")
+        image = image[:, 0]
+    else:
+        image = image[0]
     return automatic_instance_segmentation(
-        predictor, segmenter, image[0], ndim=2, verbose=False,
+        predictor, segmenter, image, ndim=ndim, verbose=False,
         **{name: value for name, value in generate_args.items() if value is not None},
     )
 
@@ -268,8 +284,12 @@ def cell_segmentation3D_from3D(
 ):
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
     custom = segmentation_args["method"] == "custom3D"
+    microsam = segmentation_args["method"] == "microsam3D"
     if segmentation_args["method"] == "watershed3D":
         raster = watershed3D(stack, **segmentation_method_args)
+    elif microsam:
+        raster = np.asarray(_microsam_masks(stack, segmentation_args["model"], ndim=3,
+                                           **segmentation_method_args))
     elif custom:
         raster = np.asarray(segmentation_args["model"](stack, **segmentation_method_args))
     elif "cellpose" in segmentation_args["method"]:
@@ -282,8 +302,8 @@ def cell_segmentation3D_from3D(
         ))
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
-    if custom and raster.dtype.kind not in "iu":
-        raise ValueError("custom3D must return an integer ZYX label raster.")
+    if (custom or microsam) and raster.dtype.kind not in "iu":
+        raise ValueError(f'{segmentation_args["method"]} must return an integer ZYX label raster.')
     if native_shape is not None:
         raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
         warn_spatial_loss(lost, time_index, "3D")
@@ -339,7 +359,7 @@ def cell_segmentation3D(
             pixel_size=float((y + x) / 2),
         )
     if volume:
-        if method in ("custom3D", "watershed3D") and channel_selection is not None:
+        if method in ("custom3D", "watershed3D", "microsam3D") and channel_selection is not None:
             stack = stack[:, channel_selection]
             channel_selection = None
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
@@ -368,16 +388,25 @@ def cell_segmentation3D(
     if volume:
         if spatial_shape is not None:
             stack = resample_image(stack, spatial_shape)
-        if method == "watershed3D":
+        use_spacing = method == "watershed3D"
+        if method == "microsam3D":
+            segmentation_method_args = segmentation_method_args.copy()
+            use_spacing = segmentation_method_args.pop("sigma_units", "px") == "um"
+        if use_spacing:
             spacing = voxel_size
             if spatial_shape is not None:
                 spacing = spatial["voxel_size_um"]
                 if spatial["scope"] == "plane":
                     spacing = (voxel_size[0], *spacing)
+            if method == "microsam3D" and (
+                len(spacing) != 3
+                or any(value is None or not np.isfinite(value) or value <= 0 for value in spacing)
+            ):
+                raise ValueError("microsam3D sigma_units='um' requires finite positive working-grid ZYX voxel sizes.")
             if None in spacing:
                 spacing = None
             segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
-        if method == "custom3D" and (
+        if method in ("custom3D", "microsam3D") and (
             np.shares_memory(stack, source) or np.shares_memory(stack, reference)
         ):
             stack = stack.copy()
@@ -395,7 +424,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -452,24 +481,32 @@ def fill_segmentation_args(segmentation_args):
             "window_size": None,
             "cleanup_fragments": None,
         }
-    elif segmentation_method == "microsam2D":
+    elif segmentation_method in ("microsam2D", "microsam3D"):
         model = segmentation_args["model"]
         if not isinstance(model, tuple) or len(model) != 2 or model[0] is None:
-            raise TypeError("microsam2D requires a preloaded (predictor, segmenter) pair.")
+            raise TypeError(f"{segmentation_method} requires a preloaded (predictor, segmenter) pair.")
         if not (callable(getattr(model[1], "initialize", None))
                 and callable(getattr(model[1], "generate", None))):
-            raise TypeError("microsam2D requires a preloaded (predictor, segmenter) pair.")
+            raise TypeError(f"{segmentation_method} requires a preloaded (predictor, segmenter) pair.")
         seg_method_args = {
             "foreground_threshold": None,
             "density_threshold": None,
             "min_size": None,
-            "min_object_size": None,
-            "max_object_size": None,
-            "with_background": None,
-            "candidate_threshold": None,
-            "score_threshold": None,
-            "max_overlap": None,
         }
+        if segmentation_method == "microsam2D":
+            seg_method_args.update(
+                min_object_size=None,
+                max_object_size=None,
+                with_background=None,
+                candidate_threshold=None,
+                score_threshold=None,
+                max_overlap=None,
+            )
+        else:
+            units = segmentation_args.get("sigma_units", "px")
+            if not isinstance(units, str) or units not in ("px", "um"):
+                raise ValueError("microsam3D sigma_units must be 'px' or 'um'.")
+            seg_method_args.update(sigma=None, sigma_units=units, tile_shape=None, halo=None)
     elif segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}
     elif "cellpose" in segmentation_method:

@@ -48,11 +48,11 @@ def test_microsam_rejects_invalid_pairs(model):
         fill_segmentation_args(options)
 
 
-def test_microsam_requires_a_model_and_does_not_register_direct_3d():
+def test_microsam_requires_a_model_and_rejects_unknown_methods():
     with pytest.raises(Exception, match="no model provided"):
         check_segmentation_args(dict(method="microsam2D"))
     with pytest.raises(Exception, match="invalid segmentation method"):
-        check_segmentation_args(dict(microsam_args(), method="microsam3D"))
+        check_segmentation_args(dict(microsam_args(), method="microsam4D"))
 
 
 @pytest.mark.parametrize("key", ["embedding_path", "output_path", "output_mode", "tile_shape"])
