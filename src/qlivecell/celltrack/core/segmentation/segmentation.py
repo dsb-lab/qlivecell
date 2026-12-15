@@ -269,13 +269,8 @@ def cell_segmentation3D_from2D(
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
     Masks = []
-    cellpose = "cellpose" in segmentation_args["method"]
-    custom = segmentation_args["method"] == "custom2D"
-    instanseg = segmentation_args["method"] == "instanseg2D"
-    microsam = segmentation_args["method"] == "microsam2D"
-    omnipose = segmentation_args["method"] == "omnipose2D"
-    watershed = segmentation_args["method"] == "watershed2D"
-    sobel = segmentation_args["method"] == "sobel2D"
+    method = segmentation_args["method"]
+    apply_signal_gate = method in ("cellpose2D", "stardist2D")
 
     lost = 0
     slices = stack.shape[0]
@@ -286,48 +281,48 @@ def cell_segmentation3D_from2D(
         signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
-        img = plane[0] if not (cellpose or custom or instanseg or microsam or omnipose or watershed or sobel) and plane.shape[0] == 1 else plane
-        if custom or instanseg or microsam or omnipose:
+        img = plane[0] if method == "stardist2D" and plane.shape[0] == 1 else plane
+        if method in ("custom2D", "instanseg2D", "microsam2D", "omnipose2D"):
             if np.shares_memory(img, stack) or np.shares_memory(img, reference):
                 img = img.copy()
-            if instanseg:
+            if method == "instanseg2D":
                 raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
-            elif omnipose:
+            elif method == "omnipose2D":
                 raster = _omnipose_masks(img, segmentation_args["model"], **segmentation_method_args)
-            elif microsam:
+            elif method == "microsam2D":
                 raster = _microsam_masks(img, segmentation_args["model"], **segmentation_method_args)
             else:
                 raster = segmentation_args["model"](img, **segmentation_method_args)
-        elif sobel:
+        elif method == "sobel2D":
             raster = sobel2D(img, **segmentation_method_args)
-        elif watershed:
+        elif method == "watershed2D":
             raster = watershed2D(img, **segmentation_method_args)
-        elif cellpose:
+        elif method == "cellpose2D":
             raster = cell_segmentation2D_cellpose(
                 img, segmentation_args, segmentation_method_args, reference=reference[z]
             )
-        else:
+        elif method == "stardist2D":
             raster = cell_segmentation2D_stardist(
                 img, segmentation_args, segmentation_method_args, reference=reference[z]
             )
+        else:
+            raise ValueError(f"Unhandled 2D segmentation method: {method!r}.")
         del img, plane
         raster = np.asarray(raster)
         if raster.shape != (signal.shape if spatial_shape is None else spatial_shape):
             raise ValueError("2D segmentation must return a matching YX label raster.")
-        if custom and raster.dtype.kind not in "iu":
-            raise ValueError("custom2D must return an integer YX label raster.")
-        if (microsam or omnipose) and raster.dtype.kind not in "iu":
-            raise ValueError(f'{segmentation_args["method"]} must return an integer YX label raster.')
+        if method in ("custom2D", "microsam2D", "omnipose2D") and raster.dtype.kind not in "iu":
+            raise ValueError(f"{method} must return an integer YX label raster.")
         if spatial_shape is not None:
             raster, plane_lost = restore_native_labels(raster, signal.shape, min_size=min_size)
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if masks and not (custom or instanseg or microsam or omnipose or watershed or sobel) else 0
+        min_signal = 0.05 * np.max(signal) if apply_signal_gate and masks else 0
         retained_masks = []
         outlines = []
         for mask in masks:
-            if not (custom or instanseg or microsam or omnipose or watershed or sobel) and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
+            if apply_signal_gate and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
                 continue
             retained_masks.append(mask)
             outlines.append(outline_from_mask_nb(mask))
@@ -586,33 +581,32 @@ def cell_segmentation3D_from3D(
     min_size=0, time_index=None,
 ):
     """Return aligned per-plane outlines, masks, and native 3D cell labels."""
-    custom = segmentation_args["method"] == "custom3D"
-    microsam = segmentation_args["method"] == "microsam3D"
-    cellseg = segmentation_args["method"] == "cellseg3D"
-    panseg = segmentation_args["method"] == "panseg3D"
-    if segmentation_args["method"] == "watershed3D":
+    method = segmentation_args["method"]
+    if method == "watershed3D":
         raster = watershed3D(stack, **segmentation_method_args)
-    elif panseg:
+    elif method == "panseg3D":
         raster = _panseg_masks(stack, segmentation_args["model"], **segmentation_method_args)
-    elif cellseg:
+    elif method == "cellseg3D":
         raster = np.asarray(_cellseg3d_masks(stack, segmentation_args["model"], **segmentation_method_args))
-    elif microsam:
+    elif method == "microsam3D":
         raster = np.asarray(_microsam_masks(stack, segmentation_args["model"], ndim=3,
                                            **segmentation_method_args))
-    elif custom:
+    elif method == "custom3D":
         raster = np.asarray(segmentation_args["model"](stack, **segmentation_method_args))
-    elif "cellpose" in segmentation_args["method"]:
+    elif method == "cellpose3D":
         raster = np.asarray(cell_segmentation3D_cellpose(
             stack, segmentation_args, segmentation_method_args, reference=reference,
         ))
-    else:
+    elif method == "stardist3D":
         raster = np.asarray(cell_segmentation3D_stardist(
             stack, segmentation_args, segmentation_method_args, reference=reference,
         ))
+    else:
+        raise ValueError(f"Unhandled 3D segmentation method: {method!r}.")
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
-    if (custom or microsam or cellseg) and raster.dtype.kind not in "iu":
-        raise ValueError(f'{segmentation_args["method"]} must return an integer ZYX label raster.')
+    if method in ("custom3D", "microsam3D", "cellseg3D") and raster.dtype.kind not in "iu":
+        raise ValueError(f"{method} must return an integer ZYX label raster.")
     if native_shape is not None:
         raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
         warn_spatial_loss(lost, time_index, "3D")
