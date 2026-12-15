@@ -4,6 +4,7 @@ import warnings
 from collections import deque
 from copy import deepcopy
 from datetime import datetime
+from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -94,7 +95,7 @@ from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_na
                                      validate_tiff_sequence)
 from .core.tools.save_tools import (load_CT_info, read_split_times,
                                     save_4Dstack_labels,read_split_vectors,
-                                    save_cells_to_labels_stack, save_CT_info,
+                                    save_cells_to_labels_stack, save_CT_info, save_labels_stack,
                                     substitute_labels)
 from .core.tools.stack_tools import construct_RGB
 from .core.tools.tools import (check_and_fill_error_correction_args, check_channel_indices,
@@ -884,6 +885,174 @@ class cellSegTrack(object):
         save_CT_info(self.CT_info, self.path_to_save)
         print("###############      ALL SEGMENTATIONS COMPLEATED     ################")
         printfancy("")
+
+    def import_segmentation(self, segmentations, label_scope="stack", axes=None,
+                            background_label=0):
+        """Save independently computed instance labels on the native image grid.
+
+        Parameters
+        ----------
+        segmentations : numpy.ndarray or iterable of numpy.ndarray
+            Complete native labels as YX, ZYX, TYX or TZYX, or one YX or ZYX
+            array per observation in experiment order. Object labels must be
+            nonnegative integers. Masked arrays are unsupported.
+        label_scope : str, optional
+            With "stack" (default), equal IDs within one ZYX observation
+            are one object. With "plane", equal IDs are one object only
+            within an XY plane. IDs are independent across observations.
+        axes : str or None, optional
+            Layout of the array, or of each observation for an iterable.
+            Infer the layout from the native shape when unambiguous.
+            For a single-plane, single-time experiment, specify ZYX or
+            TYX for a three-dimensional input.
+        background_label : int or None, optional
+            External background value, default 0. An integer may be negative.
+            With None, every distinct value is an object ID, including zero.
+            A declared background value may be absent from an observation.
+
+        Returns
+        -------
+        list of dict or list of list of dict
+            For "stack", one dictionary per observation. For "plane", a list
+            of dictionaries in Z order per observation, including empty planes.
+            Each dictionary maps external object IDs to the positive values
+            initially stored in the result raster. Background is stored as zero
+            and omitted. The logical cell label is one less than the stored
+            object value. Later tracking or reopening can renumber the labels.
+
+        Notes
+        -----
+        The inputs must already be aligned with the native acquisition grid.
+        A fresh results directory is required. Geometry is saved without
+        inference, tracking or opening the results. The input arrays are
+        unchanged. Labels are remapped one observation at a time.
+        """
+        if not isinstance(label_scope, str) or label_scope not in ("stack", "plane"):
+            raise ValueError('import_segmentation only supports label_scope="stack" or "plane".')
+        plane_scope = label_scope == "plane"
+        if axes is not None and (not isinstance(axes, str) or axes not in ("YX", "ZYX", "TYX", "TZYX")):
+            raise ValueError("Segmentation axes must be YX, ZYX, TYX or TZYX.")
+        if background_label is not None:
+            if isinstance(background_label, (bool, np.bool_)) or not isinstance(background_label, (int, np.integer)):
+                raise TypeError("background_label must be an integer or None.")
+            background_label = int(background_label)
+        if max(self.stack_dims) > np.iinfo(np.uint16).max + 1:
+            raise ValueError("Label plane dimensions exceed uint16 coordinate capacity.")
+
+        shape = (self.slices, *self.stack_dims)
+        if isinstance(segmentations, np.ndarray):
+            layouts = {"TZYX": (self.total_times, *shape)}
+            if self.total_times == 1:
+                layouts["ZYX"] = shape
+            if self.slices == 1:
+                layouts["TYX"] = (self.total_times, *self.stack_dims)
+                if self.total_times == 1:
+                    layouts["YX"] = self.stack_dims
+            if axes is None:
+                matches = [layout for layout, dims in layouts.items() if segmentations.shape == dims]
+                if len(matches) > 1:
+                    raise ValueError("Ambiguous segmentation shape. Specify axes explicitly.")
+                if not matches:
+                    raise ValueError("Segmentation array shape does not match the native experiment.")
+                axes = matches[0]
+            elif segmentations.shape != layouts.get(axes):
+                raise ValueError(f"Segmentation array with axes {axes} does not match the native experiment.")
+            if axes.startswith("T"):
+                axes = axes[1:]
+            else:
+                segmentations = (segmentations,)
+        else:
+            if isinstance(segmentations, (str, bytes, os.PathLike)):
+                raise TypeError("Pass loaded NumPy arrays to import_segmentation.")
+            if axes not in (None, "YX", "ZYX"):
+                raise ValueError("Axes for an iterable describe each observation and must be YX or ZYX.")
+        try:
+            observations = iter(segmentations)
+        except TypeError as exc:
+            raise TypeError("Pass a NumPy array or an ordered iterable of NumPy arrays.") from exc
+
+        with os.scandir(self.path_to_save) as entries:
+            for entry in entries:
+                if entry.name != "backup" or not entry.is_dir(follow_symlinks=False) or os.listdir(entry.path):
+                    raise FileExistsError("Import requires a fresh results directory with at most an empty backup folder.")
+
+        mapping = []
+        max_label = -1
+        with TemporaryDirectory(dir=self.path_to_save) as staging:
+            for t, source_index in enumerate(self.source_indices):
+                try:
+                    raster = next(observations)
+                except StopIteration:
+                    raise ValueError(f"Missing segmentation for observation {t}.") from None
+                if (not isinstance(raster, np.ndarray) or raster.dtype.kind not in "iu"
+                        or np.ma.isMaskedArray(raster)):
+                    raise TypeError(f"Segmentation for observation {t} must be an integer NumPy array.")
+                if (axes is None or axes == "YX") and self.slices == 1 and raster.shape == self.stack_dims:
+                    raster = raster[None, ...]
+                elif axes == "YX" or raster.shape != shape:
+                    raise ValueError(f"Segmentation for observation {t} does not match native shape {shape}.")
+
+                if plane_scope:
+                    labels = np.empty(shape, dtype=LABEL_DTYPE)
+                    sections = raster
+                else:
+                    sections = (raster,)
+                section_maps = []
+                for z, section in enumerate(sections):
+                    # Invert the unique values before narrowing external IDs to the storage dtype.
+                    values, inverse = np.unique(section, return_inverse=True)
+                    bounds = np.iinfo(values.dtype)
+                    # Compare in the input dtype without narrowing an out-of-range sentinel.
+                    if background_label is not None and bounds.min <= background_label <= bounds.max:
+                        is_object = values != values.dtype.type(background_label)
+                    else:
+                        is_object = np.ones(len(values), dtype=bool)
+                    object_values = values[is_object]
+                    if len(object_values) and object_values[0] < 0:
+                        raise ValueError(f"Segmentation for observation {t} contains negative labels.")
+                    last_label = _require_label_capacity(max_label, len(object_values))
+                    stored = np.zeros(len(values), dtype=LABEL_DTYPE)
+                    new_values = np.arange(max_label + 2, last_label + 2, dtype=LABEL_DTYPE)
+                    stored[is_object] = new_values
+                    compact = stored[inverse.reshape(section.shape)]
+                    if plane_scope:
+                        labels[z] = compact
+                    else:
+                        labels = compact
+                    section_maps.append({int(label): int(value) for label, value in zip(object_values, new_values)})
+                    del section, values, inverse, is_object, object_values, compact, stored, new_values
+                    max_label = last_label
+
+                mapping.append(section_maps if plane_scope else section_maps[0])
+                save_labels_stack(labels[None, ...], staging, [source_index], split_times=True)
+                del raster, sections, labels
+
+            end = object()
+            if next(observations, end) is not end:
+                raise ValueError("More segmentation observations than source observations.")
+
+            info = self.init_CT_info()
+            info.args["seg_args"].update(method=None, input_channels=None)
+            info.args["conc3D_args"] = {}
+            info.args["segment3D"] = None
+            save_CT_info(info, staging)
+
+            # Reserve names exclusively and publish metadata after all rasters.
+            filenames = [f"{index}.npy" for index in self.source_indices]
+            published = []
+            try:
+                for name in [*filenames, "info.json"]:
+                    destination = os.path.join(self.path_to_save, name)
+                    with open(destination, "xb"):
+                        published.append(destination)
+                    os.replace(os.path.join(staging, name), destination)
+            except BaseException:
+                for destination in reversed(published):
+                    os.unlink(destination)
+                raise
+
+        self.CT_info = info
+        return mapping
 
     def track(self):
         if os.path.isfile(self.path_to_save + "info.json"):

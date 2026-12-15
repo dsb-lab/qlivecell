@@ -186,7 +186,7 @@ def test_track_imported_results_with_empty_observations(tmp_path, method, all_em
     ("channel", ValueError, "Segmentation axes"),
     ("array-shape", ValueError, "native experiment"),
     ("path", TypeError, "loaded NumPy arrays"),
-    ("plane", ValueError, "only supports"),
+    ("unknown", ValueError, "only supports"),
     ("track", ValueError, "only supports"),
 ])
 def test_invalid_import_leaves_destination_empty(tmp_path, kind, error, message):
@@ -396,3 +396,139 @@ def test_import_capacity_with_other_backgrounds(tmp_path, background, repeat_las
             expected[background] = 0
             expected[background + 1:] -= 1
         np.testing.assert_array_equal(np.load(results / "0.npy").ravel(), expected)
+
+
+def test_import_plane_scope_single_yx_image(tmp_path):
+    image = np.array([[0, 7, 7], [20, 0, 7]], dtype=np.uint16)
+    tracker, results, _ = experiment(tmp_path, image[None, None])
+    assert tracker.import_segmentation(image, label_scope="plane") == [[{7: 1, 20: 2}]]
+    np.testing.assert_array_equal(np.load(results / "0.npy"), [[[0, 1, 1], [2, 0, 1]]])
+
+
+@pytest.mark.parametrize("label_scope", ["stack", "plane"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_import_plane_scope_geometry_and_reopening(tmp_path, label_scope, stream):
+    wide = 2**64 - 1
+    native = np.zeros((3, 3, 8, 12), dtype=np.uint64)
+    native[::2, ::2, 1:6, 1:6] = wide
+    native[::2, ::2, 3, 3] = 0
+    native[::2, ::2, 1:3, 4:6] = 0
+    native[::2, ::2, 5, 6:8] = wide
+    native[::2, ::2, 0, 0] = wide
+    native[::2, ::2, 3:5, 6:9] = 7
+    before = native.copy()
+    if label_scope == "plane":
+        expected_maps = [[{7: 1, wide: 2}, {}, {7: 3, wide: 4}], [{}, {}, {}],
+                         [{7: 5, wide: 6}, {}, {7: 7, wide: 8}]]
+        planes = expected_maps
+    else:
+        expected_maps = [{7: 1, wide: 2}, {}, {7: 3, wide: 4}]
+        planes = [[expected_maps[0], {}, expected_maps[0]], [{}, {}, {}],
+                  [expected_maps[2], {}, expected_maps[2]]]
+    expected = np.zeros(native.shape, dtype=np.uint16)
+    for t, frame in enumerate(planes):
+        for z, mapping in enumerate(frame):
+            for external, stored in mapping.items():
+                expected[t, z][native[t, z] == external] = stored
+
+    tracker, results, sources = experiment(tmp_path, native, directory=True)
+    source_bytes = [path.read_bytes() for path in sources]
+    if stream:
+        def frames():
+            frame = np.empty_like(native[0])
+            for t, source in enumerate(native):
+                frame[:] = source
+                yield frame
+                np.testing.assert_array_equal(frame, source)
+                assert not (results / f"{t + 10}.npy").exists()
+                assert not (results / "info.json").exists()
+        observations = frames()
+        axes = "ZYX"
+    else:
+        observations = native
+        axes = "TZYX"
+
+    with (patch.object(tracker, "segment", side_effect=AssertionError("inference")),
+          patch.object(tracker, "track", side_effect=AssertionError("tracking")),
+          patch.object(tracker, "load", side_effect=AssertionError("reopening"))):
+        assert tracker.import_segmentation(observations, label_scope=label_scope, axes=axes) == expected_maps
+
+    assert sorted(path.name for path in results.iterdir()) == ["10.npy", "11.npy", "12.npy", "backup", "info.json"]
+    saved = [np.load(results / f"{i}.npy") for i in (10, 11, 12)]
+    assert all(raster.dtype == np.uint16 for raster in saved)
+    np.testing.assert_array_equal(saved, expected)
+    reopened = cellSegTrack(str(sources[0].parent), str(results), batch_args={"name_format": "frame{:04d}"})
+    reopened.load()
+    check_reopened_masks(reopened, expected)
+    times_and_planes = sorted((list(cell.times), list(cell.zs[0])) for cell in reopened.jitcells)
+    if label_scope == "plane":
+        assert times_and_planes == [([t], [z]) for t in (0, 2) for z in (0, 2) for _ in range(2)]
+    else:
+        assert times_and_planes == [([t], [0, 2]) for t in (0, 0, 2, 2)]
+    np.testing.assert_array_equal(native, before)
+    assert [path.read_bytes() for path in sources] == source_bytes
+
+
+@pytest.mark.parametrize("dtype, pixels, background, first, second, mapped", [
+    (np.uint8, [0, 7, 0, 7], 0, {7: 1}, {7: 2}, [[0, 1, 0, 1], [0, 2, 0, 2]]),
+    (np.uint8, [0, 7, 0, 7], None, {0: 1, 7: 2}, {0: 3, 7: 4}, [[1, 2, 1, 2], [3, 4, 3, 4]]),
+    (np.uint8, [0, 255, 7, 255], 255, {0: 1, 7: 2}, {0: 3, 7: 4}, [[1, 0, 2, 0], [3, 0, 4, 0]]),
+    (np.int16, [0, -1, 7, -1], -1, {0: 1, 7: 2}, {0: 3, 7: 4}, [[1, 0, 2, 0], [3, 0, 4, 0]]),
+    (np.uint8, [0, 7, 0, 7], 255, {0: 1, 7: 2}, {0: 3, 7: 4}, [[1, 2, 1, 2], [3, 4, 3, 4]]),
+    (np.uint8, [0, 255, 0, 255], -1, {0: 1, 255: 2}, {0: 3, 255: 4}, [[1, 2, 1, 2], [3, 4, 3, 4]]),
+    (np.uint64, [0, 2**64 - 2, 2**64 - 1, 0], np.uint64(2**64 - 2),
+     {0: 1, 2**64 - 1: 2}, {0: 3, 2**64 - 1: 4}, [[1, 0, 2, 1], [3, 0, 4, 3]]),
+])
+def test_import_plane_scope_background(tmp_path, dtype, pixels, background, first, second, mapped):
+    native = np.array([pixels, pixels], dtype=dtype).reshape(1, 2, 2, 2)
+    tracker, results, _ = experiment(tmp_path, native)
+    mapping = tracker.import_segmentation(native[0], label_scope="plane", background_label=background)
+    assert mapping == [[first, second]]
+    np.testing.assert_array_equal(np.load(results / "0.npy"), np.reshape(mapped, (2, 2, 2)))
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_import_plane_scope_capacity(tmp_path, overflow):
+    ids = np.arange(1, 32_769, dtype=np.uint64).reshape(256, 128)
+    native = np.zeros((2, 2, *ids.shape), dtype=np.uint64)
+    native[0, 0] = ids
+    native[1, 0] = ids
+    native[1, 0, -1, -1] = 0
+    if overflow:
+        native[1, 1, 0, 0] = 1
+    tracker, results, _ = experiment(tmp_path, native)
+
+    if overflow:
+        with pytest.raises(OverflowError, match="Maximum cell label capacity"):
+            tracker.import_segmentation(native, label_scope="plane")
+        assert sorted(path.name for path in results.iterdir()) == ["backup"]
+    else:
+        mapping = tracker.import_segmentation(native, label_scope="plane")
+        assert mapping == [[{i: i for i in range(1, 32_769)}, {}],
+                           [{i: i + 32_768 for i in range(1, 32_768)}, {}]]
+        expected = np.zeros(native.shape, dtype=np.uint16)
+        expected[0, 0] = ids
+        expected[1, 0] = np.where(native[1, 0] == 0, 0, ids + 32_768)
+        np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(2)], expected)
+
+
+@pytest.mark.parametrize("failure", ["missing", "negative", "existing"])
+def test_import_plane_scope_leaves_destination_intact(tmp_path, failure):
+    native = np.zeros((2, 2, 4, 5), dtype=np.int16)
+    tracker, results, _ = experiment(tmp_path, native)
+    if failure == "missing":
+        with pytest.raises(ValueError, match="Missing segmentation for observation 1"):
+            tracker.import_segmentation([native[0]], label_scope="plane", background_label=-1)
+    elif failure == "negative":
+        native[1, 1, 0, 0] = -2
+        with pytest.raises(ValueError, match="observation 1 contains negative labels"):
+            tracker.import_segmentation(native, label_scope="plane", background_label=-1)
+    else:
+        path = results / "0.npy"
+        path.write_bytes(b"previous result")
+        with pytest.raises(FileExistsError, match="fresh results directory"):
+            tracker.import_segmentation(native, label_scope="plane")
+        assert path.read_bytes() == b"previous result"
+        assert sorted(path.name for path in results.iterdir()) == ["0.npy", "backup"]
+        return
+    assert sorted(path.name for path in results.iterdir()) == ["backup"]
