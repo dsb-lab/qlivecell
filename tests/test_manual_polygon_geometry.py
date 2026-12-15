@@ -73,8 +73,14 @@ def manual_tracker(tmp_path, request):
 
 @pytest.mark.parametrize("mode", ["points", "lasso"])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_gui_draws_ordered_polygon_and_reloads_exact_geometry(manual_tracker, mode, reverse):
+@pytest.mark.parametrize("scale", [1.0, 0.875, 0.66, 0.5])
+def test_gui_draws_ordered_polygon_and_reloads_exact_geometry(manual_tracker, mode, reverse, scale):
     obj = manual_tracker
+    if scale != 1.0:
+        plt.close(obj.PACP.fig)
+        obj.plot(plot_args={**obj._plot_args, "plot_scale": scale},
+                 update_labels=False, block_plot=False)
+        press(obj.PACP, "enter")
     actions = obj.PACP
     t, z = 2, 2
     actions.time_scroll_regular(t - actions.t)
@@ -82,6 +88,8 @@ def test_gui_draws_ordered_polygon_and_reloads_exact_geometry(manual_tracker, mo
     obj._err_corr_args["line_builder_mode"] = mode
     actions.fig.canvas.draw()
     vertices = [(8, 2), (13, 2), (13, 5), (10, 5), (10, 10), (8, 10)]
+    sy, sx = obj._plot_args["mask_scale_yx"]
+    vertices = [((x + 0.5) * sx - 0.5, (y + 0.5) * sy - 0.5) for x, y in vertices]
     if reverse:
         vertices.reverse()
     if mode == "lasso":

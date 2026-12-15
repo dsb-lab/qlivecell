@@ -159,6 +159,19 @@ display and defaults to all source channels. With more than three
 display channels, the correction GUI overlays additional channels
 in the existing RGB slots in order.
 
+Set `plot_args={"plot_scale": 0.5}` when creating a tracker or calling
+`plot()` to display roughly half as many pixels along each spatial axis.
+`plot_scale` defaults to `1.0` and accepts finite real scalars with
+`0 < plot_scale <= 1`. The display size is rounded to the nearest
+integer along each axis, with a minimum of one pixel. Use the viewer's
+zoom controls for magnification. Native masks and saved rasters keep
+their original resolution. At reduced display scales, a thin feature
+can fall between displayed samples.
+
+The former `plot_stack_dims` keyword has been removed. Supply
+`plot_scale` for current plotting calls. Older experiment JSON that
+contains the former plotting field remains readable.
+
 ### Cellpose segmentation
 
 qlivecell uses `cellpose2D` and `cellpose3D` with a user-initialized

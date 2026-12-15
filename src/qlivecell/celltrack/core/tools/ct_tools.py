@@ -141,8 +141,15 @@ def numba_delete(arr, idx):
 
 @njit()
 def set_cell_color(
-    cell_stack, points, cell_times, cell_zs, color, scale_yx, times, z
+    cell_stack, points, cell_times, cell_zs, color, native_yx, times, z
 ):
+    ny, nx = native_yx
+    dy, dx = cell_stack.shape[2:4]
+    native_grid = dy == ny and dx == nx
+    if not native_grid:
+        # Display samples j in [s*p - 0.5, s*(p+1) - 0.5) sample pixel p.
+        row_edges = (2 * np.arange(ny + 1) * dy + ny - 1) // (2 * ny)
+        col_edges = (2 * np.arange(nx + 1) * dx + nx - 1) // (2 * nx)
     for tid in nb.prange(len(cell_times)):
         tc = cell_times[tid]
         if tc in times:
@@ -152,10 +159,15 @@ def set_cell_color(
                     outline = points[tid][zid]
                     for pid in nb.prange(len(outline)):
                         pid = nb.int64(pid)
-                        p = outline[pid]
-                        row = np.int64(np.floor(p[1] * scale_yx[0]))
-                        col = np.int64(np.floor(p[0] * scale_yx[1]))
-                        cell_stack[tc, zc, row, col] = color
+                        x, y = outline[pid]
+                        if native_grid:
+                            cell_stack[tc, zc, y, x] = color
+                        else:
+                            row, col = row_edges[y], col_edges[x]
+                            # Downsampling gives each native pixel at most one sample.
+                            if row < row_edges[y + 1] and col < col_edges[x + 1]:
+                                for channel in range(len(color)):
+                                    cell_stack[tc, zc, row, col, channel] = color[channel]
 
 
 def get_cell_color(jitcell, labels_colors, alpha, blocked_cells):
@@ -173,7 +185,7 @@ def compute_point_stack(
     jitcells,
     times,
     unique_labs,
-    scale_yx,
+    native_yx,
     labels_colors,
     blocked_cells=[],
     alpha=1,
@@ -209,7 +221,7 @@ def compute_point_stack(
             jitcell.times,
             jitcell.zs,
             color,
-            scale_yx,
+            native_yx,
             times,
             -1,
         )

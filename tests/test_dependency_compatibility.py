@@ -72,8 +72,8 @@ class TestMatplotlibCompatibility(unittest.TestCase):
         self.assertEqual(slider.valtext.get_text(), "(5-5)/5")
 
     def test_linear_colormap_can_be_used_for_labels(self):
-        args = check_and_fill_plot_args({"masks_cmap": "viridis"}, (16, 16), 1)
-        linear = check_and_fill_plot_args({"masks_cmap": "jet"}, (16, 16), 1)
+        args = check_and_fill_plot_args({"masks_cmap": "viridis"}, 1)
+        linear = check_and_fill_plot_args({"masks_cmap": "jet"}, 1)
         self.assertEqual(len(args["labels_colors"]), 256)
         self.assertEqual(len(linear["labels_colors"]), 256)
 

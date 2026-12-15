@@ -203,19 +203,19 @@ def test_training_export_preserves_selected_channel(tmp_path):
     assert calibration["time_interval_s"] is None
 
 
-@pytest.mark.parametrize("slices,spacing,display_yx,channels,native_scale,display_scale,origin,units", [
-    (3, (1, 1, 1), (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "µm"),
-    (32, (8, 1, 1), (8, 12), [0], (1, 8, 1, 1), (1, 8, 1, 1), (0, 0, 0, 0), "µm"),
-    (3, (8, 2, 3), (4, 6), [0, 1], (1, 8, 2, 3), (1, 8, 4, 6), (0, 0, 1, 1.5), "µm"),
-    (3, (8, 2, 3), (8, 4), [0], (1, 8, 2, 3), (1, 8, 2, 9), (0, 0, 0, 3), "µm"),
-    (3, (8, 2, 3), (4, 4), [0, 1], (1, 8, 2, 3), (1, 8, 4, 9), (0, 0, 1, 3), "µm"),
-    (3, (None, None, None), (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "px"),
-    (3, (None, 2, 3), (4, 4), [0], (1, 1, 1, 1), (1, 1, 2, 3), (0, 0, .5, 1), "px"),
-    (3, (8, None, 3), (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "px"),
-    (1, (None, 2, 3), (4, 4), [0], (1, 1, 2, 3), (1, 1, 4, 9), (0, 0, 1, 3), "µm"),
+@pytest.mark.parametrize("slices,spacing,plot_scale,display_yx,channels,native_scale,display_scale,origin,units", [
+    (3, (1, 1, 1), 1.0, (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "µm"),
+    (32, (8, 1, 1), 1.0, (8, 12), [0], (1, 8, 1, 1), (1, 8, 1, 1), (0, 0, 0, 0), "µm"),
+    (3, (8, 2, 3), 0.5, (4, 6), [0, 1], (1, 8, 2, 3), (1, 8, 4, 6), (0, 0, 1, 1.5), "µm"),
+    (3, (8, 2, 3), 1/3, (3, 4), [0], (1, 8, 2, 3), (1, 8, 16/3, 9), (0, 0, 5/3, 3), "µm"),
+    (3, (8, 2, 3), 0.6, (5, 7), [0, 1], (1, 8, 2, 3), (1, 8, 16/5, 36/7), (0, 0, 3/5, 15/14), "µm"),
+    (3, (None, None, None), 1.0, (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "px"),
+    (3, (None, 2, 3), 0.6, (5, 7), [0], (1, 1, 1, 1), (1, 1, 8/5, 12/7), (0, 0, 3/10, 5/14), "px"),
+    (3, (8, None, 3), 1.0, (8, 12), [0], (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 0), "px"),
+    (1, (None, 2, 3), 0.6, (5, 7), [0], (1, 1, 2, 3), (1, 1, 16/5, 36/7), (0, 0, 3/5, 15/14), "µm"),
 ])
 def test_correction_viewer_aligns_native_masks_and_display_images(
-    monkeypatch, slices, spacing, display_yx, channels, native_scale, display_scale, origin, units
+    monkeypatch, slices, spacing, plot_scale, display_yx, channels, native_scale, display_scale, origin, units
 ):
     from qlivecell.celltrack.core.plot.plotting import check_stacks_for_plotting
     from qlivecell.celltrack.core.tools.cell_tools import extract_jitcells_from_label_stack
@@ -229,7 +229,7 @@ def test_correction_viewer_aligns_native_masks_and_display_images(
     labels[:, z, 2:6, 3:9] = 1
     cells = extract_jitcells_from_label_stack(labels)
     stack = np.stack((labels * 210, labels * 127), axis=2)
-    plot_args = {"channels": channels, "plot_stack_dims": display_yx,
+    plot_args = {"channels": channels, "plot_scale": plot_scale,
                  "labels_colors": [(1., 0., 0.)]}
     plot_stack = check_stacks_for_plotting(None, stack, plot_args, 2, slices)
     panel = PA.PlotActionCT.__new__(PA.PlotActionCT)

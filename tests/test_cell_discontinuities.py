@@ -221,7 +221,7 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
         batch_args={"batch_size": batch_size, "batch_overlap": batch_overlap,
                     "name_format": "t{:04d}", "extension": ".tif"},
         plot_args={"channels": [0], "plot_centers": [False, False],
-                   "plot_stack_dims": (16, 16), "plot_layout": plot_layout, "wheel_motor": wheel_motor},
+                   "plot_scale": 1.0, "plot_layout": plot_layout, "wheel_motor": wheel_motor},
     )
     save_metadata(obj.metadata, obj.path_to_save)
     obj.load(restore_metadata=False)

@@ -17,7 +17,7 @@ from .qt_platform import qt_platform
 from .GUI.pickers import (CellPicker, CellPicker_CM, CellPicker_CP,
                       SubplotPicker_add)
 from .GUI.scroll_handling import SmoothWheelMotor, RegularWheelMotor
-from .plotting import get_dif_nested_list
+from .plotting import get_dif_nested_list, pixel_index
 
 
 def get_axis_PACP(PACP, event):
@@ -31,15 +31,26 @@ def get_axis_PACP(PACP, event):
             return False
 
 
-def get_point_PACP(dim_change, event):
-    x = np.rint(event.xdata).astype(np.uint16)
-    y = np.rint(event.ydata).astype(np.uint16)
-    picked_point = np.array([x, y])
-    return np.rint(picked_point / dim_change).astype("uint16")
+def get_point_PACP(native_yx, display_yx, event):
+    x, y = event.xdata, event.ydata
+    if x is None or y is None or not np.isfinite(x) or not np.isfinite(y):
+        return None
+
+    dy, dx = display_yx
+    if not (-0.5 <= x < dx - 0.5 and -0.5 <= y < dy - 0.5):
+        return None
+
+    # Pick the same discrete display sample that the overlay paints.
+    col = pixel_index(float(x), 1, 1)
+    row = pixel_index(float(y), 1, 1)
+    ny, nx = native_yx
+    return pixel_index(col, nx, dx), pixel_index(row, ny, dy)
 
 
 def get_cell_PACP(PACP, event, block=True):
-    picked_point = get_point_PACP(PACP.CTplot_args["dim_change"], event)
+    picked_point = get_point_PACP(PACP._native_yx, PACP._plot_stack.shape[2:4], event)
+    if picked_point is None:
+        return None, None
     for i, mask in enumerate(PACP.CTMasks[PACP.t][PACP.z]):
         for point in mask:
             if (picked_point == point).all():
@@ -931,7 +942,7 @@ class PlotActionCT(PlotAction):
                 jitcell.times,
                 jitcell.zs,
                 color,
-                self.CTplot_args["mask_scale_yx"],
+                self._native_yx,
                 times_to_plot,
                 zs_to_plot,
             )
@@ -972,7 +983,7 @@ class PlotActionCT(PlotAction):
                 jitcell.times,
                 jitcell.zs,
                 color,
-                self.CTplot_args["mask_scale_yx"],
+                self._native_yx,
                 times_to_plot,
                 zs_to_plot,
             )
@@ -1145,7 +1156,7 @@ class PlotActionCT(PlotAction):
                 jitcell.times,
                 jitcell.zs,
                 color,
-                self.CTplot_args["mask_scale_yx"],
+                self._native_yx,
                 jitcell.times,
                 -1,
             )
@@ -1653,7 +1664,7 @@ class PlotActionCT(PlotAction):
                 color = get_cell_color(cell, self.CTplot_args["labels_colors"], 1, self.CTblocked_cells)
                 color = np.rint(color[:3] * 255).astype("uint8")
                 set_cell_color(self._napari_masks_stack, cell.masks, cell.times,
-                               cell.zs, color, (1.0, 1.0), cell.times, -1)
+                               cell.zs, color, self._native_yx, cell.times, -1)
         else:
             for lab, z, t in self._pre_labs_z_to_plot:
                 cell = self._CTget_cell(lab)
@@ -1668,7 +1679,7 @@ class PlotActionCT(PlotAction):
                 color = get_cell_color(cell, self.CTplot_args["labels_colors"], 1, self.CTblocked_cells)
                 color = np.rint(color[:3] * 255).astype("uint8")
                 set_cell_color(self._napari_masks_stack, cell.masks, cell.times,
-                               cell.zs, color, (1.0, 1.0), times, z)
+                               cell.zs, color, self._native_yx, times, z)
         self._napari_masks_dirty = False
 
     def viewer3D(self):

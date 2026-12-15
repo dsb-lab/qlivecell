@@ -107,7 +107,7 @@ class LineBuilder_lasso:
 
     def onselect(self, verts):
         self.sc.set_visible(True)
-        vertices = np.rint(verts)
+        vertices = np.asarray(verts)
         distinct = np.r_[True, np.any(vertices[1:] != vertices[:-1], axis=1)]
         self.vertices[self.t][self.z] = vertices[distinct]
         self.sc.set_offsets(self.vertices[self.t][self.z])

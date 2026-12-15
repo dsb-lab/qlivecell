@@ -40,7 +40,7 @@ from .core.plot.plot_extraclasses import Slider_t_batch, Slider_z
 from .core.plot.qt_platform import qt_platform
 from .core.plot.plot_iters import plotRound
 from .core.plot.plotting import (check_and_fill_plot_args,
-                                 check_stacks_for_plotting, norm_stack_per_z)
+                                 check_stacks_for_plotting, norm_stack_per_z, pixel_index)
 from .core.segmentation.preprocessing import check_preprocessing_args
 from .core.segmentation.temporal_background import prepare_temporal_backgrounds
 from .core.segmentation.segmentation import (
@@ -358,7 +358,7 @@ class cellSegTrack(object):
 
         # check and fill plot arguments
         self._plot_args = check_and_fill_plot_args(
-            plot_args, self.stack_dims, channel_count
+            plot_args, channel_count
         )
         
         # check and fill batch arguments
@@ -637,12 +637,9 @@ class cellSegTrack(object):
             self.slices,
         )
 
-        t = self.times
-        z = self.slices
-        x, y = self._plot_args["plot_stack_dims"][0:2]
-
-        self._masks_stack = np.zeros((t, z, x, y, 4), dtype="uint8")
-        self._outlines_stack = np.zeros((t, z, x, y, 4), dtype="uint8")
+        t, z, dy, dx = self.plot_stacks.shape[:4]
+        self._masks_stack = np.zeros((t, z, dy, dx, 4), dtype="uint8")
+        self._outlines_stack = np.zeros((t, z, dy, dx, 4), dtype="uint8")
 
     def init_batch_cells(self):
         labels = read_split_times(
@@ -1516,7 +1513,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -1529,7 +1526,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -1596,7 +1593,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=labs,
@@ -1608,7 +1605,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=labs,
@@ -1869,10 +1866,6 @@ class cellSegTrack(object):
                     vertices = np.dstack(
                         (PACP.linebuilder.xss[t][z], PACP.linebuilder.yss[t][z])
                     )[0]
-                    vertices = np.rint(
-                        vertices / self._plot_args["dim_change"]
-                    )
-
                     polygons[-1].append(vertices)
 
                 if len(polygons[-1]) == 0:
@@ -1912,17 +1905,24 @@ class cellSegTrack(object):
                             "ERROR: some of the drawn outlines have too few points (< 3)"
                         )
                         return
-                    vertices = np.floor(
-                        PACP.linebuilder.vertices[t][z] / self._plot_args["dim_change"]
-                    )
-
-                    polygons[-1].append(vertices)
+                    polygons[-1].append(PACP.linebuilder.vertices[t][z])
 
                 if len(polygons[-1]) == 0:
                     polygons.pop(-1)
 
         zs = [_zs for _zs in zs if len(_zs) != 0]
         try:
+            ny, nx = self.stack_dims
+            dy, dx = self.plot_stacks.shape[2:4]
+            for frame in polygons:
+                for i, vertices in enumerate(frame):
+                    if (not np.isfinite(vertices).all() or np.any(vertices < -0.5)
+                            or np.any(vertices >= (dx - 0.5, dy - 0.5))):
+                        raise ValueError("Polygon vertices are outside the displayed image or are nonfinite.")
+                    frame[i] = np.asarray([
+                        (pixel_index(float(x), nx, dx), pixel_index(float(y), ny, dy))
+                        for x, y in vertices
+                    ])
             self.append_cell_from_outlines(polygons, zs, ts)
         except ValueError as error:
             printfancy(f"ERROR: {error}")
@@ -1934,7 +1934,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(ts),
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -1946,7 +1946,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(ts),
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2094,7 +2094,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(np.unique(Ts).astype("int64")),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -2107,7 +2107,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(np.unique(Ts).astype("int64")),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -2184,7 +2184,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=new_labs,
@@ -2196,7 +2196,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=new_labs,
@@ -2224,7 +2224,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -2237,7 +2237,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             labels=cells,
@@ -2320,7 +2320,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List([t]),
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2331,7 +2331,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List([t]),
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2435,7 +2435,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             redraw_times,
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2446,7 +2446,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             redraw_times,
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2526,7 +2526,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2537,7 +2537,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2617,7 +2617,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=0,
@@ -2628,7 +2628,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(min(Ts), self.times)),
             self.unique_labels_batch,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2716,7 +2716,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2727,7 +2727,7 @@ class cellSegTrack(object):
             self.jitcells_selected,
             List(range(self.times)),
             self.unique_labels,
-            self._plot_args["mask_scale_yx"],
+            self.stack_dims,
             self._plot_args["labels_colors"],
             blocked_cells=self.blocked_cells,
             alpha=1,
@@ -2911,7 +2911,7 @@ class cellSegTrack(object):
             plot_args = self._plot_args
 
         #  Plotting Attributes
-        self._plot_args = check_and_fill_plot_args(plot_args, self.stack_dims, self.hyperstack.shape[2])
+        self._plot_args = check_and_fill_plot_args(plot_args, self.hyperstack.shape[2])
         self._plot_args["plot_masks"] = True
 
         self.plot_stacks = check_stacks_for_plotting(
@@ -2922,12 +2922,9 @@ class cellSegTrack(object):
             self.slices,
         )
 
-        t = self.times
-        z = self.slices
-        x, y = self._plot_args["plot_stack_dims"][0:2]
-
-        self._masks_stack = np.zeros((t, z, x, y, 4), dtype="uint8")
-        self._outlines_stack = np.zeros((t, z, x, y, 4), dtype="uint8")
+        t, z, dy, dx = self.plot_stacks.shape[:4]
+        self._masks_stack = np.zeros((t, z, dy, dx, 4), dtype="uint8")
+        self._outlines_stack = np.zeros((t, z, dy, dx, 4), dtype="uint8")
 
         if update_labels:
             self.update_labels()
@@ -3041,6 +3038,7 @@ class cellSegTrack(object):
         t = 0
 
         imgs = self.plot_stacks[t]
+        sy, sx = self._plot_args["mask_scale_yx"]
 
         # Plot all our Zs in the corresponding round
         for z, id, _round in counter:
@@ -3059,15 +3057,15 @@ class cellSegTrack(object):
                 for lab in labs:
                     cell = self._get_cell(lab)
                     tid = cell.times.index(t)
-                    zz, ys, xs = cell.centers[tid]
-                    xs = round(xs * self._plot_args["dim_change"])
-                    ys = round(ys * self._plot_args["dim_change"])
+                    zz, x, y = cell.centers[tid]
+                    x = (x + 0.5) * sx - 0.5
+                    y = (y + 0.5) * sy - 0.5
                     if zz == z:
                         if self._plot_args["plot_centers"][0]:
-                            pos = ax[id].scatter([ys], [xs], s=1.0, c="white")
+                            pos = ax[id].scatter([x], [y], s=1.0, c="white")
                             self._pos_scatters.append(pos)
                         if self._plot_args["plot_centers"][1]:
-                            ano = ax[id].annotate(str(lab), xy=(ys, xs), c="white")
+                            ano = ax[id].annotate(str(lab), xy=(x, y), c="white")
                             self._annotations.append(ano)
 
         # --- Contrast slider ---
@@ -3123,6 +3121,7 @@ class cellSegTrack(object):
         )
         zidxs = np.unravel_index(range(counter.groupsize), counter.layout)
         imgs = self.plot_stacks[t]
+        sy, sx = self._plot_args["mask_scale_yx"]
         # Plot all our Zs in the corresponding round
         for sc in self._pos_scatters:
             sc.remove()
@@ -3133,7 +3132,7 @@ class cellSegTrack(object):
         for z, id, r in counter:
             # select current z plane
             if z == None:
-                img = np.zeros(self._plot_args["plot_stack_dims"])
+                img = np.zeros((*imgs.shape[1:3], 3))
                 self._imshows[id].set_array(img)
                 self._imshows_masks[id].set_array(img)
                 self._imshows_outlines[id].set_array(img)
@@ -3148,13 +3147,13 @@ class cellSegTrack(object):
                     for lab in labs:
                         cell = self._get_cell(lab)
                         tid = cell.times.index(t)
-                        zz, ys, xs = cell.centers[tid]
-                        xs = round(xs * self._plot_args["dim_change"])
-                        ys = round(ys * self._plot_args["dim_change"])
+                        zz, x, y = cell.centers[tid]
+                        x = (x + 0.5) * sx - 0.5
+                        y = (y + 0.5) * sy - 0.5
 
                         lab_to_display = lab
                         if zz == z:
-                            sc = PACP.ax[id].scatter([ys], [xs], s=1.0, c="white")
+                            sc = PACP.ax[id].scatter([x], [y], s=1.0, c="white")
                             self._pos_scatters.append(sc)
 
                             if self._plot_args["plot_centers"][1]:
@@ -3170,7 +3169,7 @@ class cellSegTrack(object):
                                                     mother.label + 0.1 + icell / 10
                                                 )
                                 anno = PACP.ax[id].annotate(
-                                    str(lab_to_display), xy=(ys, xs), c="white"
+                                    str(lab_to_display), xy=(x, y), c="white"
                                 )
                                 self._annotations.append(anno)
 
@@ -3179,23 +3178,23 @@ class cellSegTrack(object):
                         if ev[0] in labs:
                             cell = self._get_cell(ev[0])
                             tid = cell.times.index(t)
-                            zz, ys, xs = cell.centers[tid]
+                            zz, x, y = cell.centers[tid]
                             if zz == z:
-                                xs = round(xs * self._plot_args["dim_change"])
-                                ys = round(ys * self._plot_args["dim_change"])
+                                x = (x + 0.5) * sx - 0.5
+                                y = (y + 0.5) * sy - 0.5
                                 if PACP.tg == ev[1]:
-                                    sc = PACP.ax[id].scatter([ys], [xs], s=5.0, c="red")
+                                    sc = PACP.ax[id].scatter([x], [y], s=5.0, c="red")
                                     self._pos_scatters.append(sc)
 
                 for apoev in self.apoptotic_events:
                     if apoev[0] in labs:
                         cell = self._get_cell(apoev[0])
                         tid = cell.times.index(t)
-                        zz, ys, xs = cell.centers[tid]
+                        zz, x, y = cell.centers[tid]
                         if zz == z:
-                            xs = round(xs * self._plot_args["dim_change"])
-                            ys = round(ys * self._plot_args["dim_change"])
-                            sc = PACP.ax[id].scatter([ys], [xs], s=5.0, c="k")
+                            x = (x + 0.5) * sx - 0.5
+                            y = (y + 0.5) * sy - 0.5
+                            sc = PACP.ax[id].scatter([x], [y], s=5.0, c="k")
                             self._pos_scatters.append(sc)
 
         plt.subplots_adjust(bottom=0.075)

@@ -219,7 +219,7 @@ def test_spatial_merge_capacity_preflight_counts_retirement_and_fragmentation(tr
     close_and_reopen(obj, expected, ([], []))
 
 
-def test_spatial_fragment_redraw_preserves_paint_order(tracker):
+def test_spatial_fragment_redraw_preserves_display_ownership(tracker):
     initial = np.zeros((7, 5, 16, 16), dtype=np.uint16)
     initial[:, 1, 4:6, 3:5] = 1
     initial[:, 2, 3:6, 9:12] = 2
@@ -227,15 +227,15 @@ def test_spatial_fragment_redraw_preserves_paint_order(tracker):
     initial[2, 1, 4:6, 5:7] = 0
     initial[2, 0, 4:6, 5:7] = 3
     obj = tracker(initial, batch_size=3)
-    obj._plot_args["plot_stack_dims"] = (8, 8)
+    obj._plot_args["plot_scale"] = 0.5
     obj.PACP.batch_scroll(1)
-    assert obj._plot_args["dim_change"] == 0.5
+    assert obj._plot_args["mask_scale_yx"] == (0.5, 0.5)
 
     press(obj.PACP, "c")
     position(obj, 3, 2)
     right_click(obj.PACP, (5, 2))
     position(obj, 3, 1)
-    right_click(obj.PACP, (2, 2))
+    right_click(obj.PACP, (1, 2))
     assert obj.PACP.list_of_cells == [[1, 2, 1], [0, 1, 1]]
     layers = (obj._masks_stack, obj._outlines_stack)
     untouched = [layer[0].copy() for layer in layers]
@@ -245,8 +245,9 @@ def test_spatial_fragment_redraw_preserves_paint_order(tracker):
     palette = obj._plot_args["labels_colors"]
     for layer, before, alpha in zip(layers, untouched, (0, 1)):
         np.testing.assert_array_equal(layer[0], before)
-        # Native x=4 and x=5 collapse onto the same display pixel in A and C.
-        np.testing.assert_array_equal(layer[2, 1, 2, 2], np.rint(np.append(palette[0], alpha) * 255))
+        # At half resolution, columns 1 and 2 sample native columns 3 and 5.
+        np.testing.assert_array_equal(layer[2, 1, 2, 1], np.rint(np.append(palette[0], alpha) * 255))
+        np.testing.assert_array_equal(layer[2, 1, 2, 2], np.rint(np.append(palette[2], alpha) * 255))
         np.testing.assert_array_equal(layer[2, 2, 1, 4], np.rint(np.append(palette[3], alpha) * 255))
     expected = initial.copy()
     expected[3][initial[3] == 2] = 1
