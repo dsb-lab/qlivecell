@@ -260,7 +260,7 @@ def test_white_tophat_adapter_preserves_native_tracks(tmp_path, method, scope):
     geometry[3, 4] = 0
     raster = np.stack([geometry]*3) if volume else geometry.copy()
     if not volume:
-        raster[0, 0] = 6  # The native zero-signal candidate fails the 2D intensity gate.
+        raster[0, 0] = 6  # A separate zero-signal cell on the first plane.
     calls = []
 
     def infer(image, axes=None, **kwargs):
@@ -285,7 +285,7 @@ def test_white_tophat_adapter_preserves_native_tracks(tmp_path, method, scope):
             assert kwargs["channel_axis"] == (1 if volume else 0)
         calls.append(ref(image))
         image.fill(0)
-        return raster, {}
+        return raster if volume or plane == 0 else geometry, {}
 
     model = SimpleNamespace(predict_instances=infer) if stardist else SimpleNamespace(eval=infer)
     results = tmp_path / "results"
@@ -296,7 +296,10 @@ def test_white_tophat_adapter_preserves_native_tracks(tmp_path, method, scope):
                            analysis_channel=1, calibration={"voxel_size_um": (1.5, .3, .2)},
                            batch_args=batch, concatenation3D_args={"do_3Dconcatenation": False})
     tracker.segment()
-    saved = raster if volume else np.stack([(geometry > 0) * (z + 1) for z in range(3)])
+    saved = raster
+    if not volume:
+        saved = np.stack([geometry, 3 * geometry, 4 * geometry])
+        saved[0, 0, 0] = 2
     for t in range(2):
         np.testing.assert_array_equal(np.load(results / f"{t}.npy"), saved)
     seen = 2 if volume else 6

@@ -149,8 +149,7 @@ covers arrays, files, directories, and five model-independent notebooks.
 Each selection uses zero-based source channel indices.
 Set `input_channels` explicitly when segmenting multichannel
 images and set `analysis_channel` for a new multichannel
-experiment. The analysis channel supplies native intensity
-measurements, including the intensity gate for StarDist2D and Cellpose2D.
+experiment. The analysis channel supplies native intensity measurements.
 Single-channel defaults select channel 0. When reopening results
 without inference, omit the model input channels and reuse the
 recorded analysis channel. An explicitly different analysis
@@ -158,6 +157,10 @@ channel is rejected. `plot_args["channels"]` only controls
 display and defaults to all source channels. With more than three
 display channels, the correction GUI overlays additional channels
 in the existing RGB slots in order.
+
+Cellpose2D and StarDist2D predictions are no longer discarded by a fixed
+per-plane intensity cutoff. Dim or dark masks can now reach Z association
+and tracking.
 
 Set `plot_args={"plot_scale": 0.5}` when creating a tracker or calling
 `plot()` to display roughly half as many pixels along each spatial axis.
@@ -615,7 +618,7 @@ The callable receives one prepared `CYX` plane, even for one channel.
 Return a `YX` integer instance raster on that plane's grid, with zero
 for background and positive IDs for objects. qlivecell restores labels
 to the native grid after spatial preprocessing and extracts the instance
-masks. Custom predictions bypass the built-in 2D intensity gate.
+masks.
 
 Use `load()` without the callable to reopen saved masks.
 The [custom2D notebook](examples/segmentation/custom2D.ipynb) shows the

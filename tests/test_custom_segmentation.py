@@ -234,8 +234,8 @@ def test_custom_rejects_negative_working_label_that_would_not_be_sampled():
                             preprocessing_args=operations)
 
 
-@pytest.mark.parametrize("method, expected", [("custom2D", 1), ("stardist2D", 0), ("cellpose2D", 0)])
-def test_only_custom_bypasses_the_legacy_intensity_gate(method, expected):
+@pytest.mark.parametrize("method", ["custom2D", "stardist2D", "cellpose2D"])
+def test_plane_adapters_retain_dim_masks(method):
     stack = np.full((1, 1, 6, 8), 100, dtype=np.uint16)
     stack[0, 0, 2, 2] = 1
     raster = np.zeros((6, 8), dtype=np.uint16)
@@ -248,6 +248,5 @@ def test_only_custom_bypasses_the_legacy_intensity_gate(method, expected):
         model = SimpleNamespace(eval=lambda plane, **kwargs: (raster,))
 
     _, masks, _ = cell_segmentation3D(stack, {"method": method, "model": model}, {})
-    assert len(masks[0]) == expected
-    if expected:
-        np.testing.assert_array_equal(masks[0][0], [[2, 2]])
+    mask, = masks[0]
+    np.testing.assert_array_equal(mask, [[2, 2]])

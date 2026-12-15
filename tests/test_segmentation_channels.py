@@ -87,7 +87,7 @@ def test_model_analysis_and_display_channels_are_independent(tmp_path, channel_m
     [], [dict(method="gaussian", scope="plane", sigma=1, sigma_units="px")],
     [dict(method="median", scope="plane", radius=1, radius_units="px")],
 ])
-def test_existing_plane_gate_uses_native_analysis_signal(filtering):
+def test_plane_masks_are_independent_of_analysis_signal(filtering):
     native = np.zeros((1, 3, 8, 12), dtype=np.uint16)
     native[0, 1, 2, 2:4] = 100
     native[0, 2, 6, 8] = 100
@@ -98,12 +98,11 @@ def test_existing_plane_gate_uses_native_analysis_signal(filtering):
     infer = Mock(return_value=(raster,))
     args = {"method": "cellpose2D", "model": SimpleNamespace(eval=infer)}
     operations = check_preprocessing_args(filtering)
-    _, kept, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=1,
-                                     preprocessing_args=operations)
-    _, removed, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=2,
-                                        preprocessing_args=operations)
-    np.testing.assert_array_equal(kept[0][0], [[2, 2], [3, 2]])
-    assert removed == [[]]
+    for channel in (1, 2):
+        _, masks, _ = cell_segmentation3D(source, args, {}, reference=native, analysis_channel=channel,
+                                         preprocessing_args=operations)
+        mask, = masks[0]
+        np.testing.assert_array_equal(mask, [[2, 2], [3, 2]])
     np.testing.assert_array_equal(infer.call_args_list[0].args[0], infer.call_args_list[1].args[0])
 
 

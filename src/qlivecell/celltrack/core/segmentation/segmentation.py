@@ -263,22 +263,21 @@ def _omnipose_masks(image, model, **eval_args):
 
 
 def cell_segmentation3D_from2D(
-    stack, segmentation_args, segmentation_method_args, *, reference, analysis_channel, channel_selection,
+    stack, segmentation_args, segmentation_method_args, *, reference, channel_selection,
     preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
 ):
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
     Masks = []
     method = segmentation_args["method"]
-    apply_signal_gate = method in ("cellpose2D", "stardist2D")
 
     lost = 0
     slices = stack.shape[0]
+    native_shape = reference.shape[-2:]
     planes = preprocess_planes(stack, channel_selection, preprocessing_args, time_index=time_index,
                                native_reference=reference)
     for z, plane in enumerate(planes):
         progressbar(z + 1, slices)
-        signal = reference[z, analysis_channel]
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
         img = plane[0] if method == "stardist2D" and plane.shape[0] == 1 else plane
@@ -309,25 +308,17 @@ def cell_segmentation3D_from2D(
             raise ValueError(f"Unhandled 2D segmentation method: {method!r}.")
         del img, plane
         raster = np.asarray(raster)
-        if raster.shape != (signal.shape if spatial_shape is None else spatial_shape):
+        if raster.shape != (native_shape if spatial_shape is None else spatial_shape):
             raise ValueError("2D segmentation must return a matching YX label raster.")
         if method in ("custom2D", "microsam2D", "omnipose2D") and raster.dtype.kind not in "iu":
             raise ValueError(f"{method} must return an integer YX label raster.")
         if spatial_shape is not None:
-            raster, plane_lost = restore_native_labels(raster, signal.shape, min_size=min_size)
+            raster, plane_lost = restore_native_labels(raster, native_shape, min_size=min_size)
             lost += plane_lost
 
         masks, _ = extract_plane_masks(raster)
-        min_signal = 0.05 * np.max(signal) if apply_signal_gate and masks else 0
-        retained_masks = []
-        outlines = []
-        for mask in masks:
-            if apply_signal_gate and np.sum(signal[mask[:, 1], mask[:, 0]]) < min_signal:
-                continue
-            retained_masks.append(mask)
-            outlines.append(outline_from_mask_nb(mask))
-        Masks.append(retained_masks)
-        Outlines.append(outlines)
+        Masks.append(masks)
+        Outlines.append([outline_from_mask_nb(mask) for mask in masks])
 
     warn_spatial_loss(lost, time_index, "2D")
     return Outlines, Masks, None
@@ -627,7 +618,10 @@ def cell_segmentation3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, analysis_channel=0, channel_selection=None,
     preprocessing_args=(), time_index=None, voxel_size=(None, None, None),
 ):
-    """Segment selected ZCYX channels and measure intensity on the native reference."""
+    """Segment selected ZCYX channels and return native-grid geometry.
+
+    The analysis_channel keyword is retained for existing callers.
+    """
     if reference is None:
         reference = stack
     source = stack
@@ -731,7 +725,7 @@ def cell_segmentation3D(
         )
     return cell_segmentation3D_from2D(
         stack, segmentation_args, segmentation_method_args,
-        reference=reference, analysis_channel=analysis_channel, channel_selection=channel_selection,
+        reference=reference, channel_selection=channel_selection,
         preprocessing_args=preprocessing_args, time_index=time_index, spatial_shape=spatial_shape, min_size=min_size,
     )
 
