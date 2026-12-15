@@ -270,7 +270,7 @@ def test_native_masks_and_volume_ids_reopen_without_microsam(tmp_path):
     assert infer.call_args.kwargs["min_size"] == 100
     np.testing.assert_array_equal(np.load(results / "0.npy"), native)
     assert not np.load(results / "1.npy").any()
-    stored = json.loads((results / "info.json").read_text())["args"]["seg_args"]
+    stored = json.loads((results / "metadata.json").read_text())["args"]["seg_args"]
     assert stored["method"] == "microsam3D" and stored["model"] is None
     assert source.read_bytes() == source_bytes
 

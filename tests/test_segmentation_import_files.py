@@ -7,7 +7,7 @@ import tifffile
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
 from qlivecell.celltrack.core.tools.input_tools import _read_segmentation_file
-from qlivecell.celltrack.core.tools.save_tools import load_CT_info
+from qlivecell.celltrack.core.tools.save_tools import load_metadata
 from test_segmentation_import import check_reopened_masks, experiment
 
 
@@ -92,7 +92,7 @@ def test_import_ordered_segmentation_files_stream_in_source_order(tmp_path):
             yield str(path) if index == 42 else path
             staging, = [entry for entry in results.iterdir() if entry.name != "backup"]
             assert (staging / f"{index}.npy").is_file()
-            assert not (results / "info.json").exists()
+            assert not (results / "metadata.json").exists()
 
     with patch.object(celltrack, "resolve_image_files", return_value=associations):
         tracker = cellSegTrack(str(source), str(results))
@@ -101,7 +101,7 @@ def test_import_ordered_segmentation_files_stream_in_source_order(tmp_path):
         reopened.load()
     expected = np.where(native == 8, 1, np.where(native == 3, 2, 0)).astype(np.uint16)
     assert sorted(path.name for path in results.glob("*.npy")) == ["10.npy", "100.npy", "42.npy"]
-    assert load_CT_info(str(results)).source["source_indices"] == indices
+    assert load_metadata(str(results)).source["source_indices"] == indices
     np.testing.assert_array_equal([np.load(results / f"{i}.npy") for i in indices], expected)
     check_reopened_masks(reopened, expected)
     assert [path.read_bytes() for path in paths] == original_labels

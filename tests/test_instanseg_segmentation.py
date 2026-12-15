@@ -253,7 +253,7 @@ def test_instanseg_saves_native_masks_and_reopens_without_model(tmp_path):
     np.testing.assert_array_equal(tracker.hyperstack[0], images)
     expected = np.where(native == 7, 1, np.where(native == 80_000, 2, 0))
     np.testing.assert_array_equal(np.load(results / "0.npy"), [expected, expected])
-    saved = json.loads((results / "info.json").read_text())["args"]["seg_args"]
+    saved = json.loads((results / "metadata.json").read_text())["args"]["seg_args"]
     assert saved["method"] == "instanseg2D" and saved["model"] is None
 
     reopened = cellSegTrack(source, str(results))

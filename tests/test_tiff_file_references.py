@@ -8,7 +8,7 @@ from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.tools.input_tools import (
     inspect_tiff_source, separate_times_hyperstack, tif_reader_5D,
 )
-from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_metadata
 
 
 UUIDS = [f"urn:uuid:00000000-0000-4000-8000-00000000000{t}" for t in range(3)]
@@ -129,10 +129,10 @@ def test_linked_input_cannot_reopen_saved_results(tmp_path):
     write_movie(source, image, '<TiffData PlaneCount="3"/>')
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results))
-    tracker.CT_info.apo_cells = [[0, 1]]
-    tracker.CT_info.mito_cells = [[[0, 0], [1, 1], [2, 1]]]
-    tracker.CT_info.blocked_cells = [0]
-    save_CT_info(tracker.CT_info, str(results))
+    tracker.metadata.apo_cells = [[0, 1]]
+    tracker.metadata.mito_cells = [[[0, 0], [1, 1], [2, 1]]]
+    tracker.metadata.blocked_cells = [0]
+    save_metadata(tracker.metadata, str(results))
     for t in range(3):
         np.save(results / f"{t}.npy", image[t:t+1])
     (results / "backup" / "1.npy").write_bytes((results / "1.npy").read_bytes())

@@ -11,7 +11,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 import qlivecell.config as cfg
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import save_metadata
 from qlivecell.celltrack.core.dataclasses import MAX_CELL_LABEL, construct_jitCell_from_Cell
 from qlivecell.celltrack.core.tools.cell_tools import (
     create_cell,
@@ -223,8 +223,8 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
         plot_args={"channels": [0], "plot_centers": [False, False],
                    "plot_stack_dims": (16, 16), "plot_layout": plot_layout, "wheel_motor": wheel_motor},
     )
-    save_CT_info(obj.CT_info, obj.path_to_save)
-    obj.load(load_ct_info=False)
+    save_metadata(obj.metadata, obj.path_to_save)
+    obj.load(restore_metadata=False)
     obj.plot(update_labels=False, block_plot=False)
     NavigationToolbar2(obj.PACP.fig.canvas)
     press(obj.PACP, "enter")

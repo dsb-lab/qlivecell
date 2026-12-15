@@ -87,7 +87,7 @@ def test_custom_callable_saves_and_reopens_without_model(tmp_path):
     expected = np.where(raster == 7, 1, np.where(raster == 80_000, 2, 0))
     for index in indices:
         np.testing.assert_array_equal(np.load(results / f"{index}.npy"), [expected, expected])
-    saved = json.loads((results / "info.json").read_text())["args"]["seg_args"]
+    saved = json.loads((results / "metadata.json").read_text())["args"]["seg_args"]
     assert saved == {"method": "custom2D", "model": None, "input_channels": [2, 0, 2],
                      "compute_center_method": "weighted_centroid"}
 

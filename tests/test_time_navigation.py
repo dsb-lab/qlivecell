@@ -8,7 +8,7 @@ from matplotlib.backend_bases import MouseEvent
 import tifffile
 
 from qlivecell import cellSegTrack
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import save_metadata
 from test_cell_discontinuities import make_tracker, observations, press
 
 
@@ -40,7 +40,7 @@ class TestTimeNavigation(unittest.TestCase):
                                       batch_args=obj._batch_args, plot_args=obj._plot_args)
                 for raster in Path(obj.path_to_save).glob("*.npy"):
                     copyfile(raster, results / raster.name)
-                save_CT_info(single.CT_info, single.path_to_save)
+                save_metadata(single.metadata, single.path_to_save)
                 single.load()
                 single.plot(update_labels=False, block_plot=False)
                 self.assertFalse(single.batch)

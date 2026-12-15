@@ -10,7 +10,7 @@ import tifffile
 from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.tools import experiment_calibration
 from qlivecell.celltrack.core.tools.input_tools import inspect_tiff_source
-from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_metadata
 
 
 def write_directory(path, metadata):
@@ -324,7 +324,7 @@ def test_calibration_is_independent_of_batches_and_image_requests(tmp_path):
         raster[:, 2:5, 3:6] = 1
         for index in tracker.source_indices:
             np.save(results / f"{index}.npy", raster)
-        save_CT_info(tracker.CT_info, tracker.path_to_save)
+        save_metadata(tracker.metadata, tracker.path_to_save)
 
         tracker.load(batch_args={"batch_size": 4, "batch_overlap": 2})
         for batch, times in ((1, [2, 3, 4]), (0, [0, 1, 2, 3]), (1, [2, 3, 4])):

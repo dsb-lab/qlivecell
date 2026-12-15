@@ -127,7 +127,7 @@ def test_custom_volume_reopens_without_callable(tmp_path):
     assert not np.load(results / "1.npy").any()
     reopened = cellSegTrack(source, str(results))
     reopened.load()
-    assert model.calls == 2 and reopened.CT_info.args["seg_args"]["model"] is None
+    assert model.calls == 2 and reopened.metadata.args["seg_args"]["model"] is None
     assert [(cell.label, list(cell.times), list(cell.zs[0])) for cell in reopened.jitcells] == [(0, [0], [0, 2])]
     for z, mask in zip(reopened.jitcells[0].zs[0], reopened.jitcells[0].masks[0]):
         np.testing.assert_array_equal(mask, np.argwhere(raster[z] != 0)[:, ::-1])

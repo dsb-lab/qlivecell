@@ -7,7 +7,7 @@ import pytest
 import tifffile
 
 from qlivecell import cellSegTrack
-from qlivecell.celltrack.core.tools.save_tools import load_cells_from_json, save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import load_cells_from_json, save_metadata
 
 
 def write_movie(path, **metadata):
@@ -37,11 +37,11 @@ def test_restore_calibration_and_clock(tmp_path, metadata, manual, expected_voxe
     original = source.read_bytes()
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), calibration=manual)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     for t, frame in enumerate(image):
         np.save(results / f"{t}.npy", (frame > 0).astype(np.uint16))
-    info = results / "info.json"
-    before = json.loads(info.read_bytes())
+    metadata_path = results / "metadata.json"
+    before = json.loads(metadata_path.read_bytes())
     reopened = cellSegTrack(source, str(results), plot_args={"wheel_motor": "regular"})
     assert reopened.calibration["voxel_size_um"] == expected_voxel
     assert reopened.calibration == before["calibration"]
@@ -50,7 +50,7 @@ def test_restore_calibration_and_clock(tmp_path, metadata, manual, expected_voxe
         elapsed = choices["elapsed_times_s"]
         choices["elapsed_times_s"] = [t - elapsed[0] for t in elapsed]
     assert before["manual_calibration"] == choices
-    reopened.load(load_ct_info=False)
+    reopened.load(restore_metadata=False)
     reopened.plot(update_labels=False, block_plot=False)
     try:
         reopened._time_slider.set_val(4)
@@ -64,7 +64,7 @@ def test_restore_calibration_and_clock(tmp_path, metadata, manual, expected_voxe
             np.testing.assert_array_equal(np.load(results / f"{t}.npy"), frame > 0)
     finally:
         plt.close("all")
-    assert json.loads(info.read_bytes())["manual_calibration"] == choices
+    assert json.loads(metadata_path.read_bytes())["manual_calibration"] == choices
     assert source.read_bytes() == original
 
 
@@ -81,10 +81,10 @@ def test_equivalent_explicit_settings_preserve_original_choices(tmp_path, saved,
     tracker = cellSegTrack(source, str(results), calibration={
         "voxel_size_um": [None, .30, .20], **saved,
     })
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     reopened = cellSegTrack(source, str(results), calibration=explicit)
     assert reopened.calibration == tracker.calibration
-    assert reopened.CT_info.manual_calibration == tracker.CT_info.manual_calibration
+    assert reopened.metadata.manual_calibration == tracker.metadata.manual_calibration
 
 
 @pytest.mark.parametrize("replacement,manual,detected", [
@@ -105,7 +105,7 @@ def test_current_source_metadata_is_reconciled(tmp_path, replacement, manual, de
     image = write_movie(source, PhysicalSizeY=.30, PhysicalSizeX=.20, TimeIncrement=30)
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), calibration=manual)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     np.save(results / "0.npy", image[0] > 0)
     before = {path: path.read_bytes() for path in results.iterdir() if path.is_file()}
     write_movie(source, **replacement)
@@ -133,15 +133,15 @@ def test_explicit_calibration_cannot_recalibrate_results(tmp_path, manual, expli
     write_movie(source)
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), calibration=manual)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     raster = results / "0.npy"
     np.save(raster, np.zeros((2, 8, 12), dtype=np.uint16))
-    info = results / "info.json"
-    before = (info.read_bytes(), raster.read_bytes())
+    metadata_path = results / "metadata.json"
+    before = (metadata_path.read_bytes(), raster.read_bytes())
     with patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded pixels")):
         with pytest.raises(ValueError, match=message):
             cellSegTrack(source, str(results), calibration=explicit)
-    assert (info.read_bytes(), raster.read_bytes()) == before
+    assert (metadata_path.read_bytes(), raster.read_bytes()) == before
 
 
 def test_single_observation_retains_known_interval(tmp_path):
@@ -149,7 +149,7 @@ def test_single_observation_retains_known_interval(tmp_path):
     tifffile.imwrite(source, np.zeros((8, 12), dtype=np.uint16))
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), calibration={"time_interval_s": 30})
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     assert cellSegTrack(source, str(results)).calibration["time_interval_s"] == 30
     with pytest.raises(ValueError, match="timing"):
         cellSegTrack(source, str(results), calibration={"elapsed_times_s": [0]})
@@ -190,18 +190,18 @@ def test_single_observation_timing_and_reopen(tmp_path, directory, metadata, man
     expected = {"voxel_size_um": [None, None, None],
                 "time_interval_s": interval, "elapsed_times_s": elapsed}
     assert tracker.calibration == expected
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     raster = results / ("10.npy" if directory else "0.npy")
     np.save(raster, (image[None] > 0).astype(np.uint16))
-    info = results / "info.json"
-    assert json.loads(info.read_bytes())["calibration"] == expected
+    metadata_path = results / "metadata.json"
+    assert json.loads(metadata_path.read_bytes())["calibration"] == expected
 
     for supplied in (None, manual):
         reopened = cellSegTrack(source, str(results), calibration=supplied)
         reopened.load()
         assert reopened.calibration == expected
-        assert reopened.CT_info.manual_calibration == tracker.CT_info.manual_calibration
-        assert json.loads(info.read_bytes())["calibration"] == expected
+        assert reopened.metadata.manual_calibration == tracker.metadata.manual_calibration
+        assert json.loads(metadata_path.read_bytes())["calibration"] == expected
         np.testing.assert_array_equal(np.load(raster), image[None] > 0)
 
     reopened.plot(update_labels=False, block_plot=False)
@@ -229,19 +229,19 @@ def test_saved_single_observation_with_lost_interval_is_rejected(tmp_path, manua
     original = source.read_bytes()
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), calibration=manual)
-    tracker.CT_info.calibration.update(time_interval_s=None, elapsed_times_s=[0.])
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    tracker.metadata.calibration.update(time_interval_s=None, elapsed_times_s=[0.])
+    save_metadata(tracker.metadata, tracker.path_to_save)
     raster = results / "0.npy"
     np.save(raster, (image[None] > 0).astype(np.uint16))
-    info = results / "info.json"
-    before = (info.read_bytes(), raster.read_bytes())
+    metadata_path = results / "metadata.json"
+    before = (metadata_path.read_bytes(), raster.read_bytes())
     for supplied in (None, manual):
         with patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded pixels")), \
                 patch.object(np, "load", side_effect=AssertionError("read raster")), \
                 patch.object(np, "save", side_effect=AssertionError("wrote raster")):
-            with pytest.raises(ValueError, match="timing .*differs from info.json"):
+            with pytest.raises(ValueError, match="timing .*differs from saved metadata"):
                 cellSegTrack(source, str(results), calibration=supplied)
-        assert (info.read_bytes(), raster.read_bytes()) == before
+        assert (metadata_path.read_bytes(), raster.read_bytes()) == before
     assert source.read_bytes() == original
 
 
@@ -264,19 +264,19 @@ def test_reject_malformed_or_obsolete_saved_metadata(tmp_path, field, value, mes
     write_movie(source)
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results))
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
-    info = results / "info.json"
-    payload = json.loads(info.read_bytes())
+    save_metadata(tracker.metadata, tracker.path_to_save)
+    metadata_path = results / "metadata.json"
+    payload = json.loads(metadata_path.read_bytes())
     target = payload["calibration"] if field in payload["calibration"] else payload
     target[field] = value
-    info.write_text(json.dumps(payload))
-    before = info.read_bytes()
+    metadata_path.write_text(json.dumps(payload))
+    before = metadata_path.read_bytes()
     with patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded pixels")):
         with pytest.raises(ValueError, match=message):
             cellSegTrack(source, str(results))
     with pytest.raises(ValueError, match=message):
         load_cells_from_json(str(results))
-    assert info.read_bytes() == before
+    assert metadata_path.read_bytes() == before
 
 
 @pytest.mark.parametrize("entry", ["load", "load_without_annotations", "run", "segment", "track"])
@@ -287,24 +287,24 @@ def test_open_tracker_checks_disk_calibration_before_reusing_results(tmp_path, e
     tracker = cellSegTrack(source, str(results), calibration={
         "voxel_size_um": [1.5, .3, .2], "time_interval_s": 30,
     })
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
 
     reopened = cellSegTrack(source, str(results), segmentation_args={"method": "cellpose3D", "model": None})
     raster = results / "0.npy"
     np.save(raster, (image[0] > 0).astype(np.uint16))
-    info = results / "info.json"
-    payload = json.loads(info.read_bytes())
+    metadata_path = results / "metadata.json"
+    payload = json.loads(metadata_path.read_bytes())
     payload["calibration"]["time_interval_s"] = 31
-    info.write_text(json.dumps(payload))
-    before = (info.read_bytes(), raster.read_bytes())
+    metadata_path.write_text(json.dumps(payload))
+    before = (metadata_path.read_bytes(), raster.read_bytes())
     with patch.object(np, "load", side_effect=AssertionError("read a raster")), \
             patch.object(np, "save", side_effect=AssertionError("wrote a raster")):
         with pytest.raises(ValueError, match="calibration .*changed after initialization"):
             if entry == "load_without_annotations":
-                reopened.load(load_ct_info=False)
+                reopened.load(restore_metadata=False)
             else:
                 getattr(reopened, entry)()
-    assert (info.read_bytes(), raster.read_bytes()) == before
+    assert (metadata_path.read_bytes(), raster.read_bytes()) == before
 
 
 @pytest.mark.parametrize("record", ["calibration", "manual_calibration"])
@@ -313,19 +313,19 @@ def test_obsolete_interval_key_is_rejected_without_writing_results(tmp_path, rec
     image = write_single_observation(source)
     results = tmp_path / "results"
     tracker = cellSegTrack(source, str(results), calibration={"time_interval_s": 30})
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
-    info = results / "info.json"
-    payload = json.loads(info.read_bytes())
+    save_metadata(tracker.metadata, tracker.path_to_save)
+    metadata_path = results / "metadata.json"
+    payload = json.loads(metadata_path.read_bytes())
     payload[record]["frame_interval_s"] = payload[record].pop("time_interval_s")
-    info.write_text(json.dumps(payload))
+    metadata_path.write_text(json.dumps(payload))
     raster = results / "0.npy"
     np.save(raster, (image[None] > 0).astype(np.uint16))
-    before = [path.read_bytes() for path in (source, info, raster)]
+    before = [path.read_bytes() for path in (source, metadata_path, raster)]
     with patch.object(tifffile.TiffFile, "asarray", side_effect=AssertionError("decoded pixels")), \
             patch.object(np, "load", side_effect=AssertionError("read raster")):
         with pytest.raises(ValueError, match="expected calibration|Unknown calibration parameter"):
             cellSegTrack(source, str(results))
-    assert [path.read_bytes() for path in (source, info, raster)] == before
+    assert [path.read_bytes() for path in (source, metadata_path, raster)] == before
 
 
 def test_obsolete_interval_argument_is_rejected(tmp_path):

@@ -7,7 +7,7 @@ import tifffile
 
 from qlivecell import cellSegTrack, separate_times_hyperstack, tif_reader_5D
 from qlivecell.celltrack.core.tools.input_tools import resolve_image_files
-from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_metadata
 
 
 PIXELS = {
@@ -150,8 +150,8 @@ def test_split_movie_reloads_in_batches(tmp_path, dtype):
         assert tracker.total_times == 4
         np.testing.assert_array_equal(tracker.hyperstack, image[:1])
         assert tracker.hyperstack.dtype == image.dtype
-        save_CT_info(tracker.CT_info, tracker.path_to_save)
-        tracker.load(load_ct_info=False)
+        save_metadata(tracker.metadata, tracker.path_to_save)
+        tracker.load(restore_metadata=False)
         tracker.set_batch(batch_number=1, plotting=False)
         assert tracker.batch_times_list_global == [2, 3]
         np.testing.assert_array_equal(tracker.hyperstack, image[2:])

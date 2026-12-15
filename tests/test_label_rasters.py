@@ -33,7 +33,7 @@ class TestLabelRasters(unittest.TestCase):
         self.raster[0, 0] = MAX_CELL_LABEL + 1
         self.raster[1, :, 1:4, 2:6] = 1
         self.raster[1, 1, 5:7, 6:9] = MAX_CELL_LABEL + 1
-        self.info = SimpleNamespace(slices=2, stack_dims=(8, 10))
+        self.metadata = SimpleNamespace(slices=2, stack_dims=(8, 10))
 
     def test_rasterization_and_reload_preserve_observations(self):
         cells = extract_jitcells_from_label_stack(self.raster)
@@ -47,7 +47,7 @@ class TestLabelRasters(unittest.TestCase):
                     np.testing.assert_array_equal(cell.masks[tid][zid][:, ::-1], expected)
 
         with tempfile.TemporaryDirectory() as directory:
-            save_cells_to_labels_stack(cells, self.info, range(2), path=directory, split_times=True)
+            save_cells_to_labels_stack(cells, self.metadata, range(2), path=directory, split_times=True)
             restored = read_split_times(directory, range(2), extension=".npy")
             np.testing.assert_array_equal(restored, self.raster)
             reloaded = extract_jitcells_from_label_stack(restored)
@@ -64,7 +64,7 @@ class TestLabelRasters(unittest.TestCase):
         cells = extract_jitcells_from_label_stack(self.raster)
         dest = np.full_like(self.raster, 5)
         with tempfile.TemporaryDirectory() as directory:
-            save_cells_to_labels_stack(cells, self.info, range(2), path=directory, split_times=True)
+            save_cells_to_labels_stack(cells, self.metadata, range(2), path=directory, split_times=True)
             files = sorted(Path(directory).glob("*.npy"))
             original = [file.read_bytes() for file in files]
             for label, error, message in ((MAX_CELL_LABEL + 1, OverflowError, CAPACITY_ERROR),
@@ -76,7 +76,7 @@ class TestLabelRasters(unittest.TestCase):
                     np.testing.assert_array_equal(dest, np.full_like(dest, 5))
                     with self.assertRaisesRegex(error, message):
                         save_cells_to_labels_stack(
-                            cells, self.info, range(2), path=directory, split_times=True
+                            cells, self.metadata, range(2), path=directory, split_times=True
                         )
                     self.assertEqual([file.read_bytes() for file in files], original)
 

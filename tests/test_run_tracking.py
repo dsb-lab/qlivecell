@@ -109,9 +109,9 @@ def test_run_preserves_segmentation_when_tracking_calibration_is_missing(tmp_pat
         tracking.assert_not_called()
 
     np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(2)], labels)
-    info = json.loads((results / "info.json").read_text())
-    assert info["times"] == 2 and info["source"]["files"] == [source.name]
-    assert info["calibration"]["voxel_size_um"] == [None, None, None]
-    assert info["args"]["seg_args"]["model"] is None
+    metadata = json.loads((results / "metadata.json").read_text())
+    assert metadata["times"] == 2 and metadata["source"]["files"] == [source.name]
+    assert metadata["calibration"]["voxel_size_um"] == [None, None, None]
+    assert metadata["args"]["seg_args"]["model"] is None
     assert "TRACKING FINISHED" not in capsys.readouterr().out
     assert source.read_bytes() == original_bytes

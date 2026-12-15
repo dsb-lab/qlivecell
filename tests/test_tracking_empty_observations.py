@@ -7,7 +7,7 @@ import tifffile
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
 from qlivecell.celltrack.core.dataclasses import MAX_CELL_LABEL
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import save_metadata
 from qlivecell.celltrack.core.tracking.tracking import (
     fill_tracking_args,
     greedy_tracking,
@@ -88,7 +88,7 @@ def test_tracking_and_reopening_saved_observations(tmp_path, method, local_label
     paths = [results / f"{index}.npy" for index in indices]
     for path, frame in zip(paths, segmented):
         np.save(path, frame)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
 
     with patch.object(celltrack, "substitute_labels", wraps=celltrack.substitute_labels) as substitute:
         tracker.track()
@@ -150,13 +150,13 @@ def test_tracking_label_capacity_after_empty_observation(tmp_path, method, exhau
     paths = [results / f"{t}.npy" for t in range(len(segmented))]
     for path, frame in zip(paths, segmented):
         np.save(path, frame)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
-    before = [path.read_bytes() for path in [*paths, results / "info.json"]]
+    save_metadata(tracker.metadata, tracker.path_to_save)
+    before = [path.read_bytes() for path in [*paths, results / "metadata.json"]]
 
     if exhausted:
         with pytest.raises(OverflowError, match=r"^Maximum cell label capacity exceeded\.$"):
             tracker.track()
-        assert [path.read_bytes() for path in [*paths, results / "info.json"]] == before
+        assert [path.read_bytes() for path in [*paths, results / "metadata.json"]] == before
     else:
         tracker.track()
         expected = segmented.copy()

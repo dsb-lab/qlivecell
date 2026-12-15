@@ -215,13 +215,13 @@ def test_axis_normalization_reaches_segmentation_tracking_and_batches(tmp_path, 
     np.testing.assert_array_equal(tracker.hyperstack, expected[:1])
     if "axes" in batch_args:
         with pytest.raises(ValueError, match="when constructing"):
-            tracker.load(load_ct_info=False, batch_args={"axes": "TZCYX"})
+            tracker.load(restore_metadata=False, batch_args={"axes": "TZCYX"})
     tracker.segment()
     np.testing.assert_array_equal(calls, expected)
     tracker.track()
     for t in range(4):
         np.testing.assert_array_equal(np.load(tmp_path / "results" / f"{t}.npy"), labels)
-    tracker.load(load_ct_info=False, batch_args={"batch_size": 3})
+    tracker.load(restore_metadata=False, batch_args={"batch_size": 3})
     tracker.set_batch(batch_number=1)
     assert tracker.batch_times_list_global == [2, 3]
     np.testing.assert_array_equal(tracker.hyperstack, expected[2:])

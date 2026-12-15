@@ -6,7 +6,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
-from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info, substitute_labels
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_metadata, substitute_labels
 
 
 SHAPE = (2, 8, 12)
@@ -34,7 +34,7 @@ def saved_movie(tmp_path):
     paths = [results / f"{index}.npy" for index in tracker.source_indices]
     for path, frame in zip(paths, rasters):
         np.save(path, frame)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     return tracker, paths, rasters
 
 

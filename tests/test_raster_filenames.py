@@ -8,7 +8,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info, substitute_labels
+from qlivecell.celltrack.core.tools.save_tools import save_metadata, substitute_labels
 
 
 @pytest.mark.parametrize("name_format,start,total", [
@@ -67,7 +67,7 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
         assert [sorted(table.tolist()) for table in changes] == expected_changes
         np.testing.assert_array_equal([np.load(path) for path in paths], tracked)
 
-        tracker.load(load_ct_info=False, batch_args={"batch_size": 3, "batch_overlap": 2})
+        tracker.load(restore_metadata=False, batch_args={"batch_size": 3, "batch_overlap": 2})
         next_times = list(range(1, total))
         for batch, times in ((1, next_times), (0, [0, 1, 2]), (1, next_times)):
             tracker.set_batch(batch_number=batch, plotting=False)
@@ -124,10 +124,10 @@ def test_complete_raster_operations_use_only_expected_source_indices(tmp_path, m
     for name in ("notes.txt", "preview.tif", "0001.npy", "experiment_t0003.npy", "20.npy"):
         (results / name).write_bytes(b"not a raster for this movie")
     (results / "cache.npy").mkdir()
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     saved = {file: file.read_bytes() for file in results.iterdir() if file.is_file()}
 
-    for action in (tracker.track, lambda: tracker.load(load_ct_info=False)):
+    for action in (tracker.track, lambda: tracker.load(restore_metadata=False)):
         if missing is None:
             action()
         else:
@@ -166,7 +166,7 @@ def test_reopening_raises_before_saving_when_the_last_raster_is_missing(
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results),
                            batch_args={"batch_size": batch_size, "batch_overlap": overlap})
-    save_CT_info(tracker.CT_info, str(results))
+    save_metadata(tracker.metadata, str(results))
     for t, frame in enumerate(frames[:-1]):
         np.save(results / f"{t}.npy", frame)
     saved = {path: path.read_bytes() for path in results.iterdir() if path.is_file()}
@@ -187,7 +187,7 @@ def test_single_frame_batches_open_and_reach_final_observation(tmp_path):
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results),
                            batch_args={"batch_size": 1, "batch_overlap": 0})
-    save_CT_info(tracker.CT_info, str(results))
+    save_metadata(tracker.metadata, str(results))
     for t, frame in enumerate(frames):
         np.save(results / f"{t}.npy", frame)
 
@@ -232,7 +232,7 @@ def test_invalid_batch_sizes_and_overlaps_are_rejected(tmp_path, size, overlap, 
     tifffile.imwrite(source, frames, photometric="minisblack", metadata={"axes": "TZYX"})
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results))
-    save_CT_info(tracker.CT_info, str(results))
+    save_metadata(tracker.metadata, str(results))
     for t, frame in enumerate(frames):
         np.save(results / f"{t}.npy", frame)
     saved = {path: path.read_bytes() for path in results.rglob("*") if path.is_file()}
@@ -264,7 +264,7 @@ def test_valid_batch_sizes_and_overlaps_keep_the_schedule(tmp_path, batch_args, 
     tracker = cellSegTrack(str(source), str(results), batch_args=batch_args)
     assert type(tracker._batch_args["batch_size"]) is int
     assert type(tracker._batch_args["batch_overlap"]) is int
-    save_CT_info(tracker.CT_info, str(results))
+    save_metadata(tracker.metadata, str(results))
     for t, frame in enumerate(frames):
         np.save(results / f"{t}.npy", frame)
 

@@ -233,7 +233,7 @@ def test_microsam_saves_and_reopens_native_masks_without_importing_the_backend(t
     assert infer.call_count == 2 and tracker._seg_args["model"] is options["model"]
     np.testing.assert_array_equal(tracker.hyperstack[0], images)
     np.testing.assert_array_equal(np.load(results / "0.npy"), [native, native])
-    saved = json.loads((results / "info.json").read_text())["args"]["seg_args"]
+    saved = json.loads((results / "metadata.json").read_text())["args"]["seg_args"]
     assert saved["method"] == "microsam2D" and saved["model"] is None
     assert source.read_bytes() == original
 

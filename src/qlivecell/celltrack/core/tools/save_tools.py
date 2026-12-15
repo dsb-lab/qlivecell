@@ -1,11 +1,15 @@
 import dataclasses
 import json
 import os
+import shutil
+import stat
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from numba import njit
 
-from ..dataclasses import LABEL_DTYPE, cellSegTrack_info
+from ..dataclasses import LABEL_DTYPE, cellSegTrack_metadata
 from .cell_tools import create_cell, outline_from_mask_nb
 from .ct_tools import (_apply_label_changes, _as_label_changes, _as_label_raster,
                        _check_label_changes, _check_label_destination, _check_label_raster,
@@ -14,8 +18,12 @@ from .experiment_calibration import normalize_manual_calibration
 from .input_tools import (_check_directory_frame, _check_dtype_args, _rescale_bounds,
                           _write_dtype_frame, resolve_image_files, _read_tiff_pixels,
                           validate_tiff_sequence)
-from .tools import correct_path
+from .tools import copytree, correct_path
 from skimage.exposure import rescale_intensity
+
+
+METADATA_FILENAME = "metadata.json"
+LEGACY_METADATA_FILENAME = "info.json"
 
 
 class EnhancedJSONEncoder(json.JSONEncoder):
@@ -57,16 +65,16 @@ class CellJSONDecoder(json.JSONDecoder):
             return d
 
 
-def save_cells_to_json(cells, CT_info, path=None):
+def save_cells_to_json(cells, metadata, path=None):
     """save cell objects obtained with celltrack.py
 
     Saves cells as `path`/cells.json
-    Saves cell tracking info as `path`/info.json
+    Saves cell tracking metadata as `path/metadata.json`.
 
     Parameters
     ----------
     cells : list of Cell objects
-    CT_info : CT_info object
+    metadata : cellSegTrack_metadata
 
     path : str
         path to save directory
@@ -74,13 +82,12 @@ def save_cells_to_json(cells, CT_info, path=None):
 
     pthsave = correct_path(path)
 
+    _resolve_metadata_path(pthsave)
     file_to_store = pthsave + "cells.json"
     with open(file_to_store, "w", encoding="utf-8") as f:
         json.dump(cells, f, cls=EnhancedJSONEncoder)
 
-    file_to_store = pthsave + "info.json"
-    with open(file_to_store, "w", encoding="utf-8") as f:
-        json.dump(CT_info, f, cls=EnhancedJSONEncoder)
+    save_metadata(metadata, pthsave)
 
 
 def save_labels_stack(
@@ -116,30 +123,32 @@ def save_labels_stack(
 
 def save_cells_to_labels_stack(
     cells,
-    CT_info,
+    metadata,
     source_indices,
     path=None,
     filename=None,
     split_times=False,
-    save_info=False,
+    write_metadata=False,
 ):
     """save cell objects obtained with celltrack.py
 
     Split rasters are named by source index in raster order.
-    The optional cell tracking information is written as `path/info.json`.
+    The optional cell tracking metadata is written as `path/metadata.json`.
 
     Parameters
     ----------
     cells : list of Cell objects
-    CT_info : CT_info object
+    metadata : cellSegTrack_metadata
 
     path : str
         path to save directory
     """
     pthsave = correct_path(path)
+    if write_metadata:
+        _resolve_metadata_path(pthsave)
 
     labels_stack = np.zeros(
-        (len(source_indices), CT_info.slices, CT_info.stack_dims[0], CT_info.stack_dims[1]),
+        (len(source_indices), metadata.slices, metadata.stack_dims[0], metadata.stack_dims[1]),
         dtype=LABEL_DTYPE,
     )
     labels_stack = compute_labels_stack(labels_stack, cells)
@@ -151,41 +160,82 @@ def save_cells_to_labels_stack(
         split_times=split_times,
     )
 
-    if save_info:
-        file_to_store = pthsave + "info.json"
-        with open(file_to_store, "w", encoding="utf-8") as f:
-            json.dump(CT_info, f, cls=EnhancedJSONEncoder)
+    if write_metadata:
+        save_metadata(metadata, pthsave)
 
 
-def save_CT_info(CT_info, path):
-    pthsave = correct_path(path)
-    file_to_store = pthsave + "info.json"
-    with open(file_to_store, "w", encoding="utf-8") as f:
-        json.dump(CT_info, f, cls=EnhancedJSONEncoder)
+def _resolve_metadata_path(path):
+    canonical = os.path.join(path, METADATA_FILENAME)
+    legacy = os.path.join(path, LEGACY_METADATA_FILENAME)
+    if os.path.lexists(canonical) and os.path.lexists(legacy):
+        raise ValueError(f"{path}: both {METADATA_FILENAME} and {LEGACY_METADATA_FILENAME} exist. "
+                         "Resolve the saved metadata conflict before continuing.")
+    for filename in (canonical, legacy):
+        if os.path.lexists(filename):
+            if not os.path.isfile(filename):
+                raise ValueError(f"{filename}: expected a saved metadata file.")
+            return filename
+    return None
 
 
-def load_CT_info(path):
-    pthsave = correct_path(path)
-    file_to_store = pthsave + "info.json"
-    with open(file_to_store, "r", encoding="utf-8") as f:
+@contextmanager
+def _metadata_output(path, active):
+    canonical = os.path.join(path, METADATA_FILENAME)
+    with TemporaryDirectory(dir=path, prefix=".metadata-") as staging:
+        filename = os.path.join(staging, METADATA_FILENAME)
+        yield filename
+        if active is not None:
+            os.chmod(filename, stat.S_IMODE(os.stat(active).st_mode))
+        os.replace(filename, active or canonical)
+        if active is not None and active != canonical:
+            try:
+                os.replace(active, canonical)
+            except OSError as exc:
+                raise OSError(f"{active}: saved metadata successfully, but migration to "
+                              f"{METADATA_FILENAME} remains incomplete: {exc}") from exc
+
+
+def save_metadata(metadata, path):
+    with _metadata_output(path, _resolve_metadata_path(path)) as filename:
+        with open(filename, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, cls=EnhancedJSONEncoder)
+
+
+def backup_results(path, destination):
+    source = _resolve_metadata_path(path)
+    active = _resolve_metadata_path(destination)
+    copytree(path, destination, copy_dirs=False,
+             ignore=shutil.ignore_patterns(METADATA_FILENAME, LEGACY_METADATA_FILENAME))
+    if source is not None:
+        with _metadata_output(destination, active) as filename:
+            shutil.copy2(source, filename)
+
+
+def load_metadata(path, *, missing_ok=False):
+    metadata_path = _resolve_metadata_path(path)
+    if metadata_path is None:
+        if missing_ok:
+            return None
+        metadata_path = os.path.join(path, METADATA_FILENAME)
+    with open(metadata_path, "r", encoding="utf-8") as f:
         try:
-            info = json.load(f)
+            metadata = json.load(f)
         except ValueError as exc:
-            raise ValueError(f"{file_to_store}: invalid JSON.") from exc
+            raise ValueError(f"{metadata_path}: invalid JSON.") from exc
 
-    if not isinstance(info, dict):
-        raise ValueError(f"{file_to_store}: expected a results metadata object.")
-    if {"voxel_size", "xyresolution", "zresolution", "time_step"} & info.keys():
-        raise ValueError(f"{file_to_store}: obsolete calibration fields are unsupported.")
-    calibration = info.get("calibration")
-    manual = info.get("manual_calibration")
+    if not isinstance(metadata, dict):
+        raise ValueError(f"{metadata_path}: expected a results metadata object.")
+    if {"voxel_size", "xyresolution", "zresolution", "time_step"} & metadata.keys():
+        raise ValueError(f"{metadata_path}: obsolete calibration fields are unsupported.")
+    calibration = metadata.get("calibration")
+    manual = metadata.get("manual_calibration")
     if not isinstance(calibration, dict) or set(calibration) != {
         "voxel_size_um", "time_interval_s", "elapsed_times_s",
     } or not isinstance(manual, dict):
-        raise ValueError(f"{file_to_store}: expected calibration and manual_calibration records.")
+        raise ValueError(f"{metadata_path}: expected calibration and manual_calibration records.")
 
     try:
-        times = info["times"]
+        times = metadata["times"]
         if type(times) is not int or times < 1:
             raise ValueError("times must be a positive integer.")
         voxel_size = calibration["voxel_size_um"]
@@ -194,17 +244,17 @@ def load_CT_info(path):
         if (voxel_size[1] is None) != (voxel_size[2] is None):
             raise ValueError("Effective voxel_size_um must have both lateral dimensions or neither.")
         normalize_manual_calibration(calibration, times, saved=True)
-        info["manual_calibration"] = normalize_manual_calibration(manual, times, saved=True)
-        return cellSegTrack_info(**info)
+        metadata["manual_calibration"] = normalize_manual_calibration(manual, times, saved=True)
+        return cellSegTrack_metadata(**metadata)
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"{file_to_store}: invalid saved metadata. {exc}") from exc
+        raise ValueError(f"{metadata_path}: invalid saved metadata. {exc}") from exc
 
 
 def load_cells_from_json(path=None):
     """load cell objects obtained with celltrack.py
 
     load cells from `path`/cells.json
-    load cell tracking info from `path`/info.json
+    Load cell tracking metadata from the results directory.
 
     Parameters
     ----------
@@ -214,12 +264,12 @@ def load_cells_from_json(path=None):
 
     pthsave = correct_path(path)
 
-    cellinfo_dict = load_CT_info(pthsave)
+    metadata = load_metadata(pthsave)
     file_to_store = pthsave + "cells.json"
     with open(file_to_store, "r", encoding="utf-8") as f:
         cell_dict = json.load(f, cls=CellJSONDecoder)
 
-    return cell_dict, cellinfo_dict
+    return cell_dict, metadata
 
 
 from numba.typed import List
@@ -227,7 +277,7 @@ from tifffile import imwrite
 from .tiff_calibration import _ome_spatial_metadata
 
 
-def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
+def save_4Dstack_labels(path, filename, cells, metadata, imagejformat="TZYX"):
     """Export supplied jitCells on the experiment's native TZYX grid.
 
     Cell times must be global observation positions. Blank positions remain
@@ -242,25 +292,25 @@ def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
     if os.path.lexists(destination):
         raise FileExistsError(destination)
 
-    shape = (CT_info.times, CT_info.slices, *CT_info.stack_dims)
+    shape = (metadata.times, metadata.slices, *metadata.stack_dims)
     if len(shape) != 4 or any(
         not isinstance(size, (int, np.integer)) or isinstance(size, (bool, np.bool_)) or size <= 0
         for size in shape
     ):
         raise ValueError("Label export requires positive integer TZYX dimensions.")
-    calibration = normalize_manual_calibration(CT_info.calibration, shape[0], saved=True)
-    metadata = {"axes": "TZYX"}
-    metadata.update(_ome_spatial_metadata(calibration.get("voxel_size_um", (None, None, None))))
+    calibration = normalize_manual_calibration(metadata.calibration, shape[0], saved=True)
+    ome_metadata = {"axes": "TZYX"}
+    ome_metadata.update(_ome_spatial_metadata(calibration.get("voxel_size_um", (None, None, None))))
     interval = calibration.get("time_interval_s")
     elapsed = calibration.get("elapsed_times_s")
     if interval is not None:
-        metadata.update(TimeIncrement=interval, TimeIncrementUnit="s")
+        ome_metadata.update(TimeIncrement=interval, TimeIncrementUnit="s")
     elif elapsed is not None:
         # Attach the observation time to Z=0, C=0 only.
         planes = [{}] * (shape[0] * shape[1])
         for t, time in enumerate(elapsed):
             planes[t * shape[1]] = {"DeltaT": time, "DeltaTUnit": "s"}
-        metadata["Plane"] = planes
+        ome_metadata["Plane"] = planes
 
     labels_stack = np.zeros(shape, dtype=LABEL_DTYPE)
     if len(cells):
@@ -268,7 +318,7 @@ def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
 
     with open(destination, "xb") as output:
         imwrite(output, labels_stack, ome=True, photometric="minisblack",
-                planarconfig="contig", extrasamples=(), metadata=metadata)
+                planarconfig="contig", extrasamples=(), metadata=ome_metadata)
 
 
 def _read_label_raster(path, expected_shape, mmap_mode=None):

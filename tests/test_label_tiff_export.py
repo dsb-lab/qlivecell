@@ -29,10 +29,10 @@ def test_export_preserves_native_labels_and_timing(tmp_path, times, slices, voxe
         expected[t, :, 6, 8] = 8
         expected[t, -1, 5:7, 1:3] = 65535
     cells = extract_jitcells_from_label_stack(expected)
-    info = SimpleNamespace(times=times, slices=slices, stack_dims=(8, 11),
+    metadata = SimpleNamespace(times=times, slices=slices, stack_dims=(8, 11),
                            calibration={"voxel_size_um": voxel, "time_interval_s": interval,
                                         "elapsed_times_s": elapsed})
-    save_4Dstack_labels(tmp_path, "labels", cells, info)
+    save_4Dstack_labels(tmp_path, "labels", cells, metadata)
     output = tmp_path / "labels.ome.tif"
     assert list(tmp_path.iterdir()) == [output]
     with tifffile.TiffFile(output) as tif:
@@ -82,7 +82,7 @@ def test_export_uses_tracker_effective_calibration_and_global_positions(tmp_path
     expected[4, :, 1:4, 3:6] = 8
     cells = extract_jitcells_from_label_stack(expected)
 
-    save_4Dstack_labels(tmp_path, "labels", cells, tracker.CT_info)
+    save_4Dstack_labels(tmp_path, "labels", cells, tracker.metadata)
     exported, calibration = tif_reader_5D(tmp_path / "labels.ome.tif")
     np.testing.assert_array_equal(exported[:, :, 0], expected)
     assert calibration["voxel_size"] == [1.5, .30, .20]
@@ -93,14 +93,14 @@ def test_export_uses_tracker_effective_calibration_and_global_positions(tmp_path
 
 @pytest.mark.parametrize("forced_big", [False, True])
 def test_export_all_background_and_bigtiff(tmp_path, forced_big):
-    info = SimpleNamespace(times=3, slices=2, stack_dims=(4, 1), calibration={})
+    metadata = SimpleNamespace(times=3, slices=2, stack_dims=(4, 1), calibration={})
     imwrite = tifffile.imwrite
     if forced_big:
         with patch.object(save_tools, "imwrite", side_effect=lambda *args, **kwargs: imwrite(
                 *args, bigtiff=True, **kwargs)):
-            save_4Dstack_labels(tmp_path, "empty", [], info)
+            save_4Dstack_labels(tmp_path, "empty", [], metadata)
     else:
-        save_4Dstack_labels(tmp_path, "empty", [], info)
+        save_4Dstack_labels(tmp_path, "empty", [], metadata)
     output = tmp_path / "empty.ome.tif"
     with tifffile.TiffFile(output) as tif:
         assert tif.is_bigtiff == forced_big
@@ -146,16 +146,16 @@ def test_export_rejects_bad_geometry_or_calibration_before_writing(tmp_path, cha
     expected = np.zeros((2, 2, 4, 7), dtype=np.uint16)
     expected[0, 0, 1, 2] = 2
     cells = extract_jitcells_from_label_stack(expected)
-    info = SimpleNamespace(times=2, slices=2, stack_dims=(4, 7), calibration={})
+    metadata = SimpleNamespace(times=2, slices=2, stack_dims=(4, 7), calibration={})
     axes = "TYXZ" if change == "axes" else "TZYX"
     if change == "shape":
-        info.stack_dims = (0, 7)
+        metadata.stack_dims = (0, 7)
     elif change == "interval":
-        info.calibration["time_interval_s"] = float("nan")
+        metadata.calibration["time_interval_s"] = float("nan")
     elif change == "elapsed":
-        info.calibration["elapsed_times_s"] = [0]
+        metadata.calibration["elapsed_times_s"] = [0]
     elif change == "voxel":
-        info.calibration["voxel_size_um"] = [None, .20, -1]
+        metadata.calibration["voxel_size_um"] = [None, .20, -1]
     elif change == "t":
         cells[0].times[0] = -1
     elif change == "z":
@@ -167,14 +167,14 @@ def test_export_rejects_bad_geometry_or_calibration_before_writing(tmp_path, cha
     existing = tmp_path / "unrelated.tif"
     existing.write_bytes(b"preserve these bytes")
     with pytest.raises(ValueError, match=message):
-        save_4Dstack_labels(tmp_path, "labels", cells, info, imagejformat=axes)
+        save_4Dstack_labels(tmp_path, "labels", cells, metadata, imagejformat=axes)
     assert list(tmp_path.iterdir()) == [existing]
     assert existing.read_bytes() == b"preserve these bytes"
 
 
 def test_export_exclusive_creation_protects_late_destination(tmp_path):
     filename = tmp_path / "labels.ome.tif"
-    info = SimpleNamespace(times=1, slices=1, stack_dims=(4, 7), calibration={})
+    metadata = SimpleNamespace(times=1, slices=1, stack_dims=(4, 7), calibration={})
     raster = np.ones((1, 1, 4, 7), np.uint16)
     cells = extract_jitcells_from_label_stack(raster)
     compute = save_tools.compute_labels_stack
@@ -185,5 +185,5 @@ def test_export_exclusive_creation_protects_late_destination(tmp_path):
 
     with patch.object(save_tools, "compute_labels_stack", side_effect=add_destination):
         with pytest.raises(FileExistsError):
-            save_4Dstack_labels(tmp_path, "labels", cells, info)
+            save_4Dstack_labels(tmp_path, "labels", cells, metadata)
     assert filename.read_bytes() == b"created after preflight"

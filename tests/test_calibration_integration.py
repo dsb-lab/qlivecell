@@ -13,7 +13,7 @@ import tifffile
 from qlivecell import cellSegTrack, separate_times_hyperstack, tif_reader_5D
 from qlivecell.celltrack.core.plot import PA, napari_tools
 from qlivecell.celltrack.core.tools import input_tools
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import save_metadata
 from qlivecell.celltrack.core.tracking import tracking
 from qlivecell.celltrack.core.training.trainining import generate_set
 
@@ -131,21 +131,21 @@ def test_saved_calibration_is_guarded_before_any_results_access(tmp_path, legacy
     tifffile.imwrite(source, np.ones((3, 6, 8), dtype=np.uint16), photometric="minisblack", metadata={"axes": "TYX"})
     results = tmp_path / "results"
     obj = cellSegTrack(source, str(results), calibration={"time_interval_s": 30})
-    save_CT_info(obj.CT_info, obj.path_to_save)
-    info = results / "info.json"
-    payload = json.loads(info.read_bytes())
+    save_metadata(obj.metadata, obj.path_to_save)
+    metadata_path = results / "metadata.json"
+    payload = json.loads(metadata_path.read_bytes())
     assert payload["calibration"] == obj.calibration
     assert "voxel_size" not in payload and "time_step" not in payload
     if legacy:
         del payload["calibration"]
         payload.update(voxel_size=[1, 1, 1], time_step=1)
-        info.write_text(json.dumps(payload))
-    before = info.read_bytes()
+        metadata_path.write_text(json.dumps(payload))
+    before = metadata_path.read_bytes()
     with patch.object(np, "load", side_effect=AssertionError("read raster")), \
             patch.object(np, "save", side_effect=AssertionError("wrote raster")):
         with pytest.raises(ValueError, match="obsolete calibration" if legacy else "timing .*differs"):
             cellSegTrack(source, str(results), calibration={"time_interval_s": 60})
-    assert info.read_bytes() == before
+    assert metadata_path.read_bytes() == before
 
 
 @pytest.mark.parametrize("slices, voxel_size", [

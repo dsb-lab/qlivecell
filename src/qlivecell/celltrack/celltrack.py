@@ -24,7 +24,7 @@ from .core.analysis.quantification import (correct_drift, extract_fluoro,
                                            plot_channel_quantification_hist,
                                            quantify_channels)
 from .core.dataclasses import (LABEL_DTYPE, MAX_CELL_LABEL, _require_label_capacity,
-                               backup_CellTrack, cellSegTrack_info,
+                               backup_CellTrack, cellSegTrack_metadata,
                                construct_Cell_from_jitCell,
                                construct_jitCell_from_Cell, jitCell)
 from .core.multiprocessing import (multiprocess_add_tasks, multiprocess_end,
@@ -94,13 +94,14 @@ from .core.tools.input_tools import (_read_segmentation_file, _rescale_bounds, _
                                      inspect_tiff_source, resolve_image_files,
                                      separate_times_hyperstack, tif_reader_5D,
                                      validate_tiff_sequence)
-from .core.tools.save_tools import (_check_label_raster_shapes, load_CT_info, read_split_times,
+from .core.tools.save_tools import (METADATA_FILENAME, _check_label_raster_shapes,
+                                    _resolve_metadata_path, backup_results, load_metadata, read_split_times,
                                     save_4Dstack_labels,read_split_vectors,
-                                    save_cells_to_labels_stack, save_CT_info, save_labels_stack,
+                                    save_cells_to_labels_stack, save_metadata, save_labels_stack,
                                     substitute_labels)
 from .core.tools.stack_tools import construct_RGB
 from .core.tools.tools import (check_and_fill_error_correction_args, check_channel_indices,
-                               check_or_create_dir, copytree, correct_path,
+                               check_or_create_dir, correct_path,
                                get_default_args, mask_from_outline,
                                printclear, printfancy, progressbar, fill_channels,
                                compute_distance_xyz_jit, compute_dists_jit,
@@ -278,15 +279,14 @@ class cellSegTrack(object):
         self.batch = self.image_files is not None or self.total_times > self._batch_args["batch_size"]
 
         manual = normalize_manual_calibration(calibration, self.total_times)
-        saved_info = None
-        if os.path.isfile(self.path_to_save + "info.json"):
-            saved_info = load_CT_info(self.path_to_save)
+        saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
+        if saved_metadata is not None:
             if analysis_channel is None:
-                if not isinstance(saved_info.source, dict):
-                    raise ValueError("Saved results have no source association in info.json.")
-                analysis_channel = saved_info.source.get("analysis_channel")
+                if not isinstance(saved_metadata.source, dict):
+                    raise ValueError("Saved results have no source association in saved metadata.")
+                analysis_channel = saved_metadata.source.get("analysis_channel")
                 if analysis_channel is None:
-                    raise ValueError("Source association mismatch for analysis_channel in info.json.")
+                    raise ValueError("Source association mismatch for analysis_channel in saved metadata.")
 
         channel_count = shape[2]
         if analysis_channel is None:
@@ -302,25 +302,25 @@ class cellSegTrack(object):
         if input_channels is not None:
             self._seg_args["input_channels"] = check_channel_indices(input_channels, channel_count, "input_channels")
 
-        if saved_info is not None:
-            self._check_saved_source(saved_info)
+        if saved_metadata is not None:
+            self._check_saved_source(saved_metadata)
             # Re-entering the saved single timestamp adds no interval constraint.
-            if (self.total_times == 1 and saved_info.calibration["time_interval_s"] is not None
+            if (self.total_times == 1 and saved_metadata.calibration["time_interval_s"] is not None
                     and manual.get("elapsed_times_s") == [0.]
-                    and saved_info.manual_calibration.get("elapsed_times_s") == [0.]):
+                    and saved_metadata.manual_calibration.get("elapsed_times_s") == [0.]):
                 manual.pop("elapsed_times_s")
-            check_calibration_matches(manual, saved_info.calibration, partial=True)
-            manual = saved_info.manual_calibration
+            check_calibration_matches(manual, saved_metadata.calibration, partial=True)
+            manual = saved_metadata.manual_calibration
         self._manual_calibration = manual
         self.calibration = resolve_experiment_calibration(
             paths, source_calibrations, manual, manifest_elapsed=manifest_elapsed,
         )
-        if saved_info is not None:
+        if saved_metadata is not None:
             try:
-                check_calibration_matches(self.calibration, saved_info.calibration)
+                check_calibration_matches(self.calibration, saved_metadata.calibration)
             except ValueError as exc:
                 raise ValueError(f"{self.path_to_data}: {exc}") from exc
-            self.calibration = saved_info.calibration
+            self.calibration = saved_metadata.calibration
 
         self._preprocessing_args = check_preprocessing_args(
             preprocessing_args, voxel_size=self.calibration["voxel_size_um"],
@@ -381,13 +381,13 @@ class cellSegTrack(object):
         # this is not reset after training
         self.nactions = 0
 
-        self.CT_info = self.init_CT_info()
+        self.metadata = self.init_metadata()
 
         # create list to store lists of [t,z] actions performed
         # This list is reseted after training
         self._tz_actions = []
 
-    def init_CT_info(self):
+    def init_metadata(self):
         segargs = self._seg_args.copy()
         segargs["model"] = None
         segargs = deepcopy(segargs)
@@ -402,7 +402,7 @@ class cellSegTrack(object):
             [list(mitocell) for mitocell in mitoev] for mitoev in self.mitotic_events
         ]
         apo_evs = [list(apoev) for apoev in self.apoptotic_events]
-        CT_info = cellSegTrack_info(
+        metadata = cellSegTrack_metadata(
             deepcopy(self.calibration),
             deepcopy(self._manual_calibration),
             self.total_times,
@@ -415,22 +415,22 @@ class cellSegTrack(object):
             args,
             self._source,
         )
-        return CT_info
+        return metadata
 
-    def store_CT_info(self):
-        seg_args = self.CT_info.args.setdefault("seg_args", {})
+    def store_metadata(self):
+        seg_args = self.metadata.args.setdefault("seg_args", {})
         seg_args["compute_center_method"] = self._seg_args["compute_center_method"]
-        self.CT_info.times = self.total_times
-        self.CT_info.slices = self.slices
-        self.CT_info.stack_dims = self.stack_dims
+        self.metadata.times = self.total_times
+        self.metadata.slices = self.slices
+        self.metadata.stack_dims = self.stack_dims
         mito_evs = [
             [list(mitocell) for mitocell in mitoev] for mitoev in self.mitotic_events
         ]
         apo_evs = [list(apoev) for apoev in self.apoptotic_events]
-        self.CT_info.apo_cells = apo_evs
-        self.CT_info.mito_cells = mito_evs
-        self.CT_info.blocked_cells = list(self.blocked_cells)
-        self.CT_info.nactions = self.nactions
+        self.metadata.apo_cells = apo_evs
+        self.metadata.mito_cells = mito_evs
+        self.metadata.blocked_cells = list(self.blocked_cells)
+        self.metadata.nactions = self.nactions
 
     def init_batch(self):
         self.batch_size = self._batch_args["batch_size"]
@@ -677,10 +677,10 @@ class cellSegTrack(object):
             print("###############           TRACKING FINISHED           ################")
             printfancy()
 
-        self.CT_info = self.init_CT_info()
-        self.load(load_ct_info=False)
+        self.metadata = self.init_metadata()
+        self.load(restore_metadata=False)
 
-    def load(self, load_ct_info=True, batch_args=None):
+    def load(self, restore_metadata=True, batch_args=None):
         if batch_args is not None:
             for key in ("name_format", "axes", "dtype", "intensity_range"):
                 if key in batch_args and not np.array_equal(batch_args[key], self._batch_args[key]):
@@ -689,41 +689,41 @@ class cellSegTrack(object):
         print("###############        LOADING AND INITIALIZING       ################")
         printfancy()
 
-        saved_info = load_CT_info(self.path_to_save)
-        self._check_saved_calibration(saved_info)
+        saved_metadata = load_metadata(self.path_to_save)
+        self._check_saved_calibration(saved_metadata)
 
-        if load_ct_info:
+        if restore_metadata:
             if not self._center_method_explicit:
-                saved_seg_args = saved_info.args.get("seg_args", {})
+                saved_seg_args = saved_metadata.args.get("seg_args", {})
                 center_args = {"method": None}
                 if "compute_center_method" in saved_seg_args:
                     center_args["compute_center_method"] = saved_seg_args["compute_center_method"]
                 resolved, _ = fill_segmentation_args(center_args)
                 self._seg_args["compute_center_method"] = resolved["compute_center_method"]
-            self.CT_info = saved_info
-            if len(self.CT_info.mito_cells) == 0:
+            self.metadata = saved_metadata
+            if len(self.metadata.mito_cells) == 0:
                 mito_evs = List([List([List([0, 0]), List([0, 0]), List([0, 0])])])
                 _ = mito_evs.pop(0)
             else:
                 mito_evs = List(
                     [
                         List([List(mitocell) for mitocell in mitoev])
-                        for mitoev in self.CT_info.mito_cells
+                        for mitoev in self.metadata.mito_cells
                     ]
                 )
-            if len(self.CT_info.apo_cells) == 0:
+            if len(self.metadata.apo_cells) == 0:
                 apo_evs = List([List([0, 0])])
                 apo_evs.pop(0)
             else:
-                apo_evs = List([List(apoev) for apoev in self.CT_info.apo_cells])
+                apo_evs = List([List(apoev) for apoev in self.metadata.apo_cells])
 
             self.apoptotic_events = apo_evs
             self.mitotic_events = mito_evs
-            if len(self.CT_info.blocked_cells) == 0:
+            if len(self.metadata.blocked_cells) == 0:
                 self.blocked_cells = List([0])
                 _ = self.blocked_cells.pop(0)
             else:
-                self.blocked_cells = List(self.CT_info.blocked_cells)
+                self.blocked_cells = List(self.metadata.blocked_cells)
 
         if batch_args is None:
             batch_args = self._batch_args
@@ -747,32 +747,33 @@ class cellSegTrack(object):
         print("###############   LABELS UPDATED & CELLS INITIALISED  ################")
 
 
-    def _check_saved_source(self, saved_info):
-        if not isinstance(saved_info.source, dict):
-            raise ValueError("Saved results have no source association in info.json.")
-        if (saved_info.times != self.total_times or saved_info.slices != self.slices
-                or tuple(saved_info.stack_dims) != self.stack_dims):
+    def _check_saved_source(self, saved_metadata):
+        if not isinstance(saved_metadata.source, dict):
+            raise ValueError("Saved results have no source association in saved metadata.")
+        if (saved_metadata.times != self.total_times or saved_metadata.slices != self.slices
+                or tuple(saved_metadata.stack_dims) != self.stack_dims):
             raise ValueError("Source image dimensions do not match the saved results.")
         for key, value in self._source.items():
-            if key not in saved_info.source or saved_info.source[key] != value:
-                raise ValueError(f"Source association mismatch for {key} in info.json.")
+            if key not in saved_metadata.source or saved_metadata.source[key] != value:
+                raise ValueError(f"Source association mismatch for {key} in saved metadata.")
 
 
-    def _check_saved_calibration(self, saved_info):
-        self._check_saved_source(saved_info)
-        if saved_info.calibration != self.calibration:
-            raise ValueError("Saved calibration in info.json changed after initialization. "
+    def _check_saved_calibration(self, saved_metadata):
+        self._check_saved_source(saved_metadata)
+        if saved_metadata.calibration != self.calibration:
+            raise ValueError("Saved calibration in saved metadata changed after initialization. "
                              "Reopen the experiment before accessing results.")
-        if saved_info.manual_calibration != self._manual_calibration:
-            raise ValueError("Saved manual_calibration in info.json changed after initialization. "
+        if saved_metadata.manual_calibration != self._manual_calibration:
+            raise ValueError("Saved manual_calibration in saved metadata changed after initialization. "
                              "Reopen the experiment before accessing results.")
 
     def segment(self):
         if self._seg_args["method"] is None:
             raise Exception("no segmentation method provided")
 
-        if os.path.isfile(self.path_to_save + "info.json"):
-            self._check_saved_calibration(load_CT_info(self.path_to_save))
+        saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
+        if saved_metadata is not None:
+            self._check_saved_calibration(saved_metadata)
 
         input_channels = self._seg_args["input_channels"]
         if input_channels is None:
@@ -895,12 +896,12 @@ class cellSegTrack(object):
             source_index = self.source_indices[t]
             save_cells_to_labels_stack(
                 self.jitcells,
-                self.CT_info,
+                self.metadata,
                 [source_index],
                 path=self.path_to_save,
                 filename=source_index,
                 split_times=False,
-                save_info=False,
+                write_metadata=False,
             )
 
             # Initialize cells with this
@@ -910,7 +911,7 @@ class cellSegTrack(object):
         if not self.segment3D:
             printclear(n=1)
         
-        save_CT_info(self.CT_info, self.path_to_save)
+        save_metadata(self.metadata, self.path_to_save)
         print("###############      ALL SEGMENTATIONS COMPLEATED     ################")
         printfancy("")
 
@@ -1016,6 +1017,7 @@ class cellSegTrack(object):
         except TypeError as exc:
             raise TypeError("Pass a NumPy array, a segmentation file or an ordered iterable of arrays or files.") from exc
 
+        _resolve_metadata_path(self.path_to_save)
         with os.scandir(self.path_to_save) as entries:
             for entry in entries:
                 if entry.name != "backup" or not entry.is_dir(follow_symlinks=False) or os.listdir(entry.path):
@@ -1091,17 +1093,19 @@ class cellSegTrack(object):
             if next(observations, end) is not end:
                 raise ValueError("More segmentation observations than source observations.")
 
-            info = self.init_CT_info()
-            info.args["seg_args"].update(method=None, input_channels=None)
-            info.args["conc3D_args"] = {}
-            info.args["segment3D"] = None
-            save_CT_info(info, staging)
+            metadata = self.init_metadata()
+            metadata.args["seg_args"].update(method=None, input_channels=None)
+            metadata.args["conc3D_args"] = {}
+            metadata.args["segment3D"] = None
+            save_metadata(metadata, staging)
 
             # Reserve names exclusively and publish metadata after all rasters.
             filenames = [f"{index}.npy" for index in self.source_indices]
+            if _resolve_metadata_path(self.path_to_save) is not None:
+                raise FileExistsError("Import requires a fresh results directory.")
             published = []
             try:
-                for name in [*filenames, "info.json"]:
+                for name in [*filenames, METADATA_FILENAME]:
                     destination = os.path.join(self.path_to_save, name)
                     with open(destination, "xb"):
                         published.append(destination)
@@ -1111,12 +1115,13 @@ class cellSegTrack(object):
                     os.unlink(destination)
                 raise
 
-        self.CT_info = info
+        self.metadata = metadata
         return mapping
 
     def track(self):
-        if os.path.isfile(self.path_to_save + "info.json"):
-            self._check_saved_calibration(load_CT_info(self.path_to_save))
+        saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
+        if saved_metadata is not None:
+            self._check_saved_calibration(saved_metadata)
         self._track_sequence(*self._resolve_tracking_distances())
 
     def _resolve_tracking_distances(self):
@@ -1394,12 +1399,14 @@ class cellSegTrack(object):
 
     def update_labels(self, backup=True):
         if backup:
-            copytree(self.path_to_save, self.path_to_backup, copy_dirs=False)
+            backup_results(self.path_to_save, self.path_to_backup)
+        else:
+            _resolve_metadata_path(self.path_to_save)
 
         self.update_label_pre()
 
-        self.store_CT_info()
-        save_CT_info(self.CT_info, self.path_to_save)
+        self.store_metadata()
+        save_metadata(self.metadata, self.path_to_save)
 
         if hasattr(self, "PACP"):
             self.PACP.reinit(self)
@@ -1492,12 +1499,12 @@ class cellSegTrack(object):
         if self.save_cells:
             save_cells_to_labels_stack(
                 self.jitcells,
-                self.CT_info,
+                self.metadata,
                 [self.source_indices[t] for t in self.batch_times_list_global],
                 path=self.path_to_save,
                 filename=None,
                 split_times=True,
-                save_info=False,
+                write_metadata=False,
             )
 
         self.jitcells_selected = self.jitcells

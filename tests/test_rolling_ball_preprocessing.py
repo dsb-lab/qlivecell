@@ -16,7 +16,7 @@ from qlivecell.celltrack.core.segmentation.preprocessing import (
     check_preprocessing_args, preprocess_image, preprocess_planes,
 )
 from qlivecell.celltrack.core.segmentation.rolling_ball import _rolling_ball_kernel
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import save_metadata
 from test_cell_discontinuities import check_caches
 
 
@@ -116,7 +116,7 @@ def test_centre_only_support_rejected_before_model_and_saved_results(tmp_path):
     tracker.segment()
     predict.reset_mock()
     before = {path.relative_to(results): path.read_bytes() for path in results.rglob("*") if path.is_file()}
-    assert (results / "0.npy").is_file() and (results / "info.json").is_file()
+    assert (results / "0.npy").is_file() and (results / "metadata.json").is_file()
     new_results = tmp_path / "new-results"
     for folder in (results, new_results):
         with pytest.raises(ValueError, match="does not include neighbouring spatial samples"):
@@ -277,8 +277,8 @@ def test_rolling_ball_adapter_preserves_native_tracks(tmp_path, method, scope):
         np.testing.assert_array_equal(call.args[0], native[t:t + 2, :, 1])
     tracker.load()
     tracker.apoptotic_events.append(List([int(tracker.jitcells[0].label), 0]))
-    tracker.store_CT_info()
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    tracker.store_metadata()
+    save_metadata(tracker.metadata, tracker.path_to_save)
     tracked = [np.load(results / f"{t}.npy") for t in range(2)]
     np.testing.assert_array_equal(tracked[0], tracked[1])
     np.testing.assert_array_equal(tracked[0] != 0, saved != 0)

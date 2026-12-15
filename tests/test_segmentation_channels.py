@@ -10,7 +10,7 @@ from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.plot.plotting import check_stacks_for_plotting
 from qlivecell.celltrack.core.segmentation.preprocessing import check_preprocessing_args
 from qlivecell.celltrack.core.segmentation.segmentation import cell_segmentation3D
-from qlivecell.celltrack.core.tools.save_tools import load_CT_info
+from qlivecell.celltrack.core.tools.save_tools import load_metadata
 from qlivecell.celltrack.core.tracking.tracking_tools import get_labels_centers
 from test_cell_discontinuities import check_caches
 
@@ -65,7 +65,7 @@ def test_model_analysis_and_display_channels_are_independent(tmp_path, channel_m
             tracker.track()
         for t, call in enumerate(measure.call_args_list):
             np.testing.assert_array_equal(call.args[0], images[t:t + 2, :, analysis])
-        tracker.load(load_ct_info=False)
+        tracker.load(restore_metadata=False)
         np.testing.assert_array_equal(tracker.hyperstack, images)
         assert tracker._plot_args["channels"] == display
         assert np.load(results / "0.npy").shape == (2, 8, 12)
@@ -118,11 +118,11 @@ def test_reopen_recovers_analysis_without_segmentation_channels(tmp_path, channe
     original = cellSegTrack(source, str(results), analysis_channel=3,
                             segmentation_args=dict(options, input_channels=[2, 0]))
     original.segment()
-    info = results / "info.json"
-    assert load_CT_info(original.path_to_save).args["seg_args"]["input_channels"] == [2, 0]
-    saved = json.loads(info.read_text())
+    metadata_path = results / "metadata.json"
+    assert load_metadata(original.path_to_save).args["seg_args"]["input_channels"] == [2, 0]
+    saved = json.loads(metadata_path.read_text())
     del saved["args"]["seg_args"]["input_channels"]
-    info.write_text(json.dumps(saved))
+    metadata_path.write_text(json.dumps(saved))
 
     reopened = cellSegTrack(source, str(results), segmentation_args=options if configured_model else None,
                             batch_args={"batch_size": 2, "batch_overlap": 1})

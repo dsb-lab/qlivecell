@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.segmentation.segmentation import _cellpose_masks
-from qlivecell.celltrack.core.tools.save_tools import load_CT_info, save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import load_metadata, save_metadata
 from test_cell_discontinuities import check_caches
 from test_mask_first_segmentation import make_tracker
 
@@ -167,11 +167,11 @@ def test_mutating_model_preserves_tracks_and_saved_annotations(tmp_path, filteri
                            batch_args={"batch_size": 2, "batch_overlap": 1},
                            tracking_args={"distance_th": 4., "distance_th_units": "px"})
     tracker.run()
-    info = load_CT_info(tracker.path_to_save)
-    info.apo_cells = [[0, 2]]
-    info.mito_cells = [[[0, 0], [1, 1], [2, 1]]]
-    info.blocked_cells = [1]
-    save_CT_info(info, tracker.path_to_save)
+    metadata = load_metadata(tracker.path_to_save)
+    metadata.apo_cells = [[0, 2]]
+    metadata.mito_cells = [[[0, 0], [1, 1], [2, 1]]]
+    metadata.blocked_cells = [1]
+    save_metadata(metadata, tracker.path_to_save)
     paths = sorted((tmp_path / "results").glob("*.npy"))
     saved = [path.read_bytes() for path in paths]
     assert len(paths) == 3
@@ -182,7 +182,7 @@ def test_mutating_model_preserves_tracks_and_saved_annotations(tmp_path, filteri
     tracker.set_batch(batch_number=1, force=True, plotting=False)
     assert len(calls) == 3
     assert [path.read_bytes() for path in paths] == saved
-    restored = load_CT_info(tracker.path_to_save)
-    assert restored.apo_cells == info.apo_cells
-    assert restored.mito_cells == info.mito_cells
-    assert restored.blocked_cells == info.blocked_cells
+    restored = load_metadata(tracker.path_to_save)
+    assert restored.apo_cells == metadata.apo_cells
+    assert restored.mito_cells == metadata.mito_cells
+    assert restored.blocked_cells == metadata.blocked_cells

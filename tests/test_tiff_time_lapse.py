@@ -11,7 +11,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack.core.plot.plotting import convert_to_8bit_per_channel
-from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import read_split_times, save_metadata
 from qlivecell.celltrack.core.tracking.tracking_tools import get_labels_centers
 from test_cell_discontinuities import check_caches, observations, press
 
@@ -116,7 +116,7 @@ class TestTiffTimeLapse(unittest.TestCase):
                 np.testing.assert_array_equal(after[t], np.roll(after[0], 8 * t, axis=-1))
             tracked_labels.append(after)
 
-            tracker.load(load_ct_info=False)
+            tracker.load(restore_metadata=False)
             reloaded = self.tracker(source, results)
             reloaded.load()
             np.testing.assert_array_equal(
@@ -162,8 +162,8 @@ class TestTiffTimeLapse(unittest.TestCase):
                     for t in self.times:
                         np.save(results / f"{t}.npy", self.labels[t])
                     tracker = self.tracker(source, results, batch_size)
-                    save_CT_info(tracker.CT_info, tracker.path_to_save)
-                    tracker.load(load_ct_info=False)
+                    save_metadata(tracker.metadata, tracker.path_to_save)
+                    tracker.load(restore_metadata=False)
                     tracker.plot(block_plot=False)
                     pa = tracker.PACP
                     canvas = pa.fig.canvas

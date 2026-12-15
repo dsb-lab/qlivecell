@@ -273,9 +273,9 @@ def test_manifest_relocates_and_preserves_saved_batch_clock(tmp_path):
         finally:
             plt.close("all")
 
-    info = json.loads((results / "info.json").read_text())
-    assert info["calibration"]["elapsed_times_s"] == elapsed
-    assert info["manual_calibration"] == {}
+    metadata = json.loads((results / "metadata.json").read_text())
+    assert metadata["calibration"]["elapsed_times_s"] == elapsed
+    assert metadata["manual_calibration"] == {}
     saved = {file: file.read_bytes() for file in results.iterdir() if file.is_file()}
     manifest = relocated / MANIFEST
     record = json.loads(manifest.read_text())

@@ -305,10 +305,10 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
     for t in range(3):
         np.testing.assert_array_equal(tracked[t], np.roll(tracked[0], t, axis=-1))
 
-    tracker.load(load_ct_info=False)
+    tracker.load(restore_metadata=False)
     check_caches(tracker.jitcells, images, "weighted_centroid")
     expected_masks = observations(tracker.jitcells)
-    save_4Dstack_labels(str(tmp_path) + "/", "labels", tracker.jitcells, tracker.CT_info)
+    save_4Dstack_labels(str(tmp_path) + "/", "labels", tracker.jitcells, tracker.metadata)
     exported, _ = tif_reader_5D(str(tmp_path / "labels.ome.tif"))
     restored = read_split_times(tracker.path_to_save, range(3), extension=".npy")
     np.testing.assert_array_equal(exported[:, :, 0], restored)

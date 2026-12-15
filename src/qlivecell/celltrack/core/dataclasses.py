@@ -34,7 +34,7 @@ def _check_cell_label(label):
 
 
 @dataclass
-class cellSegTrack_info:
+class cellSegTrack_metadata:
     calibration: dict
     manual_calibration: dict
     times: list

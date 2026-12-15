@@ -1157,7 +1157,7 @@ or temporal section. Each session has its own metadata and cell labels.
 
 ### Source association on reopening
 
-Finishing segmentation stores a `source` record in `info.json`. For a
+Finishing segmentation stores a `source` record in `metadata.json`. For a
 TIFF directory, it records the ordered relative filenames and the acquisition
 index of each observation. For a single TIFF, it records the filename and
 uses positions on the normalized time axis. The saved frame count and Z, Y,
@@ -1167,14 +1167,14 @@ any effective intensity scaling. A common axis order or dtype is stored once.
 
 When reopening, qlivecell compares the source record with the experiment
 supplied to the new tracker before reading or rewriting label rasters.
-`load(load_ct_info=False)` performs the same comparison and keeps the
-tracker's in-memory annotations. Batch size, overlap, and display settings
-can change. Moving intact inputs is supported when their relative filenames
-and interpretation are preserved. Equivalent filename patterns and axis
-or conversion settings are accepted when they resolve to the same association
-and effective interpretation. Supply input settings when constructing the
-tracker. Header information is captured at construction, so use stable input
-files for the duration of a tracker session.
+`load(restore_metadata=False)` still reads saved metadata to check the source
+and calibration. In-memory annotations are retained. Batch size, overlap, and
+display settings can change. Moving intact inputs is supported when their
+relative filenames and interpretation are preserved. Equivalent filename
+patterns and axis or conversion settings are accepted when they resolve to
+the same association and effective interpretation. Supply input settings when
+constructing the tracker. Header information is captured at construction, so
+use stable input files for the duration of a tracker session.
 
 Original microscopy files are immutable inputs. qlivecell must never
 overwrite or modify them. Source association validation checks filenames,
@@ -1182,7 +1182,14 @@ acquisition indices, structural compatibility, and effective image
 interpretation. Pixel content identity remains unverified. Researchers must
 preserve the original microscopy images and use them when reopening results.
 
-If `info.json` lacks a source record, `load()` rejects the result set.
+If `metadata.json` lacks a source record, `load()` rejects the result set.
+
+Experiments with only the older `info.json` remain readable. A successful
+metadata save migrates that file to `metadata.json`. Ordinary `load()`
+also saves after initializing the results, so it migrates legacy metadata
+on successful reopening. If both filenames exist in one results
+directory, qlivecell reports a conflict. Older qlivecell versions that
+only read `info.json` need a pre-migration copy.
 Use the earlier version to inspect those results, or rerun segmentation
 in a separate results directory. This keeps the original unverified association
 separate from newly produced results.
@@ -1381,7 +1388,7 @@ an experiment with its original calibration. Reuse the image input
 settings that define the saved source association. Batch size, overlap
 and display settings can change.
 
-`info.json` stores the effective calibration and the manual choices used
+`metadata.json` stores the effective calibration and the manual choices used
 to resolve it. For example, a manual X spacing and interval can produce
 this record when the TIFF supplies Y spacing but lacks Z spacing.
 
@@ -1519,7 +1526,7 @@ where they overlap. Recorded times take precedence over a nominal cadence.
 For a new experiment, an explicit manual timing override follows the usual
 `override_metadata=True` rules once the source metadata is consistent.
 Previously processed results still require compatible calibration. The
-manifest describes input images. The separate results `info.json` records
+manifest describes input images. The separate results `metadata.json` records
 the experiment's effective calibration.
 
 ### TIFF writing and export
@@ -1544,13 +1551,13 @@ the call below saves `labels.ome.tif` in the output directory.
 ```python
 from qlivecell.qlivecell import save_4Dstack_labels
 
-save_4Dstack_labels(output_directory, "labels", cST.jitcells, cST.CT_info)
+save_4Dstack_labels(output_directory, "labels", cST.jitcells, cST.metadata)
 ```
 
 The exporter places the supplied masks on the full experiment grid from
-`CT_info`. Observations with no supplied cells remain background. In batch
+`cST.metadata`. Observations with no supplied cells remain background. In batch
 mode, `cST.jitcells` holds the current batch and uses batch-local times.
-Exporting that list with full-experiment information would place those cells
+Exporting that list with full-experiment metadata would place those cells
 at the corresponding early positions. Use the example only when the loaded
 cells cover the experiment, or provide cells already expressed in global
 positions. Export does not load other batches. Source filename numbers are
@@ -1572,7 +1579,7 @@ Use qlivecell, tifffile or Bio-Formats for numeric data. In Fiji, use the
 Bio-Formats Importer for OME axes and spacing. Read the OME metadata for exact
 irregular times, since Fiji's display can show a single average interval.
 TIFF export is for interchange. Qlivecell continues to use its NPY
-rasters and `info.json` for reopening and editing experiments.
+rasters and `metadata.json` for reopening and editing experiments.
 
 ## Examples
 

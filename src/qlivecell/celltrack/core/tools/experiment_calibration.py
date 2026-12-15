@@ -119,7 +119,7 @@ def check_calibration_matches(calibration, saved, *, partial=False):
         else:
             matches = isclose(value, expected, rel_tol=1e-6)
         if not matches:
-            raise ValueError(f'Calibration voxel_size_um ({axis}) differs from info.json '
+            raise ValueError(f'Calibration voxel_size_um ({axis}) differs from saved metadata '
                              f'({value!r} vs {expected!r}). Use a separate results directory.')
 
     interval = calibration.get("time_interval_s")
@@ -141,7 +141,7 @@ def check_calibration_matches(calibration, saved, *, partial=False):
         matches = False
     if not matches:
         raise ValueError("Calibration timing (time_interval_s or elapsed_times_s) differs "
-                         "from info.json. Use a separate results directory.")
+                         "from saved metadata. Use a separate results directory.")
 
 
 def _same_regular_timeline(elapsed, interval):

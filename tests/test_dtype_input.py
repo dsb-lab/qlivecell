@@ -197,7 +197,7 @@ def test_uint8_uses_same_pixels_through_batches(tmp_path, kind, batch_size, over
     tracker.segment()
     np.testing.assert_array_equal(calls, expected)
     tracker.track()
-    tracker.load(load_ct_info=False, batch_args={"batch_size": batch_size,
+    tracker.load(restore_metadata=False, batch_args={"batch_size": batch_size,
                                                  "batch_overlap": overlap})
     assert tracker.hyperstack.dtype == np.uint8
     for b in reversed(range(tracker.batch_rounds)):
@@ -207,7 +207,7 @@ def test_uint8_uses_same_pixels_through_batches(tmp_path, kind, batch_size, over
         tracker.set_batch(batch_number=1, plotting=False)
         np.testing.assert_array_equal(tracker.hyperstack, expected[tracker.batch_times_list_global])
     with pytest.raises(ValueError, match="when constructing"):
-        tracker.load(load_ct_info=False, batch_args={"dtype": None})
+        tracker.load(restore_metadata=False, batch_args={"dtype": None})
 
 
 def test_uint8_clipping_changes_weighted_center(tmp_path):

@@ -250,7 +250,11 @@ def copytree(src, dst, symlinks=False, ignore=None, copy_dirs=False):
     None
         This function copies the directory tree from `src` to `dst`.
     """
-    for item in os.listdir(src):
+    items = os.listdir(src)
+    ignored = ignore(src, items) if ignore is not None else ()
+    for item in items:
+        if item in ignored:
+            continue
         s = os.path.join(src, item)
         d = os.path.join(dst, item)
         if os.path.isdir(s):

@@ -185,7 +185,7 @@ def test_import_segmentation_directory_rolls_back_after_corrupt_later_file(tmp_p
         if path == str(bad):
             staging, = [entry for entry in results.iterdir() if entry.name != "backup"]
             assert (staging / "0.npy").is_file()
-            assert not (results / "info.json").exists()
+            assert not (results / "metadata.json").exists()
         return decode(path, axes)
 
     with patch.object(celltrack, "_read_segmentation_file", side_effect=read_label):

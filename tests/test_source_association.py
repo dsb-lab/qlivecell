@@ -10,7 +10,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
-from qlivecell.celltrack.core.tools.save_tools import save_CT_info
+from qlivecell.celltrack.core.tools.save_tools import save_metadata
 
 
 def write_source(path, images, names=None, axes=True):
@@ -59,7 +59,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
                                        "batch_size": 3, "batch_overlap": 1})
     tracker.segment()
     assert seen == list(range(5))
-    info = json.loads((results / "info.json").read_text())
+    metadata = json.loads((results / "metadata.json").read_text())
     expected_source = {
         "files": [file.name for file in files],
         "source_indices": list(range(10, 15)) if directory else None,
@@ -67,9 +67,9 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
         "native_dtypes": ["uint16"], "channels": 2, "analysis_channel": 1,
         "rescale": {"dtype": "uint8", "bounds": [0, 65535]},
     }
-    assert info["source"] == expected_source
+    assert metadata["source"] == expected_source
     tracker.track()
-    tracker.load(load_ct_info=False)
+    tracker.load(restore_metadata=False)
     tracker.apoptotic_events.append(List([2, 4]))
     tracker.mitotic_events.append(List([List([0, 1]), List([1, 2]), List([2, 2])]))
     tracker.blocked_cells.append(1)
@@ -88,7 +88,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
     reopened.load(batch_args={"batch_size": 3, "batch_overlap": 2})
     assert reopened.calibration == {"voxel_size_um": [1.5, .30, .20],
                                    "time_interval_s": None, "elapsed_times_s": [0, 30, 65, 95, 128]}
-    assert reopened.CT_info.manual_calibration == {
+    assert reopened.metadata.manual_calibration == {
         "voxel_size_um": [1.5, .30, .20], "elapsed_times_s": [0, 30, 65, 95, 128],
     }
     assert [list(event) for event in reopened.apoptotic_events] == [[2, 4]]
@@ -104,7 +104,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
             for i, t in enumerate(times):
                 y, x = np.where(masks[t, 0] == cell.label + 1)
                 np.testing.assert_array_equal(cell.masks[i][0], np.column_stack((x, y)))
-    assert json.loads((results / "info.json").read_text())["source"] == expected_source
+    assert json.loads((results / "metadata.json").read_text())["source"] == expected_source
     indices = range(10, 15) if directory else range(5)
     paths = [results / f"{index}.npy" for index in indices]
     assert set(results.glob("*.npy")) == set(paths)
@@ -139,7 +139,7 @@ def test_incompatible_source_is_rejected_before_result_access(tmp_path, director
         args["axes"] = "ZCYX" if directory else "TZCYX"
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results), batch_args=args, analysis_channel=0)
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     raster = np.zeros((2, 8, 12), dtype=np.uint16)
     raster[:, 2:5, 3:6] = 1
     for index in (range(10, 14) if directory else range(4)):
@@ -179,7 +179,7 @@ def test_incompatible_source_is_rejected_before_result_access(tmp_path, director
             resolve.return_value = (ordered[::-1], indices[::-1])
         with patch.object(np, "load", side_effect=AssertionError("read a raster")), \
                 patch.object(np, "save", side_effect=AssertionError("wrote a raster")), \
-                patch.object(celltrack, "save_CT_info", side_effect=AssertionError("wrote metadata")):
+                patch.object(celltrack, "save_metadata", side_effect=AssertionError("wrote metadata")):
             with pytest.raises(ValueError, match=message):
                 cellSegTrack(str(second), str(results), analysis_channel=analysis_channel, batch_args=args)
     assert {file: file.read_bytes() for file in saved} == saved
@@ -193,21 +193,21 @@ def test_reopening_cannot_assign_source_to_old_results(tmp_path, metadata_exists
     results = tmp_path / "results"
     tracker = cellSegTrack(str(source), str(results))
     if metadata_exists:
-        save_CT_info(tracker.CT_info, tracker.path_to_save)
-        path = results / "info.json"
-        info = json.loads(path.read_text())
-        del info["source"]
-        path.write_text(json.dumps(info))
+        save_metadata(tracker.metadata, tracker.path_to_save)
+        path = results / "metadata.json"
+        metadata = json.loads(path.read_text())
+        del metadata["source"]
+        path.write_text(json.dumps(metadata))
     np.save(results / "0.npy", np.zeros((1, 5, 6), dtype=np.uint16))
     saved = {file: file.read_bytes() for file in results.iterdir() if file.is_file()}
-    for load_ct_info in (True, False):
+    for restore_metadata in (True, False):
         error = ValueError if metadata_exists else FileNotFoundError
-        message = "no source association" if metadata_exists else "info.json"
+        message = "no source association" if metadata_exists else "metadata.json"
         with patch.object(np, "load", side_effect=AssertionError("read a raster")), \
                 patch.object(np, "save", side_effect=AssertionError("wrote a raster")), \
-                patch.object(celltrack, "save_CT_info", side_effect=AssertionError("wrote metadata")):
+                patch.object(celltrack, "save_metadata", side_effect=AssertionError("wrote metadata")):
             with pytest.raises(error, match=message):
-                tracker.load(load_ct_info=load_ct_info)
+                tracker.load(restore_metadata=restore_metadata)
     assert {file: file.read_bytes() for file in results.iterdir() if file.is_file()} == saved
 
 
@@ -219,7 +219,7 @@ def test_reopening_accepts_equivalent_native_dtype_and_axis_settings(tmp_path):
     tracker = cellSegTrack(str(source), str(results))
     for t in range(3):
         np.save(results / f"{t}.npy", np.zeros((1, 5, 6), dtype=np.uint16))
-    save_CT_info(tracker.CT_info, tracker.path_to_save)
+    save_metadata(tracker.metadata, tracker.path_to_save)
     for bounds in (None, (0, 65535)):
         reopened = cellSegTrack(str(source), str(results),
                                 batch_args={"axes": "TZCYX", "dtype": "uint16",

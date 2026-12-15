@@ -7,7 +7,7 @@ import tifffile
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
 from qlivecell.celltrack.core.dataclasses import MAX_CELL_LABEL
-from qlivecell.celltrack.core.tools.save_tools import load_CT_info
+from qlivecell.celltrack.core.tools.save_tools import load_metadata
 
 
 def experiment(tmp_path, native, *, directory=False, method="greedy"):
@@ -112,7 +112,7 @@ def test_import_exact_masks_and_independent_stack_labels(tmp_path, as_generator)
                 supplied.append(t)
                 yield frame
                 np.testing.assert_array_equal(frame, source)
-                assert not (results / "info.json").exists()
+                assert not (results / "metadata.json").exists()
         observations = frames()
     else:
         observations = list(native)
@@ -125,11 +125,11 @@ def test_import_exact_masks_and_independent_stack_labels(tmp_path, as_generator)
 
     if as_generator:
         assert supplied == [0, 1, 2]
-    assert sorted(path.name for path in results.iterdir()) == ["10.npy", "11.npy", "12.npy", "backup", "info.json"]
+    assert sorted(path.name for path in results.iterdir()) == ["10.npy", "11.npy", "12.npy", "backup", "metadata.json"]
     np.testing.assert_array_equal([np.load(results / f"{i}.npy") for i in (10, 11, 12)], expected)
-    info = load_CT_info(str(results))
-    assert info.source["source_indices"] == [10, 11, 12]
-    assert info.args["seg_args"]["method"] is None and info.args["seg_args"]["model"] is None
+    metadata = load_metadata(str(results))
+    assert metadata.source["source_indices"] == [10, 11, 12]
+    assert metadata.args["seg_args"]["method"] is None and metadata.args["seg_args"]["model"] is None
     reopened = cellSegTrack(str(sources[0].parent), str(results), batch_args={"name_format": "frame{:04d}"})
     reopened.load()
     check_reopened_masks(reopened, expected)
@@ -282,7 +282,7 @@ def test_import_cleans_up_if_publication_fails(tmp_path):
     replace = celltrack.os.replace
 
     def fail_metadata(source, destination):
-        if destination == str(results / "info.json"):
+        if destination == str(results / "metadata.json"):
             raise OSError("failed to publish metadata")
         replace(source, destination)
 
@@ -441,7 +441,7 @@ def test_import_plane_scope_geometry_and_reopening(tmp_path, label_scope, stream
                 yield frame
                 np.testing.assert_array_equal(frame, source)
                 assert not (results / f"{t + 10}.npy").exists()
-                assert not (results / "info.json").exists()
+                assert not (results / "metadata.json").exists()
         observations = frames()
         axes = "ZYX"
     else:
@@ -453,7 +453,7 @@ def test_import_plane_scope_geometry_and_reopening(tmp_path, label_scope, stream
           patch.object(tracker, "load", side_effect=AssertionError("reopening"))):
         assert tracker.import_segmentation(observations, label_scope=label_scope, axes=axes) == expected_maps
 
-    assert sorted(path.name for path in results.iterdir()) == ["10.npy", "11.npy", "12.npy", "backup", "info.json"]
+    assert sorted(path.name for path in results.iterdir()) == ["10.npy", "11.npy", "12.npy", "backup", "metadata.json"]
     saved = [np.load(results / f"{i}.npy") for i in (10, 11, 12)]
     assert all(raster.dtype == np.uint16 for raster in saved)
     np.testing.assert_array_equal(saved, expected)
@@ -568,7 +568,7 @@ def test_import_track_scope_reopens_global_identities(tmp_path, stream):
                 yield frame
                 np.testing.assert_array_equal(frame, source)
                 assert not (results / f"{t + 10}.npy").exists()
-                assert not (results / "info.json").exists()
+                assert not (results / "metadata.json").exists()
         observations = frames()
         axes = "ZYX"
     else:
@@ -582,7 +582,7 @@ def test_import_track_scope_reopens_global_identities(tmp_path, stream):
 
     paths = [results / f"{t}.npy" for t in range(10, 17)]
     assert set(results.glob("*.npy")) == set(paths)
-    assert load_CT_info(str(results)).source["source_indices"] == list(range(10, 17))
+    assert load_metadata(str(results)).source["source_indices"] == list(range(10, 17))
     saved = [np.load(path) for path in paths]
     assert all(raster.dtype == np.uint16 for raster in saved)
     np.testing.assert_array_equal(saved, expected)
