@@ -50,8 +50,6 @@ tracking_args = {
 
 # Show channel 0 with masks and center dots. Scroll to move through Z.
 plot_args = {
-    "plot_layout": (1, 1),
-    "plot_overlap": 1,
     "masks_cmap": "tab10",
     "plot_centers": [True, False],
     "channels": [0],

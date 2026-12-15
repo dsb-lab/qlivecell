@@ -169,8 +169,12 @@ their original resolution. At reduced display scales, a thin feature
 can fall between displayed samples.
 
 The former `plot_stack_dims` keyword has been removed. Supply
-`plot_scale` for current plotting calls. Older experiment JSON that
-contains the former plotting field remains readable.
+`plot_scale` for current plotting calls. The Matplotlib correction view shows one XY plane at a time.
+The Z slider selects a single plane, and selections stay associated
+with their original time and Z while you navigate. You can draw or
+select across consecutive planes and times, then confirm the edit.
+The former `plot_layout` and `plot_overlap` arguments have been removed.
+Older experiment JSON that contains former plotting fields remains readable.
 
 ### Cellpose segmentation
 

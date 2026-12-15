@@ -109,9 +109,9 @@ def test_join_centers_use_all_pixels(tracker, mode):
     assert tuple(center[1:]) not in first | second
 
 
-def right_click(actions, point, name="button_press_event", subplot=0):
+def right_click(actions, point, name="button_press_event"):
     canvas = actions.fig.canvas
-    x, y = actions.ax[subplot].transData.transform(point)
+    x, y = actions.ax.transData.transform(point)
     canvas.callbacks.process(name, MouseEvent(name, canvas, x, y, button=3))
 
 
@@ -139,7 +139,7 @@ def test_gui_draw_join_pick_extend_and_reload(tmp_path, tracker, mode):
     obj = tracker(frames)
     actions = obj.PACP
     actions.time_scroll_regular(t - actions.t)
-    obj._z_slider.set_val(z)
+    obj._z_slider.set_val(z + 1)
     actions.fig.canvas.draw()
     obj._err_corr_args["line_builder_mode"] = mode
     unrelated_outline = plane_cells(obj.jitcells, t, z)[0][1].copy()
@@ -239,7 +239,7 @@ def test_gui_join_rejects_conflicting_ownership_without_changes(tracker):
     obj.blocked_cells.append(2)
 
     actions = obj.PACP
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     actions.fig.canvas.draw()
     press(actions, "j")
     right_click(actions, (2, 2))

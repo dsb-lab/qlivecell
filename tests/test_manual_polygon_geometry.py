@@ -84,7 +84,7 @@ def test_gui_draws_ordered_polygon_and_reloads_exact_geometry(manual_tracker, mo
     actions = obj.PACP
     t, z = 2, 2
     actions.time_scroll_regular(t - actions.t)
-    obj._z_slider.set_val(z)
+    obj._z_slider.set_val(z + 1)
     obj._err_corr_args["line_builder_mode"] = mode
     actions.fig.canvas.draw()
     vertices = [(8, 2), (13, 2), (13, 5), (10, 5), (10, 10), (8, 10)]
@@ -117,29 +117,28 @@ def test_gui_draws_ordered_polygon_and_reloads_exact_geometry(manual_tracker, mo
 
 
 @pytest.mark.parametrize(
-    "mode, batch, t, z_round, subplot",
+    "mode, batch, t, z",
     [
-        pytest.param("lasso", 0, 0, 2, None, id="first-frame"),
-        pytest.param("lasso", 0, 1, 0, None, id="middle-frame"),
-        pytest.param("lasso", 0, 2, 4, None, id="final-frame"),
-        pytest.param("lasso", 1, 0, 3, None, id="later-batch"),
-        pytest.param("lasso", 0, 2, 1, 0, id="first-subplot"),
-        pytest.param("lasso", 1, 1, 2, 1, id="second-subplot-later-batch"),
-        pytest.param("points", 1, 1, 2, None, id="points"),
-        pytest.param("points", 0, 1, 0, 1, id="points-subplot"),
+        pytest.param("lasso", 0, 0, 2, id="first-frame"),
+        pytest.param("lasso", 0, 1, 0, id="middle-frame"),
+        pytest.param("lasso", 0, 2, 4, id="final-frame"),
+        pytest.param("lasso", 1, 0, 3, id="later-batch"),
+        pytest.param("lasso", 0, 2, 1, id="earlier-plane"),
+        pytest.param("lasso", 1, 1, 3, id="later-plane-later-batch"),
+        pytest.param("points", 1, 1, 2, id="points"),
+        pytest.param("points", 0, 1, 1, id="points-later-plane"),
     ],
 )
-def test_gui_drawing_starts_at_selected_observation(tmp_path, request, mode, batch, t, z_round, subplot):
+def test_gui_drawing_starts_at_selected_observation(tmp_path, request, mode, batch, t, z):
     request.addfinalizer(lambda: plt.close("all"))
-    layout = (1, 1) if subplot is None else (1, 2)
-    obj = make_tracker(tmp_path, total_times=5, batch_size=3, plot_layout=layout)
+    obj = make_tracker(tmp_path, total_times=5, batch_size=3)
     actions = obj.PACP
     if batch:
         actions.batch_scroll(batch)
     assert obj.batch_times_list_global == list(range(2 * batch, 2 * batch + 3))
     global_t = 2 * batch + t
     obj._time_slider.set_val(global_t + 1)
-    obj._z_slider.set_val(z_round)
+    obj._z_slider.set_val(z + 1)
     assert (actions.t, actions.tg) == (t, global_t)
     obj._err_corr_args["line_builder_mode"] = mode
     canvas = actions.fig.canvas
@@ -149,22 +148,15 @@ def test_gui_drawing_starts_at_selected_observation(tmp_path, request, mode, bat
     expected_raster = read_split_times(obj.path_to_save, times, extension=".npy")
 
     vertices = [(9, 3), (12, 3), (12, 6), (9, 6)]
-    axis_index = 0 if subplot is None else subplot
-    z = z_round + axis_index
-    ax = actions.ax[axis_index]
     press(actions, "a")
-    if subplot is not None:
-        x, y = ax.transData.transform(vertices[0])
-        event = MouseEvent("button_press_event", canvas, x, y, button=1, dblclick=True)
-        canvas.callbacks.process(event.name, event)
-    assert actions.ax_sel is ax
+    assert actions.z == z
     builder = actions.linebuilder
     initial_observation = builder.t, builder.z
     for i, vertex in enumerate(vertices):
         event = "motion_notify_event" if i and mode == "lasso" else "button_press_event"
-        right_click(actions, vertex, event, subplot=axis_index)
+        right_click(actions, vertex, event)
     if mode == "lasso":
-        right_click(actions, vertices[0], "button_release_event", subplot=axis_index)
+        right_click(actions, vertices[0], "button_release_event")
     press(actions, "enter")
 
     existing, added = obj.jitcells
@@ -181,13 +173,13 @@ def test_gui_drawing_starts_at_selected_observation(tmp_path, request, mode, bat
     )
 
 
-def draw_box_on_subplot(actions, mode, x, y, subplot):
+def draw_box(actions, mode, x, y):
     vertices = [(x, y), (x + 3, y), (x + 3, y + 3), (x, y + 3)]
     for i, vertex in enumerate(vertices):
         event = "motion_notify_event" if i and mode == "lasso" else "button_press_event"
-        right_click(actions, vertex, event, subplot=subplot)
+        right_click(actions, vertex, event)
     if mode == "lasso":
-        right_click(actions, vertices[0], "button_release_event", subplot=subplot)
+        right_click(actions, vertices[0], "button_release_event")
     return xy_array(rectangle(x, y, 4, 4))
 
 
@@ -195,18 +187,18 @@ def scroll_during_drawing(actions, button, key=None):
     canvas = actions.fig.canvas
     if key:
         canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", canvas, key=key))
-    x, y = actions.ax_sel.transData.transform((10, 4))
+    x, y = actions.ax.transData.transform((10, 4))
     event = MouseEvent("scroll_event", canvas, x, y, button=button)
     if actions.CTplot_args["wheel_motor"] == "smooth":
         motor = actions.motor_t if key == "control" else actions.motor_z
-        before = actions.t, actions.cr
+        before = actions.t, actions.z
         for _ in range(6):
             canvas.callbacks.process(event.name, event)
         # Agg has no GUI timer. Dispatch the existing timer callback at fixed intervals.
         for _ in range(12):
             motor.last -= 0.05
             motor.timer._on_timer()
-            if (actions.t, actions.cr) != before:
+            if (actions.t, actions.z) != before:
                 break
         motor.stop()
     else:
@@ -216,48 +208,42 @@ def scroll_during_drawing(actions, button, key=None):
 
 
 @pytest.mark.parametrize(
-    "mode, subplot, wheel_motor, finish",
+    "mode, z, wheel_motor, finish",
     [
-        pytest.param("points", None, "regular", "enter", id="points-regular"),
-        pytest.param("lasso", 1, "regular", "enter", id="lasso-second-subplot"),
-        pytest.param("points", 0, "smooth", "enter", id="points-first-subplot-smooth"),
-        pytest.param("lasso", None, "smooth", "enter", id="lasso-smooth"),
-        pytest.param("points", None, "regular", "escape", id="cancel-points"),
+        pytest.param("points", 0, "regular", "enter", id="points-regular"),
+        pytest.param("lasso", 1, "regular", "enter", id="lasso-higher-plane"),
+        pytest.param("points", 0, "smooth", "enter", id="points-smooth"),
+        pytest.param("lasso", 0, "smooth", "enter", id="lasso-smooth"),
+        pytest.param("points", 0, "regular", "escape", id="cancel-points"),
         pytest.param("lasso", 1, "regular", "escape", id="cancel-lasso"),
     ],
 )
-def test_gui_drawing_follows_navigation(tmp_path, request, mode, subplot, wheel_motor, finish):
+def test_gui_drawing_follows_navigation(tmp_path, request, mode, z, wheel_motor, finish):
     request.addfinalizer(lambda: plt.close("all"))
-    layout = (1, 1) if subplot is None else (1, 2)
-    obj = make_tracker(tmp_path, total_times=5, batch_size=3,
-                       plot_layout=layout, wheel_motor=wheel_motor)
+    obj = make_tracker(tmp_path, total_times=5, batch_size=3, wheel_motor=wheel_motor)
     actions = obj.PACP
     actions.batch_scroll(1)
     assert obj.batch_times_list_global == [2, 3, 4]
     obj._err_corr_args["line_builder_mode"] = mode
-    axis_index = 0 if subplot is None else subplot
     canvas = actions.fig.canvas
     canvas.draw()
     before = observations(obj.jitcells)
     times = range(obj.total_times)
     expected_raster = read_split_times(obj.path_to_save, times, extension=".npy")
 
+    obj._z_slider.set_val(z + 1)
     press(actions, "a")
-    if subplot is not None:
-        x, y = actions.ax[subplot].transData.transform((9, 2))
-        event = MouseEvent("button_press_event", canvas, x, y, button=1, dblclick=True)
-        canvas.callbacks.process(event.name, event)
     builder = actions.linebuilder
-    masks = {(0, axis_index): draw_box_on_subplot(actions, mode, 9, 2, axis_index)}
+    masks = {(0, z): draw_box(actions, mode, 9, 2)}
 
-    obj._z_slider.set_val(1)
-    masks[0, axis_index + 1] = draw_box_on_subplot(actions, mode, 10, 4, axis_index)
+    obj._z_slider.set_val(z + 2)
+    masks[0, z + 1] = draw_box(actions, mode, 10, 4)
     scroll_during_drawing(actions, "up", key="control")
     assert (actions.t, actions.tg) == (1, 3)
-    masks[1, axis_index + 1] = draw_box_on_subplot(actions, mode, 9, 8, axis_index)
+    masks[1, z + 1] = draw_box(actions, mode, 9, 8)
     scroll_during_drawing(actions, "up")
-    assert actions.cr == 0
-    masks[1, axis_index] = draw_box_on_subplot(actions, mode, 10, 10, axis_index)
+    assert actions.z == z
+    masks[1, z] = draw_box(actions, mode, 10, 10)
     obj._time_slider.set_val(3)
 
     active = builder.t, builder.z, actions.z
@@ -265,7 +251,7 @@ def test_gui_drawing_follows_navigation(tmp_path, request, mode, subplot, wheel_
         restored = builder.sc.get_offsets().copy()
         visible = builder.sc.get_visible()
     else:
-        line = builder.lines[0][axis_index]
+        line = builder.line
         restored = np.column_stack(line.get_data())
         visible = line.get_marker() == "o"
     press(actions, finish)
@@ -274,8 +260,8 @@ def test_gui_drawing_follows_navigation(tmp_path, request, mode, subplot, wheel_
         existing, added = obj.jitcells
         assert observations([existing]) == before
         assert list(added.times) == [0, 1]
-        assert [list(planes) for planes in added.zs] == [[axis_index, axis_index + 1]] * 2
-        assert active == (0, axis_index, axis_index)
+        assert [list(planes) for planes in added.zs] == [[z, z + 1]] * 2
+        assert active == (0, z, z)
         assert visible
         np.testing.assert_allclose(restored[:4], [(9, 2), (12, 2), (12, 5), (9, 5)])
         for (t, z), mask in masks.items():
@@ -299,12 +285,11 @@ def test_batch_change_cleans_up_unfinished_drawing(tmp_path, request, mode):
     times = range(obj.total_times)
     expected_raster = read_split_times(obj.path_to_save, times, extension=".npy")
     press(actions, "a")
-    draw_box_on_subplot(actions, mode, 9, 2, 0)
+    draw_box(actions, mode, 9, 2)
     scroll_during_drawing(actions, "up", key="tab")
     assert obj.batch_times_list_global == [2, 3, 4]
     assert actions.current_state is None
     assert not hasattr(actions, "linebuilder")
-    assert not hasattr(actions, "patch")
     np.testing.assert_array_equal(
         read_split_times(obj.path_to_save, times, extension=".npy"), expected_raster
     )
@@ -315,13 +300,13 @@ def test_navigation_during_lasso_stroke_keeps_completed_vertices(manual_tracker)
     actions = obj.PACP
     obj._err_corr_args["line_builder_mode"] = "lasso"
     press(actions, "a")
-    draw_box_on_subplot(actions, "lasso", 9, 2, 0)
+    draw_box(actions, "lasso", 9, 2)
     right_click(actions, (10, 8))
     right_click(actions, (13, 8), "motion_notify_event")
     right_click(actions, (13, 11), "motion_notify_event")
-    obj._z_slider.set_val(1)
+    obj._z_slider.set_val(2)
     right_click(actions, (10, 11), "button_release_event")
-    obj._z_slider.set_val(0)
+    obj._z_slider.set_val(1)
     press(actions, "enter")
 
     _, added = obj.jitcells

@@ -37,8 +37,6 @@ tracking_args = {
 
 # Display channel 0 with its mask overlay and center dots.
 plot_args = {
-    "plot_layout": (1, 1),
-    "plot_overlap": 1,
     "masks_cmap": "tab10",
     "plot_centers": [True, False],
     "channels": [0],

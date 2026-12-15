@@ -34,7 +34,7 @@ def pending(table):
 
 
 def mark_apoptosis(obj, label, time):
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(obj.PACP, "A")
     select(obj, label, time)
     press(obj.PACP, "enter")
@@ -161,7 +161,7 @@ def test_delete_multiple_cells_until_batch_is_empty(tracker):
     pair = {0: 0, 1: 1}
     obj = tracker(movie([pair] * 5 + [{2: 2}, pair]), batch_size=3)
     obj.PACP.batch_scroll(2)
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(obj.PACP, "M")
     for label, time in ((2, 5), (0, 6), (1, 6)):
         select(obj, label, time)

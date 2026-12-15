@@ -6,7 +6,7 @@ from matplotlib import colormaps
 from numba import njit
 from skimage.transform import resize
 
-from ..tools.tools import check_channel_indices, printfancy
+from ..tools.tools import check_channel_indices
 from .plot_iters import CyclicList
 
 
@@ -24,16 +24,8 @@ def _plot_scale(plot_args):
 def check_and_fill_plot_args(plot_args, channel_count):
     plot_args = plot_args.copy()
     plot_args["plot_scale"] = _plot_scale(plot_args)
-    if "plot_layout" not in plot_args.keys():
-        plot_args["plot_layout"] = (1, 1)
-    if not hasattr(plot_args["plot_layout"], "__iter__"):
-        printfancy("WARNING: invalid plot_layout, using (1,1) instead")
-        plot_args["plot_layout"] = (1, 1)
-
-    if "plot_overlap" not in plot_args.keys():
-        plot_args["plot_overlap"] = 0
-    if np.multiply(*plot_args["plot_layout"]) >= plot_args["plot_overlap"]:
-        plot_args["plot_overlap"] = np.multiply(*plot_args["plot_layout"]) - 1
+    if "plot_layout" in plot_args or "plot_overlap" in plot_args:
+        raise ValueError("plot_layout and plot_overlap have been removed. The correction view displays one Z plane.")
     if "masks_cmap" not in plot_args.keys():
         plot_args["masks_cmap"] = "tab10"
     if "plot_centers" not in plot_args.keys():

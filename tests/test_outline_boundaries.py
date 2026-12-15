@@ -130,7 +130,7 @@ def test_reload_renders_full_boundary_with_identical_rasters_and_tracking_hulls(
             np.testing.assert_array_equal(cell.masks[0][0], mask)
             np.testing.assert_array_equal(cell.outlines[0][0], expected)
             expected_overlay[expected[:, 1], expected[:, 0]] = True
-        drawn = tracker._imshows_outlines[0].get_array()
+        drawn = tracker._outline_artist.get_array()
         np.testing.assert_array_equal(drawn[..., 3] > 0, expected_overlay)
 
         press(actions, "j")

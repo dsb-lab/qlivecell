@@ -3,71 +3,32 @@ import numpy as np
 from ..plot_extraclasses import CustomLassoSelector, stop_toolbar_navigation
 
 
-class SubplotPicker_add:
-    def __init__(self, ax, canvas, zs, callback):
-        self.ax = ax
-        self.cid = canvas.mpl_connect("button_press_event", self)
-        self.canvas = canvas
-        self.zs = zs
-        self.callback = callback
-
-    def __call__(self, event):
-        if event.dblclick == True:
-            if event.button == 1:
-                for id, ax in enumerate(self.ax):
-                    if event.inaxes == ax:
-                        self.current_subplot = id
-                        self.z = self.zs[id]
-                        self.canvas.mpl_disconnect(self.cid)
-                        self.callback()
-
-    def stopit(self):
-        self.canvas.mpl_disconnect(self.cid)
-
-
 class LineBuilder_points:
-    def __init__(self, lines, z, t):
-        self.lines = lines
-        self.xss = []
-        self.yss = []
-        for _t in range(len(lines)):
-            self.xss.append([])
-            self.yss.append([])
-            for _z in range(len(lines[_t])):
-                self.xss[-1].append(list(lines[_t][_z].get_xdata()))
-                self.yss[-1].append(list(lines[_t][_z].get_ydata()))
-        self.cid = self.lines[t][z].figure.canvas.mpl_connect(
-            "button_press_event", self
-        )
-
+    def __init__(self, ax, z, t, slices, times):
+        self.line, = ax.plot([], [], linestyle="none", marker="o", color="r", markersize=2)
+        self.canvas = ax.figure.canvas
+        self.cid = self.canvas.mpl_connect("button_press_event", self)
+        self.xss = [[[] for _ in range(slices)] for _ in range(times)]
+        self.yss = [[[] for _ in range(slices)] for _ in range(times)]
         self.t = t
         self.z = z
 
     def reset(self, z, t):
-        self.lines[self.t][self.z].set_marker("")
         self.z = z
         self.t = t
-        self.lines[self.t][self.z].set_marker("o")
+        self.line.set_data(self.xss[t][z], self.yss[t][z])
 
     def __call__(self, event):
-        if event.inaxes != self.lines[self.t][self.z].axes:
-            return
-        if event.button == 3:
+        if event.inaxes is self.line.axes and event.button == 3:
             stop_toolbar_navigation(event)
             self.xss[self.t][self.z].append(event.xdata)
             self.yss[self.t][self.z].append(event.ydata)
-            self.lines[self.t][self.z].set_data(
-                self.xss[self.t][self.z], self.yss[self.t][self.z]
-            )
-            self.lines[self.t][self.z].figure.canvas.draw()
-        else:
-            return
+            self.line.set_data(self.xss[self.t][self.z], self.yss[self.t][self.z])
+            self.canvas.draw_idle()
 
     def stopit(self):
-        self.lines[self.t][self.z].figure.canvas.mpl_disconnect(self.cid)
-        for lines in self.lines:
-            for line in lines:
-                line.remove()
+        self.canvas.mpl_disconnect(self.cid)
+        self.line.remove()
 
 
 class LineBuilder_lasso:

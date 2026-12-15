@@ -12,9 +12,8 @@ from matplotlib.figure import Figure
 from qlivecell.celltrack.core.plot.plot_extraclasses import (
     CustomLassoSelector,
     Slider_t_batch,
-    Slider_z,
+    Slider_t,
 )
-from qlivecell.celltrack.core.plot.plot_iters import plotRound
 from qlivecell.celltrack.core.plot.plotting import check_and_fill_plot_args
 from qlivecell.celltrack.core.plot.qt_platform import qt_platform
 from qlivecell.celltrack.core.segmentation.segmentation import (
@@ -55,21 +54,20 @@ class TestMatplotlibCompatibility(unittest.TestCase):
                 self.assertEqual(slider.val, 6)
                 self.assertEqual(slider.valtext.get_text(), "6/7 ; (3/3)")
 
-    def test_z_slider_formats_a_final_round_with_one_slice(self):
-        slider = Slider_z(
+    def test_z_slider_formats_first_and_last_plane(self):
+        slider = Slider_t(
             ax=self.axes(),
             label="Z",
-            valmin=0,
-            valmax=2,
-            valinit=0,
+            valmin=1,
+            valmax=5,
+            valinit=1,
             valstep=1,
             initcolor="r",
-            valfmt="(%d-%d)/5",
-            counter=plotRound(layout=(1, 2), totalsize=5, overlap=0, round=0),
+            valfmt="%d/5",
         )
-        self.assertEqual(slider.valtext.get_text(), "(1-2)/5")
-        slider.set_val(2)
-        self.assertEqual(slider.valtext.get_text(), "(5-5)/5")
+        self.assertEqual(slider.valtext.get_text(), "1/5")
+        slider.set_val(5)
+        self.assertEqual(slider.valtext.get_text(), "5/5")
 
     def test_linear_colormap_can_be_used_for_labels(self):
         args = check_and_fill_plot_args({"masks_cmap": "viridis"}, 1)
@@ -230,7 +228,7 @@ class TestManualAddition(unittest.TestCase):
                     canvas = actions.fig.canvas
                     points = [(9, 9), (12, 9), (12, 12), (9, 12)]
                     for pos, point in enumerate(points):
-                        x, y = actions.ax[0].transData.transform(point)
+                        x, y = actions.ax.transData.transform(point)
                         name = (
                             "motion_notify_event"
                             if mode == "lasso" and pos
@@ -240,7 +238,7 @@ class TestManualAddition(unittest.TestCase):
                             name, MouseEvent(name, canvas, x, y, button=3)
                         )
                     if mode == "lasso":
-                        x, y = actions.ax[0].transData.transform(points[0])
+                        x, y = actions.ax.transData.transform(points[0])
                         name = "button_release_event"
                         canvas.callbacks.process(
                             name, MouseEvent(name, canvas, x, y, button=3)

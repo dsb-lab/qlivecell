@@ -22,7 +22,7 @@ def paint_cell(frame, label, planes):
 
 def position(obj, time, z):
     obj._time_slider.set_val(time + 1)
-    obj._z_slider.set_val(z)
+    obj._z_slider.set_val(z + 1)
     obj.PACP.fig.canvas.draw()
     assert obj.PACP.tg == time
 

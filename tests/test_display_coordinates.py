@@ -31,7 +31,7 @@ def test_sparse_painting_and_picking_agree_with_native_sampling(scale, display_y
     stack = check_stacks_for_plotting(None, labels[:, :, None], plot_args, 2, 2)
     assert stack.shape[2:] == display_yx
     overlay = np.zeros((*stack.shape, 1), dtype=np.uint8)
-    panel = SimpleNamespace(_plot_stack=stack, _native_yx=(8, 12), t=1, z=1,
+    panel = SimpleNamespace(ax=object(), _plot_stack=stack, _native_yx=(8, 12), t=1, z=1,
                             CTMasks=[[[], []], [[], masks]],
                             CTLabels=[[[], []], [[], list(range(5))]], CTblocked_cells=[])
     for cell in cells:
@@ -44,7 +44,7 @@ def test_sparse_painting_and_picking_agree_with_native_sampling(scale, display_y
     expected = labels[:, :, rows][:, :, :, cols]
     np.testing.assert_array_equal(overlay[..., 0], expected)
     for (row, col), value in np.ndenumerate(expected[1, 1]):
-        event = SimpleNamespace(xdata=col, ydata=row)
+        event = SimpleNamespace(inaxes=panel.ax, xdata=col, ydata=row)
         assert get_cell_PACP(panel, event) == ((int(value)-1, 1) if value else (None, None))
         if value:
             panel.CTblocked_cells = [int(value)-1]
@@ -52,7 +52,7 @@ def test_sparse_painting_and_picking_agree_with_native_sampling(scale, display_y
             assert get_cell_PACP(panel, event, block=False) == (int(value)-1, 1)
             panel.CTblocked_cells = []
     panel.t = 0
-    assert get_cell_PACP(panel, SimpleNamespace(xdata=0, ydata=0)) == (None, None)
+    assert get_cell_PACP(panel, SimpleNamespace(inaxes=panel.ax, xdata=0, ydata=0)) == (None, None)
 
 
 @pytest.mark.parametrize("x,y,expected", [
@@ -83,6 +83,8 @@ def test_plot_and_replot_use_continuous_centers_for_all_markers(tmp_path):
     tracker.load()
     tracker.plot(plot_args={"plot_scale": 0.6}, update_labels=False, block_plot=False)
     try:
+        assert tracker._z_slider.valmin == tracker._z_slider.valmax == 1
+        assert tracker.PACP.z == 0
         # The mask centroid is (13/3, 10/3) in native XY.
         expected = ((13/3 + 0.5) * 7/12 - 0.5, (10/3 + 0.5) * 5/8 - 0.5)
         np.testing.assert_allclose(tracker._annotations[0].xy, expected)
@@ -177,7 +179,7 @@ def test_obsolete_plot_dimensions_are_rejected_as_input_but_preserved_in_metadat
     image = np.arange(77, dtype=np.uint16).reshape(7, 11)
     tifffile.imwrite(source, image, ome=True, photometric="minisblack", metadata={"axes": "YX"})
     results = tmp_path / "results"
-    legacy_plot_args = {"plot_stack_dims": [9, 21]}
+    legacy_plot_args = {"plot_stack_dims": [9, 21], "plot_layout": [1, 2], "plot_overlap": 1}
     with pytest.raises(ValueError, match="Use plot_scale"):
         cellSegTrack(source, str(results), plot_args=legacy_plot_args)
 
@@ -199,7 +201,7 @@ def test_obsolete_plot_dimensions_are_rejected_as_input_but_preserved_in_metadat
         tracker.plot(plot_args=legacy_plot_args)
     assert json.loads((results / "metadata.json").read_bytes())["args"]["plot_args"] == legacy_plot_args
     assert (results / "0.npy").read_bytes() == raster
-    assert legacy_plot_args == {"plot_stack_dims": [9, 21]}
+    assert legacy_plot_args == {"plot_stack_dims": [9, 21], "plot_layout": [1, 2], "plot_overlap": 1}
 
 
 def test_reused_plot_args_recalculate_rounded_dimensions():
@@ -212,3 +214,91 @@ def test_reused_plot_args_recalculate_rounded_dimensions():
         assert dims == shape
         assert args["mask_scale_yx"] == (shape[0]/7, shape[1]/11)
     assert requested == {"plot_scale": 0.5}
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.6])
+def test_single_view_navigation_keeps_selection_coordinates(tmp_path, request, scale):
+    from matplotlib.backend_bases import MouseEvent
+
+    from test_cell_discontinuities import make_tracker, press
+    from test_join_cells import right_click
+
+    request.addfinalizer(lambda: plt.close("all"))
+    tracker = make_tracker(tmp_path, two_cells=True, total_times=5, batch_size=3)
+    tracker._plot_args["plot_scale"] = scale
+    actions = tracker.PACP
+    actions.batch_scroll(1)
+    assert len(actions.ax.images) == 3
+    assert tracker._z_slider.valtext.get_text() == "1/5"
+
+    tracker._z_slider.set_val(5)
+    assert actions.z == 4 and tracker._z_title.get_text() == "z = 5"
+    assert tracker._z_slider.valtext.get_text() == "5/5"
+    np.testing.assert_array_equal(tracker._image_artist.get_array(), tracker.plot_stacks[0, 4])
+
+    press(actions, "d")
+    tracker._z_slider.set_val(3)
+    sy, sx = tracker._plot_args["mask_scale_yx"]
+    right_click(actions, ((4 + 0.5) * sx - 0.5, (4 + 0.5) * sy - 0.5))
+    tracker._z_slider.set_val(4)
+    right_click(actions, ((10 + 0.5) * sx - 0.5, (10 + 0.5) * sy - 0.5))
+    assert actions.list_of_cells == [[0, 2, 0], [1, 3, 0]]
+    actions.time_scroll_regular(1)
+    assert (actions.t, actions.z) == (1, 3)
+    assert actions.list_of_cells == [[0, 2, 0], [1, 3, 0]]
+    np.testing.assert_array_equal(tracker._image_artist.get_array(), tracker.plot_stacks[1, 3])
+
+    canvas = actions.fig.canvas
+    x, y = tracker._z_slider.ax.transAxes.transform((0.5, 0.5))
+    event = MouseEvent("button_press_event", canvas, x, y, button=3)
+    assert event.inaxes is tracker._z_slider.ax
+    canvas.callbacks.process(event.name, event)
+    assert actions.list_of_cells == [[0, 2, 0], [1, 3, 0]]
+    press(actions, "escape")
+    assert actions.list_of_cells == [] and actions.z == 3
+    tracker._z_slider.set_val(1)
+    assert actions.z == 0
+
+
+@pytest.mark.parametrize("key", ["plot_layout", "plot_overlap"])
+def test_removed_subplot_settings_are_rejected(key):
+    with pytest.raises(ValueError, match="The correction view displays one Z plane"):
+        check_and_fill_plot_args({key: None}, 1)
+
+
+def test_single_view_navigation_keeps_napari_batch_in_sync(tmp_path, request, monkeypatch):
+    from test_cell_discontinuities import make_tracker
+
+    napari = pytest.importorskip("napari")
+    viewer = napari.components.ViewerModel(ndisplay=3)
+    monkeypatch.setattr(napari, "Viewer", lambda **kwargs: viewer)
+    monkeypatch.setattr(napari, "current_viewer", lambda: viewer)
+    request.addfinalizer(lambda: plt.close("all"))
+    request.addfinalizer(viewer.layers.clear)
+
+    tracker = make_tracker(tmp_path, total_times=5, batch_size=3)
+    actions = tracker.PACP
+    actions.viewer3D()
+    assert np.shares_memory(actions._napari_image_layers[0].data, tracker.plot_stacks)
+    tracker._z_slider.set_val(4)
+    actions.time_scroll_regular(1)
+    assert (actions.t, actions.z) == (1, 3)
+    assert np.shares_memory(actions._napari_image_layers[0].data, tracker.plot_stacks)
+    tracker._plot_args["plot_scale"] = 0.6
+    actions.batch_scroll(1)
+    assert (actions.t, actions.tg, actions.z) == (0, 2, 3)
+
+    image = actions._napari_image_layers[0]
+    masks = actions._napari_mask_layers
+    assert np.shares_memory(image.data, tracker.plot_stacks)
+    assert image.data.shape == (3, 5, 10, 10)
+    for layer in masks:
+        assert layer.data.shape == (3, 5, 16, 16)
+        np.testing.assert_allclose(image.data_to_world((-0.5,) * 4),
+                                   layer.data_to_world((-0.5,) * 4))
+        np.testing.assert_allclose(image.data_to_world(np.asarray(image.data.shape) - 0.5),
+                                   layer.data_to_world(np.asarray(layer.data.shape) - 0.5))
+    foreground = np.any([layer.data > 0 for layer in masks], axis=0)
+    expected = np.zeros((3, 5, 16, 16), dtype=bool)
+    expected[:, :, 3:7, 3:7] = True
+    np.testing.assert_array_equal(foreground, expected)

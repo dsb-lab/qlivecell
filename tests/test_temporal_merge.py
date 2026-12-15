@@ -61,7 +61,7 @@ def test_gui_temporal_merge_preserves_observations(tracker, labels, first):
     if first:
         actions.batch_scroll(1)
     assert obj.batch_times_list_global[0] == first
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(actions, "A")
     select(obj, labels[1], first + 1)
     press(actions, "enter")
@@ -104,7 +104,7 @@ def test_gui_rejected_temporal_merge_preserves_state(tracker, capsys, times, err
     paint_cell(frames[6], 1)
     obj = tracker(frames, batch_size=6)
     actions = obj.PACP
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(actions, "M")
     for label, time in ((0, 0), (1, 1), (2, 1)):
         select(obj, label, time)

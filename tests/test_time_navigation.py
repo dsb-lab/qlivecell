@@ -57,9 +57,9 @@ class TestTimeNavigation(unittest.TestCase):
                 pa = obj.PACP
                 pa.batch_scroll(1)
                 canvas = pa.fig.canvas
-                x, y = pa.ax[0].transData.transform((4, 4))
+                x, y = pa.ax.transData.transform((4, 4))
                 cell0 = MouseEvent("button_press_event", canvas, x, y, button=3)
-                x, y = pa.ax[0].transData.transform((10, 10))
+                x, y = pa.ax.transData.transform((10, 10))
                 cell1 = MouseEvent("button_press_event", canvas, x, y, button=3)
                 before = observations(obj.jitcells)
                 daughter_label = obj.max_label + 1

@@ -15,7 +15,7 @@ from test_whole_cell_deletion import delete_whole_cell
 
 
 def split_in_time(obj, label, head, tail):
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(obj.PACP, "S")
     select(obj, label, head)
     select(obj, label, tail)
@@ -23,7 +23,7 @@ def split_in_time(obj, label, head, tail):
 
 
 def mark_mitosis(obj, members):
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(obj.PACP, "M")
     for label, time in members:
         select(obj, label, time)

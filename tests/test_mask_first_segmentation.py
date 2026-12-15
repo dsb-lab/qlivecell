@@ -322,11 +322,11 @@ def test_mask_first_tracking_and_raster_roundtrip(tmp_path, method, tracking):
     try:
         actions.z = 0
         np.testing.assert_array_equal(tracker._masks_stack[0, 0, :, :, 3] > 0, plane > 0)
-        first = get_cell_PACP(actions, SimpleNamespace(xdata=19, ydata=12))
+        first = get_cell_PACP(actions, SimpleNamespace(inaxes=actions.ax, xdata=19, ydata=12))
         assert first[0] is not None
-        assert get_cell_PACP(actions, SimpleNamespace(xdata=25, ydata=12)) == first
+        assert get_cell_PACP(actions, SimpleNamespace(inaxes=actions.ax, xdata=25, ydata=12)) == first
         for x, y in ((22, 12), (5, 5)):
-            assert get_cell_PACP(actions, SimpleNamespace(xdata=x, ydata=y)) == (None, None)
+            assert get_cell_PACP(actions, SimpleNamespace(inaxes=actions.ax, xdata=x, ydata=y)) == (None, None)
     finally:
         plt.close(actions.fig)
 

@@ -18,7 +18,7 @@ def paint_cell(frame, label):
 def delete_whole_cell(obj, label, time):
     actions = obj.PACP
     before = obj.nactions
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(actions, "D")
     select(obj, label, time)
     assert actions.list_of_cells == [[label, 0, 0]]
@@ -54,7 +54,7 @@ def test_gui_whole_cell_deletion_cleans_annotations(tracker, apoptosis, mitoses)
             paint_cell(frame, label)
     obj = tracker(frames)
     actions = obj.PACP
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     unrelated = ([[2, 3]], [[[0, 4], [1, 5], [2, 5]]]) if apoptosis or mitoses else ([], [])
     for label, time in apoptosis + unrelated[0]:
         press(actions, "A")

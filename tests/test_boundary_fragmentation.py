@@ -392,7 +392,7 @@ def test_delete_merge_split_preserves_injective_future_identities(tracker, save_
         assert pending(obj.label_correspondance_T_subs) == {t: [[0, 2]] for t in future}
         assert_effective_rasters(obj, finalized)
 
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     press(obj.PACP, "C")
     select(obj, 0, 1)
     select(obj, 1, 2)

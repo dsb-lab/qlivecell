@@ -36,9 +36,8 @@ from .core.artifitial_data_utils.AGM_data_utils import agentsim3D, agentsim2D, s
 from .core.plot.napari_tools import arboretum_napari
 from .core.plot.PA import PlotActionCellPicker, PlotActionCT
 from .core.plot.GUI.pickers import LineBuilder_lasso, LineBuilder_points
-from .core.plot.plot_extraclasses import Slider_t_batch, Slider_z
+from .core.plot.plot_extraclasses import Slider_t, Slider_t_batch
 from .core.plot.qt_platform import qt_platform
-from .core.plot.plot_iters import plotRound
 from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z, pixel_index)
 from .core.segmentation.preprocessing import check_preprocessing_args
@@ -1810,20 +1809,9 @@ class cellSegTrack(object):
 
     def add_cell(self, PACP):
         if self._err_corr_args["line_builder_mode"] == "points":
-            lines = []
-            for t in range(self.times):
-                lines.append([])
-                for z in range(self.slices):
-                    (line,) = self.PACP.ax_sel.plot(
-                        [], [], linestyle="none", marker="o", color="r", markersize=2
-                    )
-                    lines[-1].append(line)
-
-            PACP.linebuilder = LineBuilder_points(lines, PACP.z, PACP.t)
+            PACP.linebuilder = LineBuilder_points(PACP.ax, PACP.z, PACP.t, self.slices, self.times)
         else:
-            PACP.linebuilder = LineBuilder_lasso(
-                self.PACP.ax_sel, PACP.z, PACP.t, self.slices, self.times
-            )
+            PACP.linebuilder = LineBuilder_lasso(PACP.ax, PACP.z, PACP.t, self.slices, self.times)
 
     def complete_add_cell(self, PACP):
         polygons = []
@@ -2886,18 +2874,6 @@ class cellSegTrack(object):
             printfancy(c)
         printfancy("")
 
-    def plot_axis(self, _ax, img, z, t):
-        im = _ax.imshow(img, vmin=0, vmax=255)
-        im_masks = _ax.imshow(self._masks_stack[t][z])
-        im_outlines = _ax.imshow(self._outlines_stack[t][z])
-        self._imshows.append(im)
-        self._imshows_masks.append(im_masks)
-        self._imshows_outlines.append(im_outlines)
-
-        title = _ax.set_title("z = %d" % (z + 1))
-        self._titles.append(title)
-        _ = _ax.axis(False)
-
     def plot(
         self,
         plot_args=None,
@@ -2929,27 +2905,18 @@ class cellSegTrack(object):
         if update_labels:
             self.update_labels()
 
-        self._imshows = []
-        self._imshows_masks = []
-        self._imshows_outlines = []
-        self._titles = []
         self._pos_scatters = []
         self._annotations = []
-        self.list_of_cellsm = []
 
-        counter = plotRound(
-            layout=self._plot_args["plot_layout"],
-            totalsize=self.slices,
-            overlap=self._plot_args["plot_overlap"],
-            round=0,
-        )
         with qt_platform():
-            fig, ax = plt.subplots(counter.layout[0], counter.layout[1], figsize=(10, 10))
+            fig, ax = plt.subplots(figsize=(10, 10))
         fig.canvas.mpl_connect("close_event", self.on_close_plot)
 
-        if not hasattr(ax, "__iter__"):
-            ax = np.array([ax])
-        ax = ax.flatten()
+        self._image_artist = ax.imshow(self.plot_stacks[0, 0], vmin=0, vmax=255)
+        self._mask_artist = ax.imshow(self._masks_stack[0, 0])
+        self._outline_artist = ax.imshow(self._outlines_stack[0, 0])
+        self._z_title = ax.set_title("z = 1")
+        ax.axis(False)
 
         # Make a horizontal slider to control the time.
         axslide = fig.add_axes([0.10, 0.01, 0.75, 0.03])
@@ -2972,32 +2939,19 @@ class cellSegTrack(object):
         )
         self._time_slider = time_slider
 
-        # Make a horizontal slider to control the zs.
         axslide = fig.add_axes([0.10, 0.04, 0.75, 0.03])
-        sliderstr = "/%d" % (self.slices)
-
-        groupsize = len(ax)
-        max_round = max(
-            0, int(np.ceil((self.slices - groupsize) / (groupsize - counter.overlap)))
-        )
-        if len(ax) > 1:
-            zslide_val_fmt = "(%d-%d)" + sliderstr
-        else:
-            zslide_val_fmt = "%d" + sliderstr
-        z_slider = Slider_z(
+        self._z_slider = Slider_t(
             ax=axslide,
             label="z slice",
             initcolor="r",
-            valmin=0,
-            valmax=max_round,
-            valinit=0,
+            valmin=1,
+            valmax=self.slices,
+            valinit=1,
             valstep=1,
-            valfmt=zslide_val_fmt,
-            counter=counter,
-            track_color=[0, 0.7, 0, 0.5],
-            facecolor=[0, 0.7, 0, 1.0],
+            valfmt=f"%d/{self.slices}",
+            track_color=[0.8, 0.7, 0, 0.5],
+            facecolor=[0.8, 0.7, 0, 0.5],
         )
-        self._z_slider = z_slider
 
         axbutt_actions = fig.add_axes([0.0075, 0.8, 0.0825, 0.06])
         self._actions_button = Button(
@@ -3033,49 +2987,9 @@ class cellSegTrack(object):
             self.PACP = PlotActionCellPicker(fig, ax, self, mode)
         else:
             self.PACP = PlotActionCT(fig, ax, self, None)
-        self.PACP.zs = np.zeros_like(ax)
-        zidxs = np.unravel_index(range(counter.groupsize), counter.layout)
-        t = 0
+        self.replot(self.PACP)
 
-        imgs = self.plot_stacks[t]
-        sy, sx = self._plot_args["mask_scale_yx"]
-
-        # Plot all our Zs in the corresponding round
-        for z, id, _round in counter:
-            # select current z plane
-            ax[id].axis(False)
-            _ = ax[id].set_xticks([])
-            _ = ax[id].set_yticks([])
-            if z == None:
-                pass
-            else:
-                img = imgs[z, :, :]
-                self.PACP.zs[id] = z
-                self.plot_axis(ax[id], img, z, t)
-                labs = self.ctattr.Labels[t][z]
-
-                for lab in labs:
-                    cell = self._get_cell(lab)
-                    tid = cell.times.index(t)
-                    zz, x, y = cell.centers[tid]
-                    x = (x + 0.5) * sx - 0.5
-                    y = (y + 0.5) * sy - 0.5
-                    if zz == z:
-                        if self._plot_args["plot_centers"][0]:
-                            pos = ax[id].scatter([x], [y], s=1.0, c="white")
-                            self._pos_scatters.append(pos)
-                        if self._plot_args["plot_centers"][1]:
-                            ano = ax[id].annotate(str(lab), xy=(x, y), c="white")
-                            self._annotations.append(ano)
-
-        # --- Contrast slider ---
-
-        # Get the background image artists
-        images = [a.images[0] for a in ax if a.images]
-
-        # Determine intensity range
-        vmin = min(np.nanmin(im.get_array()) for im in images)
-        vmax = max(np.nanmax(im.get_array()) for im in images)
+        vmin, vmax = self._image_artist.get_array().min(), self._image_artist.get_array().max()
 
         # Create slider in the top-right corner
         ax_contrast = fig.add_axes([0.935, 0.105, 0.03, 0.8]) # (left, bottom, width, height)
@@ -3091,113 +3005,83 @@ class cellSegTrack(object):
 
         # Update displayed contrast
         def update_contrast(values):
-            for im in images:
-                im.set_clim(*values)
+            self._image_artist.set_clim(*values)
             fig.canvas.draw_idle()
 
         self._contrast_slider.on_changed(update_contrast)
 
-        plt.subplots_adjust(bottom=0.075)
+        fig.subplots_adjust(bottom=0.075)
         plt.show(block=block_plot)
 
-    def replot_axis(self, img, z, t, imid, plot_outlines=True):
-        self._imshows[imid].set_array(img)
-        self._imshows_masks[imid].set_array(self._masks_stack[t][z])
-        if plot_outlines:
-            self._imshows_outlines[imid].set_array(self._outlines_stack[t][z])
-        else:
-            self._imshows_outlines[imid].set_array(
-                np.zeros_like(self._outlines_stack[t][z])
-            )
-        self._titles[imid].set_text("z = %d" % (z + 1))
-
     def replot(self, PACP, plot_outlines=True):
-        t = PACP.t
-        counter = plotRound(
-            layout=self._plot_args["plot_layout"],
-            totalsize=self.slices,
-            overlap=self._plot_args["plot_overlap"],
-            round=PACP.cr,
-        )
-        zidxs = np.unravel_index(range(counter.groupsize), counter.layout)
-        imgs = self.plot_stacks[t]
+        t, z = PACP.t, PACP.z
+        self._image_artist.set_array(self.plot_stacks[t, z])
+        self._mask_artist.set_array(self._masks_stack[t, z])
+        self._outline_artist.set_array(self._outlines_stack[t, z])
+        self._outline_artist.set_visible(plot_outlines)
+        self._z_title.set_text(f"z = {z + 1}")
+        labs = self.ctattr.Labels[t][z]
         sy, sx = self._plot_args["mask_scale_yx"]
-        # Plot all our Zs in the corresponding round
-        for sc in self._pos_scatters:
-            sc.remove()
-        for ano in self._annotations:
-            ano.remove()
-        del self._pos_scatters[:]
-        del self._annotations[:]
-        for z, id, r in counter:
-            # select current z plane
-            if z == None:
-                img = np.zeros((*imgs.shape[1:3], 3))
-                self._imshows[id].set_array(img)
-                self._imshows_masks[id].set_array(img)
-                self._imshows_outlines[id].set_array(img)
-                self._titles[id].set_text("")
-            else:
-                img = imgs[z]
-                PACP.zs[id] = z
-                labs = self.ctattr.Labels[t][z]
-                self.replot_axis(img, z, t, id, plot_outlines=plot_outlines)
 
-                if self._plot_args["plot_centers"][0]:
-                    for lab in labs:
-                        cell = self._get_cell(lab)
-                        tid = cell.times.index(t)
-                        zz, x, y = cell.centers[tid]
+        for artist in self._pos_scatters + self._annotations:
+            artist.remove()
+        self._pos_scatters.clear()
+        self._annotations.clear()
+
+        show_centers, show_labels = self._plot_args["plot_centers"]
+        if show_centers or show_labels:
+            for lab in labs:
+                cell = self._get_cell(lab)
+                tid = cell.times.index(t)
+                zz, x, y = cell.centers[tid]
+                x = (x + 0.5) * sx - 0.5
+                y = (y + 0.5) * sy - 0.5
+
+                lab_to_display = lab
+                if zz == z:
+                    if show_centers:
+                        sc = PACP.ax.scatter([x], [y], s=1.0, c="white")
+                        self._pos_scatters.append(sc)
+                    if show_labels:
+                        # Check if cell is an immeadiate dauther and plot the corresponding label
+                        for mitoev in self.mitotic_events:
+                            for icell, mitocell in enumerate(mitoev[1:]):
+                                if cell.label == mitocell[0]:
+                                    if PACP.tg == mitoev[1]:
+                                        mother = self._get_cell(
+                                            label=mitoev[0][0]
+                                        )
+                                        lab_to_display = (
+                                            mother.label + 0.1 + icell / 10
+                                        )
+                        anno = PACP.ax.annotate(
+                            str(lab_to_display), xy=(x, y), c="white"
+                        )
+                        self._annotations.append(anno)
+
+        for mitoev in self.mitotic_events:
+            for ev in mitoev:
+                if ev[0] in labs:
+                    cell = self._get_cell(ev[0])
+                    tid = cell.times.index(t)
+                    zz, x, y = cell.centers[tid]
+                    if zz == z:
                         x = (x + 0.5) * sx - 0.5
                         y = (y + 0.5) * sy - 0.5
-
-                        lab_to_display = lab
-                        if zz == z:
-                            sc = PACP.ax[id].scatter([x], [y], s=1.0, c="white")
+                        if PACP.tg == ev[1]:
+                            sc = PACP.ax.scatter([x], [y], s=5.0, c="red")
                             self._pos_scatters.append(sc)
 
-                            if self._plot_args["plot_centers"][1]:
-                                # Check if cell is an immeadiate dauther and plot the corresponding label
-                                for mitoev in self.mitotic_events:
-                                    for icell, mitocell in enumerate(mitoev[1:]):
-                                        if cell.label == mitocell[0]:
-                                            if PACP.tg == mitoev[1]:
-                                                mother = self._get_cell(
-                                                    label=mitoev[0][0]
-                                                )
-                                                lab_to_display = (
-                                                    mother.label + 0.1 + icell / 10
-                                                )
-                                anno = PACP.ax[id].annotate(
-                                    str(lab_to_display), xy=(x, y), c="white"
-                                )
-                                self._annotations.append(anno)
-
-                for mitoev in self.mitotic_events:
-                    for ev in mitoev:
-                        if ev[0] in labs:
-                            cell = self._get_cell(ev[0])
-                            tid = cell.times.index(t)
-                            zz, x, y = cell.centers[tid]
-                            if zz == z:
-                                x = (x + 0.5) * sx - 0.5
-                                y = (y + 0.5) * sy - 0.5
-                                if PACP.tg == ev[1]:
-                                    sc = PACP.ax[id].scatter([x], [y], s=5.0, c="red")
-                                    self._pos_scatters.append(sc)
-
-                for apoev in self.apoptotic_events:
-                    if apoev[0] in labs:
-                        cell = self._get_cell(apoev[0])
-                        tid = cell.times.index(t)
-                        zz, x, y = cell.centers[tid]
-                        if zz == z:
-                            x = (x + 0.5) * sx - 0.5
-                            y = (y + 0.5) * sy - 0.5
-                            sc = PACP.ax[id].scatter([x], [y], s=5.0, c="k")
-                            self._pos_scatters.append(sc)
-
-        plt.subplots_adjust(bottom=0.075)
+        for apoev in self.apoptotic_events:
+            if apoev[0] in labs:
+                cell = self._get_cell(apoev[0])
+                tid = cell.times.index(t)
+                zz, x, y = cell.centers[tid]
+                if zz == z:
+                    x = (x + 0.5) * sx - 0.5
+                    y = (y + 0.5) * sy - 0.5
+                    sc = PACP.ax.scatter([x], [y], s=5.0, c="k")
+                    self._pos_scatters.append(sc)
 
     def update_labels_batches(self):
         printfancy("substituting labels on non-loaded batches")

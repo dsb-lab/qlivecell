@@ -36,21 +36,6 @@ class Slider_t_batch(Slider_t):
         return self.valfmt % (val, self._batch_value)
 
 
-class Slider_z(Slider_t):
-    def __init__(self, *args, counter, **kwargs):
-        self._counter = counter
-        super().__init__(*args, **kwargs)
-
-    def _format(self, val):
-        if self.valfmt is None:
-            return super()._format(val)
-        first, last = self._counter.get_first_and_last_in_round(val)
-        rows, columns = self._counter.layout
-        if rows * columns == 1:
-            return self.valfmt % first
-        return self.valfmt % (first, last)
-
-
 def stop_toolbar_navigation(event):
     toolbar = event.canvas.toolbar
     if toolbar is None or event.inaxes is None:

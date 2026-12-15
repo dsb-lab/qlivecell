@@ -142,8 +142,8 @@ class TestTiffTimeLapse(unittest.TestCase):
         self.assertEqual((tracker.PACP.t, tracker.PACP.tg), (local_t, global_t))
         expected_images = convert_to_8bit_per_channel(self.images[global_times])
         image, mask, outline = (
-            np.array(artists[0].get_array())
-            for artists in (tracker._imshows, tracker._imshows_masks, tracker._imshows_outlines)
+            np.array(artist.get_array())
+            for artist in (tracker._image_artist, tracker._mask_artist, tracker._outline_artist)
         )
         np.testing.assert_array_equal(image, expected_images[local_t, 0, 0])
         foreground = self.labels[global_t, 0] > 0
@@ -178,7 +178,7 @@ class TestTiffTimeLapse(unittest.TestCase):
                     tracker._time_slider.set_val(global_times[0] + 2)
                     frames = [self.assert_displayed_frame(tracker, global_times, 1)]
 
-                    x, y = pa.ax[0].transData.transform((8, 7))
+                    x, y = pa.ax.transData.transform((8, 7))
                     canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", canvas, key="control"))
                     canvas.callbacks.process("scroll_event", MouseEvent("scroll_event", canvas, x, y, button="down"))
                     canvas.callbacks.process("key_release_event", KeyEvent("key_release_event", canvas, key="control"))
@@ -187,7 +187,7 @@ class TestTiffTimeLapse(unittest.TestCase):
 
                     tracker._time_slider.set_val(global_times[0] + 2)
                     for x, y in ((7, 7), (7 + 8 * global_times[1], 7)):
-                        px, py = pa.ax[0].transData.transform((x, y))
+                        px, py = pa.ax.transData.transform((x, y))
                         event = MouseEvent("button_press_event", canvas, px, py, button=3)
                         canvas.callbacks.process("button_press_event", event)
                     self.assertEqual(pa.list_of_cells, [[0, 0, 1]])

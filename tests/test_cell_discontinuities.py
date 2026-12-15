@@ -196,7 +196,7 @@ class TestCellDiscontinuities(unittest.TestCase):
 
 def make_tracker(work, method="weighted_centroid", present_times=None,
                  missing_plane=None, two_cells=False, total_times=5, batch_size=10,
-                 plot_layout=(1, 1), wheel_motor="regular", batch_overlap=1, start_source=0):
+                 wheel_motor="regular", batch_overlap=1, start_source=0):
     images = work / "images"
     labels = work / "labels"
     images.mkdir(parents=True)
@@ -221,7 +221,7 @@ def make_tracker(work, method="weighted_centroid", present_times=None,
         batch_args={"batch_size": batch_size, "batch_overlap": batch_overlap,
                     "name_format": "t{:04d}", "extension": ".tif"},
         plot_args={"channels": [0], "plot_centers": [False, False],
-                   "plot_scale": 1.0, "plot_layout": plot_layout, "wheel_motor": wheel_motor},
+                   "plot_scale": 1.0, "wheel_motor": wheel_motor},
     )
     save_metadata(obj.metadata, obj.path_to_save)
     obj.load(restore_metadata=False)
@@ -253,10 +253,10 @@ def delete_planes(obj, targets):
     for label, t, z in targets:
         pacp = obj.PACP
         pacp.time_scroll_regular(t - pacp.t)
-        obj._z_slider.set_val(z)
+        obj._z_slider.set_val(z + 1)
         pacp.fig.canvas.draw()
         xy = 4 if label == 0 else 10
-        x, y = pacp.ax[0].transData.transform((xy, xy))
+        x, y = pacp.ax.transData.transform((xy, xy))
         event = MouseEvent("button_press_event", pacp.fig.canvas, x, y, button=3)
         pacp.fig.canvas.callbacks.process("button_press_event", event)
     assert sorted(obj.PACP.list_of_cells) == sorted([[lab, z, t] for lab, t, z in targets])

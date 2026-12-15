@@ -2,7 +2,6 @@ import gc
 import time
 from copy import copy
 
-import matplotlib as mtp
 import numpy as np
 from numba import typeof
 from numba.typed import List
@@ -14,21 +13,9 @@ from ..tools.save_tools import save_cells_to_labels_stack
 from ..tools.tools import printfancy
 from .napari_tools import get_whole_lineage
 from .qt_platform import qt_platform
-from .GUI.pickers import (CellPicker, CellPicker_CM, CellPicker_CP,
-                      SubplotPicker_add)
+from .GUI.pickers import CellPicker, CellPicker_CM, CellPicker_CP
 from .GUI.scroll_handling import SmoothWheelMotor, RegularWheelMotor
 from .plotting import get_dif_nested_list, pixel_index
-
-
-def get_axis_PACP(PACP, event):
-    for id, ax in enumerate(PACP.ax):
-        if event.inaxes == ax:
-            PACP.current_subplot = id
-            PACP.ax_sel = ax
-            PACP.z = PACP.zs[id]
-            return True
-        else:
-            return False
 
 
 def get_point_PACP(native_yx, display_yx, event):
@@ -48,6 +35,8 @@ def get_point_PACP(native_yx, display_yx, event):
 
 
 def get_cell_PACP(PACP, event, block=True):
+    if event.inaxes is not PACP.ax:
+        return None, None
     picked_point = get_point_PACP(PACP._native_yx, PACP._plot_stack.shape[2:4], event)
     if picked_point is None:
         return None, None
@@ -93,13 +82,10 @@ class PlotAction:
 
         self.current_state = None
         self.past_state = None
-        self.current_subplot = None
         self.bn = 0
-        self.cr = 0
         self.t = 0
         self.tg = 0  # t global
-        self.zs = []
-        self.z = None
+        self.z = 0
 
         # Point to CT variables
         self.path_to_save = CT.path_to_save
@@ -124,7 +110,7 @@ class PlotAction:
                 scroll_scale = 4.0,
             )
             
-            self.motor_z = RegularWheelMotor(self.cr_scroll_regular, **self.profile_precise)
+            self.motor_z = RegularWheelMotor(self.z_scroll, **self.profile_precise)
             self.motor_t = RegularWheelMotor(self.time_scroll_regular, **self.profile_precise)
 
         elif CT._plot_args["wheel_motor"] == "smooth":
@@ -149,7 +135,7 @@ class PlotAction:
             )
 
             # Two motors: one for z, one for t
-            self.motor_z = SmoothWheelMotor(fig, self.cr_scroll_smooth, fps=60, **self.profile_precise)
+            self.motor_z = SmoothWheelMotor(fig, self.z_scroll, fps=60, **self.profile_precise)
             self.motor_t = SmoothWheelMotor(fig, self.time_scroll_smooth, fps=60, **self.profile_precise)
 
         else: 
@@ -201,10 +187,8 @@ class PlotAction:
         self._time_slider.on_changed(self.update_slider_t)
         self.set_val_t_slider = CT._time_slider.set_val
 
-        CT._z_slider.on_changed(self.update_slider_z)
-        self.set_val_z_slider = CT._z_slider.set_val
-
-        self.max_round = CT._z_slider.valmax
+        self._z_slider = CT._z_slider
+        self._z_slider.on_changed(self.update_slider_z)
         self.get_size()
         self.mode = mode
         self.plot_outlines = True
@@ -328,11 +312,11 @@ class PlotAction:
             self.CTreplot(self, plot_outlines=self.plot_outlines)
             self.update()
 
-    # The function to be called anytime a z-slider's value changes
-    def update_slider_z(self, cr):
-        self.cr = cr
+    def update_slider_z(self, value):
+        self.z = int(value) - 1
         self.CTreplot(self, plot_outlines=self.plot_outlines)
         self.update()
+        self.fig.canvas.draw_idle()
 
     def reset_state(self):
         if self.current_state != None:
@@ -342,14 +326,11 @@ class PlotAction:
 
             self._reset_CP()
 
-            self.current_subplot = None
             self.ctrl_is_held = False
             self.shift_is_held = False
             self.tab_is_held = False
             self.past_state = self.current_state
             self.current_state = None
-            self.ax_sel = None
-            self.z = None
             self.visualization()
 
     def time_scroll_regular(self, delta: int):
@@ -367,13 +348,9 @@ class PlotAction:
         if self.current_state == "SCL":
             self.current_state = None
 
-    def cr_scroll_regular(self, delta: int):
-        self.cr = self.cr - delta
-        
-        self.cr = max(self.cr, 0)
-        self.cr = min(self.cr, self.max_round)
-        self.set_val_z_slider(self.cr)
-
+    def z_scroll(self, delta: int):
+        plane = int(self._z_slider.val) - delta
+        self._z_slider.set_val(max(1, min(self._plot_stack.shape[1], plane)))
         if self.current_state == "SCL":
             self.current_state = None
 
@@ -389,13 +366,6 @@ class PlotAction:
 
         # If slider callbacks redraw the view, you may not need this.
         # But draw_idle is usually safe and makes it smooth.
-        self.fig.canvas.draw_idle()
-
-    def cr_scroll_smooth(self, delta: int):
-        # keep your sign convention: you had up => cr-1, down => cr+1
-        self.cr = self.cr - delta
-        self.cr = max(0, min(self.max_round, self.cr))
-        self.set_val_z_slider(self.cr)
         self.fig.canvas.draw_idle()
 
     def batch_scroll(self, delta: int):
@@ -459,7 +429,7 @@ class PlotAction:
             return
 
         # Decide axis (ctrl => time, otherwise z)
-        motor = self.motor_t if self.ctrl_is_held or self.max_round == 0 else self.motor_z
+        motor = self.motor_t if self.ctrl_is_held or self._plot_stack.shape[1] == 1 else self.motor_z
 
         # Decide speed profile (shift => fast)
         if self.shift_is_held:
@@ -654,11 +624,8 @@ class PlotActionCT(PlotAction):
                 del self.CTlist_of_cells[:]
                 del self.CTmito_cells[:]
 
-                self.current_subplot = None
                 self.past_state = self.current_state
                 self.current_state = None
-                self.ax_sel = None
-                self.z = None
                 self.CTreplot(self, plot_outlines=self.plot_outlines)
                 self.visualization()
 
@@ -678,21 +645,12 @@ class PlotActionCT(PlotAction):
                     return
                 self.past_state = self.current_state
                 if self.current_state == "add":
-                    if self.current_subplot != None:
-                        if self.CTcomplete_add_cell(self) is False:
-                            return
-                    try:
-                        self.CP.stopit()
-                        delattr(self, "CP")
-                    except AttributeError:
-                        pass
+                    if self.CTcomplete_add_cell(self) is False:
+                        return
                     self._stop_drawing()
 
                     del self.list_of_cells[:]
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
 
@@ -703,10 +661,7 @@ class PlotActionCT(PlotAction):
                     delattr(self, "CP")
 
                     del self.list_of_cells[:]
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
 
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
 
@@ -719,10 +674,7 @@ class PlotActionCT(PlotAction):
                     delattr(self, "CP")
 
                     del self.list_of_cells[:]
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
 
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
 
@@ -731,10 +683,7 @@ class PlotActionCT(PlotAction):
                 elif self.current_state == "Com":
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     del self.CTlist_of_cells[:]
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
@@ -743,10 +692,7 @@ class PlotActionCT(PlotAction):
                     self.CP.stopit()
                     delattr(self, "CP")
                     del self.list_of_cells[:]
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
 
@@ -755,10 +701,7 @@ class PlotActionCT(PlotAction):
                     self.CP.stopit()
                     delattr(self, "CP")
                     del self.list_of_cells[:]
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
 
@@ -766,10 +709,7 @@ class PlotActionCT(PlotAction):
                     self.CTseparate_cells_t()
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     del self.CTlist_of_cells[:]
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
@@ -794,10 +734,7 @@ class PlotActionCT(PlotAction):
                     self.CTmitosis()
                     self.CP.stopit()
                     delattr(self, "CP")
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     del self.CTmito_cells[:]
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
@@ -806,10 +743,7 @@ class PlotActionCT(PlotAction):
                     self.CP.stopit()
                     delattr(self, "CP")
                     self.CTselect_jitcells(self.list_of_cells)
-                    self.current_subplot = None
                     self.current_state = None
-                    self.ax_sel = None
-                    self.z = None
                     del self.list_of_cells[:]
                     self.CTreplot(self, plot_outlines=self.plot_outlines)
                     self.visualization()
@@ -821,15 +755,9 @@ class PlotActionCT(PlotAction):
                 else:
                     self.visualization()
 
-                self.current_subplot = None
                 self.current_state = None
-                self.ax_sel = None
-                self.z = None
 
     def _stop_drawing(self):
-        if hasattr(self, "patch"):
-            self.fig.patches.remove(self.patch)
-            del self.patch
         if hasattr(self, "linebuilder"):
             self.linebuilder.stopit()
             del self.linebuilder
@@ -842,7 +770,6 @@ class PlotActionCT(PlotAction):
     def update(self):
         start = time.time()
         if self.current_state == "add" and hasattr(self, "linebuilder"):
-            self.z = self.zs[self.current_subplot]
             if (self.linebuilder.t, self.linebuilder.z) != (self.t, self.z):
                 self.linebuilder.reset(self.z, self.t)
         if self.current_state in ["apo", "Com", "mit", "Sep"]:
@@ -1055,9 +982,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.cell_picking_callback)
 
     def cell_picking_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
 
         if lab is None:
@@ -1228,9 +1152,6 @@ class PlotActionCT(PlotAction):
         self.reploting()
 
     def block_cells_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event, block=False)
         if lab is None:
             return
@@ -1256,46 +1177,9 @@ class PlotActionCT(PlotAction):
 
     def add_cells(self):
         self.title.set(text="ADD CELL MODE", ha="left", x=0.01)
-        if isinstance(getattr(self, "CP", None), SubplotPicker_add):
-            self.current_subplot = self.CP.current_subplot
-        else:
-            self._reset_CP()
-        if len(self.ax) == 1:
-            self.current_subplot = 0
-        if self.current_subplot == None:
-            self.instructions.set(text="Double left-click to select Z-PLANE")
-            self.instructions.set_backgroundcolor((0.0, 1.0, 0.0, 0.4))
-            self.fig.patch.set_facecolor((0.0, 1.0, 0.0, 0.1))
-            self.CP = SubplotPicker_add(
-                self.ax, self.fig.canvas, self.zs, self.add_cells
-            )
-        else:
-            self.ax_sel = self.ax[self.current_subplot]
-            bbox = self.ax_sel.get_window_extent()
-            self.patch = mtp.patches.Rectangle(
-                (bbox.x0 - bbox.width * 0.1, bbox.y0 - bbox.height * 0.1),
-                bbox.width * 1.2,
-                bbox.height * 1.2,
-                fill=True,
-                color=(0.0, 1.0, 0.0),
-                alpha=0.4,
-                zorder=-1,
-                transform=None,
-                figure=self.fig,
-            )
-            self.fig.patches.extend([self.patch])
-            self.instructions.set(
-                text="Right click to add points. Press ENTER when finished"
-            )
-            self.instructions.set_backgroundcolor((0.0, 1.0, 0.0, 0.4))
-            self.update()
-
-            if len(self.zs) == 1:
-                self.z = self.zs[0]
-            else:
-                self.z = self.CP.z
-
-            self.CTadd_cell(self)
+        self.instructions.set(text="Right click to add points. Press ENTER when finished")
+        self.instructions.set_backgroundcolor((0.0, 1.0, 0.0, 0.4))
+        self.CTadd_cell(self)
 
     def delete_cells(self):
         self._reset_CP()
@@ -1308,10 +1192,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.delete_cells_callback)
 
     def delete_cells_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1359,9 +1239,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.delete_cells_in_batch_callback)
 
     def delete_cells_in_batch_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1383,9 +1260,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.join_cells_callback)
 
     def join_cells_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1421,9 +1295,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.combine_cells_z_callback)
 
     def combine_cells_z_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1456,9 +1327,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.combine_cells_t_callback)
 
     def combine_cells_t_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1489,9 +1357,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.separate_cells_t_callback)
 
     def separate_cells_t_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1532,9 +1397,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.mitosis_callback)
 
     def mitosis_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1579,9 +1441,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.apoptosis_callback)
 
     def apoptosis_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return
@@ -1613,9 +1472,6 @@ class PlotActionCT(PlotAction):
         self.CP = CellPicker(self.fig.canvas, self.pick_cells_callback)
 
     def pick_cells_callback(self, event):
-        inaxis = get_axis_PACP(self, event)
-        if not inaxis:
-            return
         lab, z = get_cell_PACP(self, event)
         if lab is None:
             return

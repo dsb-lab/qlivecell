@@ -7,7 +7,7 @@ import pytest
 from qlivecell.celltrack.core.tools.save_tools import read_split_times
 from test_cell_discontinuities import observations, press
 from test_join_cells import paint, plane_cells, rectangle, tracker
-from test_manual_polygon_geometry import draw_box_on_subplot
+from test_manual_polygon_geometry import draw_box
 from test_outline_boundaries import reference_boundary, xy_array
 
 
@@ -132,12 +132,12 @@ def test_gui_overlap_keeps_draft_and_allows_corrected_addition(tracker, capsys, 
     actions = obj.PACP
     actions.batch_scroll(1)
     obj._time_slider.set_val(4)
-    obj._z_slider.set_val(2)
+    obj._z_slider.set_val(3)
     assert (actions.t, actions.tg) == (1, 3)
     obj._err_corr_args["line_builder_mode"] = mode
     actions.fig.canvas.draw()
     press(actions, "a")
-    draw_box_on_subplot(actions, mode, 5, 4, 0)
+    draw_box(actions, mode, 5, 4)
     builder = actions.linebuilder
     before = addition_state(obj)
 
@@ -154,7 +154,7 @@ def test_gui_overlap_keeps_draft_and_allows_corrected_addition(tracker, capsys, 
     else:
         assert len(builder.vertices[1][2]) == 5
 
-    mask = draw_box_on_subplot(actions, mode, 9, 3, 0)
+    mask = draw_box(actions, mode, 9, 3)
     press(actions, "enter")
     assert actions.current_state is None
     added, = [cell for cell in obj.jitcells if cell.label != 0]
