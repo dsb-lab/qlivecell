@@ -899,7 +899,8 @@ class cellSegTrack(object):
         label_scope : str, optional
             With "stack" (default), equal IDs within one ZYX observation
             are one object. With "plane", equal IDs are one object only
-            within an XY plane. IDs are independent across observations.
+            within an XY plane. With "track", equal IDs are one object
+            throughout the experiment, including across empty observations.
         axes : str or None, optional
             Layout of the array, or of each observation for an iterable.
             Infer the layout from the native shape when unambiguous.
@@ -912,9 +913,10 @@ class cellSegTrack(object):
 
         Returns
         -------
-        list of dict or list of list of dict
+        dict, list of dict or list of list of dict
             For "stack", one dictionary per observation. For "plane", a list
             of dictionaries in Z order per observation, including empty planes.
+            For "track", one dictionary for the complete experiment.
             Each dictionary maps external object IDs to the positive values
             initially stored in the result raster. Background is stored as zero
             and omitted. The logical cell label is one less than the stored
@@ -927,9 +929,10 @@ class cellSegTrack(object):
         inference, tracking or opening the results. The input arrays are
         unchanged. Labels are remapped one observation at a time.
         """
-        if not isinstance(label_scope, str) or label_scope not in ("stack", "plane"):
-            raise ValueError('import_segmentation only supports label_scope="stack" or "plane".')
+        if not isinstance(label_scope, str) or label_scope not in ("stack", "plane", "track"):
+            raise ValueError('import_segmentation only supports label_scope="stack", "plane" or "track".')
         plane_scope = label_scope == "plane"
+        track_scope = label_scope == "track"
         if axes is not None and (not isinstance(axes, str) or axes not in ("YX", "ZYX", "TYX", "TZYX")):
             raise ValueError("Segmentation axes must be YX, ZYX, TYX or TZYX.")
         if background_label is not None:
@@ -976,7 +979,7 @@ class cellSegTrack(object):
                 if entry.name != "backup" or not entry.is_dir(follow_symlinks=False) or os.listdir(entry.path):
                     raise FileExistsError("Import requires a fresh results directory with at most an empty backup folder.")
 
-        mapping = []
+        mapping = {} if track_scope else []
         max_label = -1
         with TemporaryDirectory(dir=self.path_to_save) as staging:
             for t, source_index in enumerate(self.source_indices):
@@ -1010,20 +1013,30 @@ class cellSegTrack(object):
                     object_values = values[is_object]
                     if len(object_values) and object_values[0] < 0:
                         raise ValueError(f"Segmentation for observation {t} contains negative labels.")
-                    last_label = _require_label_capacity(max_label, len(object_values))
+                    if track_scope:
+                        object_labels = np.empty(len(object_values), dtype=LABEL_DTYPE)
+                        for i, value in enumerate(object_values):
+                            external_id = int(value)
+                            if external_id not in mapping:
+                                max_label = _require_label_capacity(max_label, 1)
+                                mapping[external_id] = max_label + 1
+                            object_labels[i] = mapping[external_id]
+                    else:
+                        last_label = _require_label_capacity(max_label, len(object_values))
+                        object_labels = np.arange(max_label + 2, last_label + 2, dtype=LABEL_DTYPE)
+                        section_maps.append({int(label): int(value) for label, value in zip(object_values, object_labels)})
+                        max_label = last_label
                     stored = np.zeros(len(values), dtype=LABEL_DTYPE)
-                    new_values = np.arange(max_label + 2, last_label + 2, dtype=LABEL_DTYPE)
-                    stored[is_object] = new_values
+                    stored[is_object] = object_labels
                     compact = stored[inverse.reshape(section.shape)]
                     if plane_scope:
                         labels[z] = compact
                     else:
                         labels = compact
-                    section_maps.append({int(label): int(value) for label, value in zip(object_values, new_values)})
-                    del section, values, inverse, is_object, object_values, compact, stored, new_values
-                    max_label = last_label
+                    del section, values, inverse, is_object, object_values, compact, stored, object_labels
 
-                mapping.append(section_maps if plane_scope else section_maps[0])
+                if not track_scope:
+                    mapping.append(section_maps if plane_scope else section_maps[0])
                 save_labels_stack(labels[None, ...], staging, [source_index], split_times=True)
                 del raster, sections, labels
 

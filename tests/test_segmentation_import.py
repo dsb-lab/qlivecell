@@ -187,7 +187,7 @@ def test_track_imported_results_with_empty_observations(tmp_path, method, all_em
     ("array-shape", ValueError, "native experiment"),
     ("path", TypeError, "loaded NumPy arrays"),
     ("unknown", ValueError, "only supports"),
-    ("track", ValueError, "only supports"),
+    ("volume", ValueError, "only supports"),
 ])
 def test_invalid_import_leaves_destination_empty(tmp_path, kind, error, message):
     native = np.ones((2, 1, 5, 8), dtype=np.uint16)
@@ -531,4 +531,172 @@ def test_import_plane_scope_leaves_destination_intact(tmp_path, failure):
         assert path.read_bytes() == b"previous result"
         assert sorted(path.name for path in results.iterdir()) == ["0.npy", "backup"]
         return
+    assert sorted(path.name for path in results.iterdir()) == ["backup"]
+
+
+def test_import_track_scope_single_yx_image(tmp_path):
+    image = np.array([[0, 7, 7], [20, 0, 7]], dtype=np.uint16)
+    tracker, results, _ = experiment(tmp_path, image[None, None])
+    assert tracker.import_segmentation(image, label_scope="track") == {7: 1, 20: 2}
+    np.testing.assert_array_equal(np.load(results / "0.npy"), [[[0, 1, 1], [2, 0, 1]]])
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_import_track_scope_reopens_global_identities(tmp_path, stream):
+    wide = 2**64 - 1
+    native = np.zeros((7, 3, 8, 12), dtype=np.uint64)
+    native[[0, 4], 0, 1:5, 1:5] = 7
+    native[[0, 4], 0, 2, 2] = 0
+    native[[0, 4], 0, 0, 0] = 7
+    native[[0, 4], 2, 5, 1] = 7
+    native[:2, 1, 2:4, 6:9] = wide
+    native[[1, 4, 6], 2, 1:3, 8:10] = 2
+    native[5, 0, 1:3, 5:7] = 150_000
+    before = native.copy()
+    expected_mapping = {7: 1, wide: 2, 2: 3, 150_000: 4}
+    expected = np.zeros(native.shape, dtype=np.uint16)
+    for external, stored in expected_mapping.items():
+        expected[native == external] = stored
+
+    tracker, results, sources = experiment(tmp_path, native, directory=True)
+    source_bytes = [path.read_bytes() for path in sources]
+    if stream:
+        def frames():
+            frame = np.empty_like(native[0])
+            for t, source in enumerate(native):
+                frame[:] = source
+                yield frame
+                np.testing.assert_array_equal(frame, source)
+                assert not (results / f"{t + 10}.npy").exists()
+                assert not (results / "info.json").exists()
+        observations = frames()
+        axes = "ZYX"
+    else:
+        observations = native
+        axes = "TZYX"
+
+    with (patch.object(tracker, "segment", side_effect=AssertionError("inference")),
+          patch.object(tracker, "track", side_effect=AssertionError("tracking")),
+          patch.object(tracker, "load", side_effect=AssertionError("reopening"))):
+        assert tracker.import_segmentation(observations, label_scope="track", axes=axes) == expected_mapping
+
+    paths = [results / f"{t}.npy" for t in range(10, 17)]
+    assert set(results.glob("*.npy")) == set(paths)
+    assert load_CT_info(str(results)).source["source_indices"] == list(range(10, 17))
+    saved = [np.load(path) for path in paths]
+    assert all(raster.dtype == np.uint16 for raster in saved)
+    np.testing.assert_array_equal(saved, expected)
+
+    reopened = cellSegTrack(str(sources[0].parent), str(results), batch_args={"name_format": "frame{:04d}"})
+    reopened.load(batch_args={"batch_size": 7, "batch_overlap": 0})
+    check_reopened_masks(reopened, expected)
+    assert {cell.label + 1: (list(cell.times), [list(zs) for zs in cell.zs]) for cell in reopened.jitcells} == {
+        1: ([0, 4], [[0, 2], [0, 2]]), 2: ([0, 1], [[1], [1]]),
+        3: ([1, 4, 6], [[2], [2], [2]]), 4: ([5], [[0]]),
+    }
+    assert not reopened.mitotic_events and not reopened.apoptotic_events
+
+    reopened.load(batch_args={"batch_size": 2, "batch_overlap": 0})
+    batches = [[0, 1], [2, 3], [4, 5], [6]]
+    assert reopened.batch_all_rounds_times == batches
+    for batch in (2, 1, 3, 0):
+        reopened.set_batch(batch_number=batch, plotting=False)
+        assert reopened.batch_times_list_global == batches[batch]
+        check_reopened_masks(reopened, expected[batches[batch]])
+    np.testing.assert_array_equal([np.load(path) for path in paths], expected)
+    np.testing.assert_array_equal(native, before)
+    assert [path.read_bytes() for path in sources] == source_bytes
+
+
+@pytest.mark.parametrize("label_scope, mapping, stored", [
+    ("plane", [[{7: 1}, {7: 2}], [{7: 3}, {7: 4}]], [[1, 2], [3, 4]]),
+    ("stack", [{7: 1}, {7: 2}], [[1, 1], [2, 2]]),
+    ("track", {7: 1}, [[1, 1], [1, 1]]),
+])
+def test_import_track_scope_compared_with_plane_and_stack(tmp_path, label_scope, mapping, stored):
+    native = np.full((2, 2, 4, 5), 7, dtype=np.uint16)
+    tracker, results, sources = experiment(tmp_path, native)
+    assert tracker.import_segmentation(native, label_scope=label_scope) == mapping
+    expected = np.empty(native.shape, dtype=np.uint16)
+    expected[:] = np.array(stored)[:, :, None, None]
+    np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(2)], expected)
+    reopened = cellSegTrack(str(sources[0]), str(results))
+    reopened.load()
+    check_reopened_masks(reopened, expected)
+
+
+@pytest.mark.parametrize("dtype, pixels, background, mapping, stored", [
+    (np.uint8, [[0, 7], [0, 7]], 0, {7: 1}, [[0, 1], [0, 1]]),
+    (np.uint8, [[0, 7], [7, 0]], None, {0: 1, 7: 2}, [[1, 2], [2, 1]]),
+    (np.uint8, [[0, 255], [7, 0]], 255, {0: 1, 7: 2}, [[1, 0], [2, 1]]),
+    (np.int16, [[0, -1], [7, 0]], -1, {0: 1, 7: 2}, [[1, 0], [2, 1]]),
+    (np.uint8, [[0, 255], [255, 0]], -1, {0: 1, 255: 2}, [[1, 2], [2, 1]]),
+    (np.uint64, [[0, 2**64 - 1], [2**64 - 2, 0]], np.uint64(2**64 - 2),
+     {0: 1, 2**64 - 1: 2}, [[1, 2], [0, 1]]),
+    (np.uint8, [[255, 255], [255, 255]], 255, {}, [[0, 0], [0, 0]]),
+])
+def test_import_track_scope_background(tmp_path, dtype, pixels, background, mapping, stored):
+    native = np.array(pixels, dtype=dtype).reshape(2, 1, 1, 2)
+    tracker, results, sources = experiment(tmp_path, native)
+    assert tracker.import_segmentation(native[:, 0], label_scope="track", background_label=background) == mapping
+    expected = np.array(stored, dtype=np.uint16).reshape(native.shape)
+    np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(2)], expected)
+    if not mapping:
+        reopened = cellSegTrack(str(sources[0]), str(results))
+        reopened.load()
+        check_reopened_masks(reopened, expected)
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_import_track_scope_global_capacity(tmp_path, overflow):
+    count = MAX_CELL_LABEL + 1
+    ids = np.arange(1, count + 1, dtype=np.uint64) * 1000
+    native = np.zeros((3, 1, 256, 256), dtype=np.uint64)
+    native[0].flat[:count] = ids
+    native[1].flat[1:] = ids[::-1]
+    native[2, 0, 1, 1] = ids[-1]
+    if overflow:
+        native[2, 0, 1, 2] = 2**64 - 1
+    tracker, results, _ = experiment(tmp_path, native)
+
+    if overflow:
+        with pytest.raises(OverflowError, match="Maximum cell label capacity"):
+            tracker.import_segmentation(native, label_scope="track")
+        assert sorted(path.name for path in results.iterdir()) == ["backup"]
+    else:
+        mapping = tracker.import_segmentation(native, label_scope="track")
+        assert mapping == {i * 1000: i for i in range(1, count + 1)}
+        expected = np.zeros(native.shape, dtype=np.uint16)
+        expected[0].flat[:count] = np.arange(1, count + 1, dtype=np.uint16)
+        expected[1].flat[1:] = expected[0].ravel()[:count][::-1]
+        expected[2, 0, 1, 1] = count
+        np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(3)], expected)
+
+
+@pytest.mark.parametrize("failure", ["missing", "excess", "negative", "existing", "boolean", "float"])
+def test_import_track_scope_leaves_destination_intact(tmp_path, failure):
+    native = np.zeros((2, 2, 4, 5), dtype=np.int16)
+    tracker, results, _ = experiment(tmp_path, native)
+    if failure == "missing":
+        with pytest.raises(ValueError, match="Missing segmentation for observation 1"):
+            tracker.import_segmentation([native[0]], label_scope="track", background_label=-1)
+    elif failure == "excess":
+        with pytest.raises(ValueError, match="More segmentation observations"):
+            tracker.import_segmentation([native[0], native[1], native[1]], label_scope="track")
+    elif failure == "negative":
+        native[1, 1, 0, 0] = -2
+        with pytest.raises(ValueError, match="observation 1 contains negative labels"):
+            tracker.import_segmentation(native, label_scope="track", background_label=-1)
+    elif failure == "existing":
+        path = results / "0.npy"
+        path.write_bytes(b"previous result")
+        with pytest.raises(FileExistsError, match="fresh results directory"):
+            tracker.import_segmentation(native, label_scope="track")
+        assert path.read_bytes() == b"previous result"
+        assert sorted(path.name for path in results.iterdir()) == ["0.npy", "backup"]
+        return
+    else:
+        background = True if failure == "boolean" else 0.0
+        with pytest.raises(TypeError, match="background_label must be an integer or None"):
+            tracker.import_segmentation(native, label_scope="track", background_label=background)
     assert sorted(path.name for path in results.iterdir()) == ["backup"]
