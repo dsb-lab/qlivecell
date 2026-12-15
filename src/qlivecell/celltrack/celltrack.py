@@ -94,7 +94,7 @@ from .core.tools.input_tools import (_read_segmentation_file, _rescale_bounds, _
                                      inspect_tiff_source, resolve_image_files,
                                      separate_times_hyperstack, tif_reader_5D,
                                      validate_tiff_sequence)
-from .core.tools.save_tools import (load_CT_info, read_split_times,
+from .core.tools.save_tools import (_check_label_raster_shapes, load_CT_info, read_split_times,
                                     save_4Dstack_labels,read_split_vectors,
                                     save_cells_to_labels_stack, save_CT_info, save_labels_stack,
                                     substitute_labels)
@@ -480,6 +480,7 @@ class cellSegTrack(object):
                 self.path_to_save,
                 (self.source_indices[t] for t in self.batch_times_list_global),
                 extension=".npy",
+                expected_shape=(self.slices, *self.stack_dims),
             )
 
             # If first round, keep the unique labels for all times,
@@ -535,28 +536,42 @@ class cellSegTrack(object):
         force=False,
         sub_labels=True,
     ):
+        expected_shape = (self.slices, *self.stack_dims)
         if update_labels:
-            self.update_labels()
+            _check_label_raster_shapes(
+                self.path_to_save,
+                (self.source_indices[t] for t in self.batch_times_list_global),
+                expected_shape,
+            )
+        if batch_number is None:
+            batch_number = max(self.batch_number + batch_change, 0)
+            batch_number = min(batch_number, self.batch_rounds - 1)
+        elif self.batch_number == batch_number and not force:
+            if update_labels:
+                self.update_labels()
+            return
 
-        if batch_number is not None:
-            if self.batch_number == batch_number:
-                if not force:
-                    return
-            self.batch_number = batch_number
-
-        else:
-            self.batch_number = max(self.batch_number + batch_change, 0)
-            self.batch_number = min(self.batch_number, self.batch_rounds - 1)
-
-        printfancy()
-        printfancy("setting batch to batch number {}".format(self.batch_number + 1))
-        first = (self.batch_size * self.batch_number) - (
-            self.batch_overlap * self.batch_number
+        first = (self.batch_size * batch_number) - (
+            self.batch_overlap * batch_number
         )
         last = first + self.batch_size
         last = min(last, self.total_times)
 
         times = [t for t in range(first, last)]
+        if update_labels or (sub_labels and init_cells):
+            # A raster with no pending substitution can still prevent opening the batch.
+            _check_label_raster_shapes(
+                self.path_to_save,
+                (self.source_indices[t] for t in times
+                 if not update_labels or t not in self.batch_times_list_global),
+                expected_shape,
+            )
+        if update_labels:
+            self.update_labels()
+
+        self.batch_number = batch_number
+        printfancy()
+        printfancy("setting batch to batch number {}".format(self.batch_number + 1))
 
         self.batch_times_list = range(len(times))
         self.batch_times_list_global = times
@@ -570,6 +585,7 @@ class cellSegTrack(object):
                 self.path_to_save,
                 self.label_correspondance_T_subs,
                 self.source_indices,
+                expected_shape=expected_shape,
             )
 
         # Reset label substitution for current batch
@@ -630,6 +646,7 @@ class cellSegTrack(object):
             self.path_to_save,
             (self.source_indices[t] for t in self.batch_times_list_global),
             extension=".npy",
+            expected_shape=(self.slices, *self.stack_dims),
         )
 
         self.jitcells = extract_jitcells_from_label_stack(labels)
@@ -1097,6 +1114,7 @@ class cellSegTrack(object):
 
     def _track_sequence(self, lateral_scale, dist_th, z_th, z_scale):
         printfancy("computing tracking...")
+        expected_shape = (self.slices, *self.stack_dims)
         totalsize = self.total_times
         bsize = 2
         boverlap = 1
@@ -1122,6 +1140,7 @@ class cellSegTrack(object):
                     self.path_to_save,
                     (self.source_indices[t] for t in times),
                     extension=".npy",
+                    expected_shape=expected_shape,
                 )
                 label_correspondance_T.append(_as_label_changes([]))
             else:
@@ -1131,6 +1150,7 @@ class cellSegTrack(object):
                     self.path_to_save,
                     [self.source_indices[times[-1]]],
                     extension=".npy",
+                    expected_shape=expected_shape,
                 )[0]
 
             IMGS = read_split_times(
@@ -1183,7 +1203,7 @@ class cellSegTrack(object):
 
         substitute_labels(
             0, len(label_correspondance_T), self.path_to_save, label_correspondance_T,
-            self.source_indices,
+            self.source_indices, expected_shape=expected_shape,
         )
 
     def init_cells_segmentation(
@@ -3166,6 +3186,14 @@ class cellSegTrack(object):
     def update_labels_batches(self):
         printfancy("substituting labels on non-loaded batches")
         if self.save_cells:
+            expected_shape = (self.slices, *self.stack_dims)
+            # Saving this batch can create substitutions for any later observation.
+            _check_label_raster_shapes(
+                self.path_to_save,
+                (self.source_indices[t] for t in range(self.total_times)
+                 if t >= self.batch_times_list_global[0] or len(self.label_correspondance_T_subs[t])),
+                expected_shape,
+            )
             self.update_labels()
             substitute_labels(
                 0,
@@ -3173,6 +3201,7 @@ class cellSegTrack(object):
                 self.path_to_save,
                 self.label_correspondance_T_subs,
                 self.source_indices,
+                expected_shape=expected_shape,
             )
             self.label_correspondance_T_subs = List(
                 [np.empty((0, 2), dtype="uint16") for t in range(self.total_times)]

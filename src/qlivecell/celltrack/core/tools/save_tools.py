@@ -271,9 +271,22 @@ def save_4Dstack_labels(path, filename, cells, CT_info, imagejformat="TZYX"):
                 planarconfig="contig", extrasamples=(), metadata=metadata)
 
 
+def _read_label_raster(path, expected_shape, mmap_mode=None):
+    labels = np.load(path, mmap_mode=mmap_mode)
+    if expected_shape is not None and labels.shape != expected_shape:
+        raise ValueError(f"{path}: expected label raster shape {expected_shape}, got {labels.shape}.")
+    return labels
+
+
+def _check_label_raster_shapes(path_to_save, source_indices, expected_shape):
+    """Check saved shapes using read-only mappings without reading the pixels."""
+    for source_index in source_indices:
+        _read_label_raster(path_to_save + f"{source_index}.npy", expected_shape, mmap_mode="r")
+
+
 def read_split_times(
     path_data, times, name_format="{}", extension=".tif", channels=None, axes=None,
-    dtype=None, intensity_range=None, image_files=None,
+    dtype=None, intensity_range=None, image_files=None, *, expected_shape=None,
 ):
     """Read selected times from one TIFF or a directory with one TIFF per time.
 
@@ -284,6 +297,7 @@ def read_split_times(
     image_files list. If omitted, resolve that list from path_data.
     Check selected frames before channel selection and stacking.
     For label rasters, times supplies the source indices used in the .npy filenames.
+    If supplied, expected_shape is the native ZYX shape of each label raster.
     """
     dtype, intensity_range = _check_dtype_args(dtype, intensity_range)
     if extension == ".npy":
@@ -293,7 +307,7 @@ def read_split_times(
         path_data = correct_path(path_data)
         for source_index in times:
             path_to_file = path_data + f"{source_index}.npy"
-            IMG = np.load(path_to_file)
+            IMG = _read_label_raster(path_to_file, expected_shape)
             IMGS.append(_as_label_raster(IMG))
         return np.array(IMGS)
 
@@ -381,7 +395,8 @@ def read_split_vectors(
     return np.array(np.vstack(Vectors))
 
 
-def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, source_indices):
+def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, source_indices,
+                      *, expected_shape=None):
     # Validate the full range before rewriting any files. Native rasters need only a header read.
     substitutions = []
     for postt in range(post_range_start, post_range_end):
@@ -390,7 +405,7 @@ def substitute_labels(post_range_start, post_range_end, path_to_save, lcT, sourc
         changes = _as_label_changes(lcT[postt])
         source_index = source_indices[postt]
         path = path_to_save + f"{source_index}.npy"
-        _check_label_raster(np.load(path, mmap_mode="r"))
+        _check_label_raster(_read_label_raster(path, expected_shape, mmap_mode="r"))
         substitutions.append((source_index, path, changes))
 
     for source_index, path, changes in substitutions:
