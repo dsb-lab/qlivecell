@@ -433,19 +433,3 @@ def dont_concatenate_to_3D(Outlines):
 def check3Dmethod(method):
     return True if "3D" in method else False
 
-
-def reshape_segmentation_results(labels, Outlines, Masks):
-    labels_tlz = []
-    Outlines_tlz = []
-    Masks_tlz = []
-    Zs_tl = []
-    Times_l = []
-
-    for t in range(len(labels)):
-        for z in range(len(labels[t])):
-            for l in range(len(labels[t][z])):
-                lab = labels[t][z][l]
-                outline = Outlines[t][z][l]
-                mask = Masks[t][z][l]
-
-    return labels_tlz, Outlines_tlz, Masks_tlz, Zs_tl, Times_l
