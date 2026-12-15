@@ -764,11 +764,15 @@ def check_segmentation_args(
 def fill_segmentation_args(segmentation_args):
     segmentation_method = segmentation_args["method"]
 
+    center_method = segmentation_args.get("compute_center_method", "weighted_centroid")
+    if not isinstance(center_method, str) or center_method not in ("centroid", "weighted_centroid"):
+        raise ValueError("compute_center_method must be 'centroid' or 'weighted_centroid'.")
+
     new_segmentation_args = {
         "method": None,
         "model": None,
         "input_channels": None,
-        "compute_center_method": "weighted_centroid",
+        "compute_center_method": center_method,
     }
     if segmentation_method is None:
         new_segmentation_args["input_channels"] = segmentation_args.get("input_channels")
@@ -909,11 +913,6 @@ def fill_segmentation_args(segmentation_args):
 
     if segmentation_method == "cellseg3D" and seg_method_args.get("output_channel") is not None:
         seg_method_args["output_channel"] = int(seg_method_args["output_channel"])
-
-    assert new_segmentation_args["compute_center_method"] in [
-        "centroid",
-        "weighted_centroid",
-    ], "compute_center_method selected not among the options [centroid, weighted_centroid]"
 
     return new_segmentation_args, seg_method_args
 

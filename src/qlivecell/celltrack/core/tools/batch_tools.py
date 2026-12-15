@@ -63,8 +63,11 @@ def check_and_fill_batch_args(batch_args):
 
     Raises
     ------
-    Exception
-        If an invalid batch argument is provided or if batch size is smaller than or equal to batch overlap.
+    TypeError
+        If batch size or overlap is not an integer scalar.
+    ValueError
+        If a batch argument is invalid, batch size is below one, or
+        overlap is negative or greater than or equal to batch size.
 
     Notes
     -----
@@ -81,7 +84,8 @@ def check_and_fill_batch_args(batch_args):
 
     If a batch argument is provided in the input dictionary, it will override the corresponding default value.
 
-    The function ensures that batch size is greater than batch overlap, raising an exception otherwise.
+    Batch size and overlap accept Python and NumPy integer scalars and
+    are returned as Python integers. Boolean values are rejected.
 
     Example
     -------
@@ -108,8 +112,19 @@ def check_and_fill_batch_args(batch_args):
     new_batch_args["dtype"], new_batch_args["intensity_range"] = _check_dtype_args(
         new_batch_args["dtype"], new_batch_args["intensity_range"]
     )
+    for key in ("batch_size", "batch_overlap"):
+        value = new_batch_args[key]
+        if (not isinstance(value, (int, np.integer))
+                or isinstance(value, (bool, np.bool_, np.timedelta64))):
+            raise TypeError(f"{key} must be an integer.")
+        new_batch_args[key] = int(value)
+
+    if new_batch_args["batch_size"] < 1:
+        raise ValueError("batch_size must be at least 1.")
+    if new_batch_args["batch_overlap"] < 0:
+        raise ValueError("batch_overlap must be nonnegative.")
     if new_batch_args["batch_size"] <= new_batch_args["batch_overlap"]:
-        raise Exception("batch size has to be bigger than batch overlap")
+        raise ValueError("batch size has to be bigger than batch overlap")
 
     return new_batch_args
 

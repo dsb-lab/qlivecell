@@ -214,6 +214,7 @@ class cellSegTrack(object):
         preprocessing_args=None,
     ):
         # check and fill segmentation arguments
+        self._center_method_explicit = "compute_center_method" in segmentation_args
         check_segmentation_args(segmentation_args)
         self._seg_args, self._seg_method_args = fill_segmentation_args(
             segmentation_args
@@ -417,6 +418,8 @@ class cellSegTrack(object):
         return CT_info
 
     def store_CT_info(self):
+        seg_args = self.CT_info.args.setdefault("seg_args", {})
+        seg_args["compute_center_method"] = self._seg_args["compute_center_method"]
         self.CT_info.times = self.total_times
         self.CT_info.slices = self.slices
         self.CT_info.stack_dims = self.stack_dims
@@ -690,6 +693,13 @@ class cellSegTrack(object):
         self._check_saved_calibration(saved_info)
 
         if load_ct_info:
+            if not self._center_method_explicit:
+                saved_seg_args = saved_info.args.get("seg_args", {})
+                center_args = {"method": None}
+                if "compute_center_method" in saved_seg_args:
+                    center_args["compute_center_method"] = saved_seg_args["compute_center_method"]
+                resolved, _ = fill_segmentation_args(center_args)
+                self._seg_args["compute_center_method"] = resolved["compute_center_method"]
             self.CT_info = saved_info
             if len(self.CT_info.mito_cells) == 0:
                 mito_evs = List([List([List([0, 0]), List([0, 0]), List([0, 0])])])

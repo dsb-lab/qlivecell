@@ -206,6 +206,78 @@ def test_single_frame_batches_open_and_reach_final_observation(tmp_path):
     np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(4)], frames)
 
 
+
+@pytest.mark.parametrize("size,overlap,error,match", [
+    (3, -1, ValueError, "batch_overlap must be nonnegative"),
+    (0, 0, ValueError, "batch_size must be at least 1"),
+    (-1, -2, ValueError, "batch_size must be at least 1"),
+    (3, 3, ValueError, "batch size has to be bigger"),
+    (3, 4, ValueError, "batch size has to be bigger"),
+    (True, 0, TypeError, "batch_size must be an integer"),
+    (np.bool_(True), 0, TypeError, "batch_size must be an integer"),
+    (3, True, TypeError, "batch_overlap must be an integer"),
+    (3, np.bool_(False), TypeError, "batch_overlap must be an integer"),
+    (3.0, 1, TypeError, "batch_size must be an integer"),
+    (np.float32(3.5), 1, TypeError, "batch_size must be an integer"),
+    (3, 1.0, TypeError, "batch_overlap must be an integer"),
+    (3, np.float64(0.5), TypeError, "batch_overlap must be an integer"),
+    ("3", 1, TypeError, "batch_size must be an integer"),
+    (3, None, TypeError, "batch_overlap must be an integer"),
+    (np.array(3), 1, TypeError, "batch_size must be an integer"),
+    (3, np.timedelta64(1, "ns"), TypeError, "batch_overlap must be an integer"),
+])
+def test_invalid_batch_sizes_and_overlaps_are_rejected(tmp_path, size, overlap, error, match):
+    source = tmp_path / "movie.tif"
+    frames = np.ones((7, 1, 8, 12), dtype=np.uint16)
+    tifffile.imwrite(source, frames, photometric="minisblack", metadata={"axes": "TZYX"})
+    results = tmp_path / "results"
+    tracker = cellSegTrack(str(source), str(results))
+    save_CT_info(tracker.CT_info, str(results))
+    for t, frame in enumerate(frames):
+        np.save(results / f"{t}.npy", frame)
+    saved = {path: path.read_bytes() for path in results.rglob("*") if path.is_file()}
+
+    invalid = {"batch_size": size, "batch_overlap": overlap}
+    with pytest.raises(error, match=match):
+        cellSegTrack(str(source), str(results), batch_args=invalid)
+    with patch.object(tracker, "init_batch", side_effect=AssertionError("opened invalid batch")):
+        with pytest.raises(error, match=match):
+            tracker.load(batch_args=invalid)
+    assert {path: path.read_bytes() for path in results.rglob("*") if path.is_file()} == saved
+
+
+@pytest.mark.parametrize("batch_args,expected", [
+    ({}, [[0, 1, 2, 3, 4], [4, 5, 6]]),
+    ({"batch_size": 1, "batch_overlap": 0}, [[0], [1], [2], [3], [4], [5], [6]]),
+    ({"batch_size": 3, "batch_overlap": 0}, [[0, 1, 2], [3, 4, 5], [6]]),
+    ({"batch_size": 3, "batch_overlap": 1}, [[0, 1, 2], [2, 3, 4], [4, 5, 6], [6]]),
+    ({"batch_size": np.uint64(3), "batch_overlap": np.int64(1)},
+     [[0, 1, 2], [2, 3, 4], [4, 5, 6], [6]]),
+    ({"batch_size": np.int64(3), "batch_overlap": np.uint64(2)},
+     [[0, 1, 2], [1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6], [5, 6]]),
+])
+def test_valid_batch_sizes_and_overlaps_keep_the_schedule(tmp_path, batch_args, expected):
+    source = tmp_path / "movie.tif"
+    frames = np.ones((7, 1, 8, 12), dtype=np.uint16)
+    tifffile.imwrite(source, frames, photometric="minisblack", metadata={"axes": "TZYX"})
+    results = tmp_path / "results"
+    tracker = cellSegTrack(str(source), str(results), batch_args=batch_args)
+    assert type(tracker._batch_args["batch_size"]) is int
+    assert type(tracker._batch_args["batch_overlap"]) is int
+    save_CT_info(tracker.CT_info, str(results))
+    for t, frame in enumerate(frames):
+        np.save(results / f"{t}.npy", frame)
+
+    tracker.load(batch_args=batch_args)
+    assert type(tracker.batch_size) is int
+    assert type(tracker.batch_overlap) is int
+    assert tracker.batch_rounds == len(expected)
+    assert tracker.batch_all_rounds_times == expected
+    assert sorted({t for batch in tracker.batch_all_rounds_times for t in batch}) == list(range(7))
+    tracker.set_batch(batch_number=len(expected) - 1, plotting=False)
+    assert tracker.batch_times_list_global == expected[-1]
+
+
 def test_obsolete_save_format_is_rejected(tmp_path):
     source = tmp_path / "movie.tif"
     tifffile.imwrite(source, np.zeros((4, 5), dtype=np.uint16), photometric="minisblack")
