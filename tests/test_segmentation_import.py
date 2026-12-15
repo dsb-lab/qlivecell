@@ -185,7 +185,7 @@ def test_track_imported_results_with_empty_observations(tmp_path, method, all_em
     ("axes", ValueError, "Axes for an iterable"),
     ("channel", ValueError, "Segmentation axes"),
     ("array-shape", ValueError, "native experiment"),
-    ("path", TypeError, "loaded NumPy arrays"),
+    ("directory", ValueError, "supply name_format for a segmentation directory"),
     ("unknown", ValueError, "only supports"),
     ("volume", ValueError, "only supports"),
 ])
@@ -217,8 +217,8 @@ def test_invalid_import_leaves_destination_empty(tmp_path, kind, error, message)
         options["axes"] = "TZCYX"
     elif kind == "array-shape":
         frames = native[:1]
-    elif kind == "path":
-        frames = tmp_path / "labels.npy"
+    elif kind == "directory":
+        frames = tmp_path
     else:
         options["label_scope"] = kind
     with pytest.raises(error, match=message):

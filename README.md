@@ -142,6 +142,10 @@ To run the stages separately, call `cST.segment()` to save instance masks,
 then `cST.track()` to link them across time. Call `cST.load()` to reopen saved
 results for inspection or curation.
 
+For previously computed instance masks, use `cST.import_segmentation()` and
+then `cST.load()`. The [segmentation import guide](examples/import_segmentation/README.md)
+covers arrays, files, directories, and five model-independent notebooks.
+
 Each selection uses zero-based source channel indices.
 Set `input_channels` explicitly when segmenting multichannel
 images and set `analysis_channel` for a new multichannel

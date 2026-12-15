@@ -89,7 +89,8 @@ from .core.tools.experiment_calibration import (
     check_calibration_matches, normalize_manual_calibration, read_dataset_elapsed_times,
     resolve_experiment_calibration,
 )
-from .core.tools.input_tools import (_rescale_bounds, get_file_name, get_file_names,
+from .core.tools.input_tools import (_read_segmentation_file, _rescale_bounds, _resolve_segmentation_files,
+                                     get_file_name, get_file_names,
                                      inspect_tiff_source, resolve_image_files,
                                      separate_times_hyperstack, tif_reader_5D,
                                      validate_tiff_sequence)
@@ -887,29 +888,38 @@ class cellSegTrack(object):
         printfancy("")
 
     def import_segmentation(self, segmentations, label_scope="stack", axes=None,
-                            background_label=0):
+                            background_label=0, *, name_format=None):
         """Save independently computed instance labels on the native image grid.
 
         Parameters
         ----------
-        segmentations : numpy.ndarray or iterable of numpy.ndarray
+        segmentations : numpy.ndarray, file or directory path, or ordered iterable
             Complete native labels as YX, ZYX, TYX or TZYX, or one YX or ZYX
-            array per observation in experiment order. Object labels must be
-            nonnegative integers. Masked arrays are unsupported.
+            array or file per observation in experiment order. NPY, TIF and
+            TIFF paths are accepted. A directory supplies one file per
+            acquired observation. Object labels must be nonnegative integers.
+            Masked arrays are unsupported.
         label_scope : str, optional
             With "stack" (default), equal IDs within one ZYX observation
             are one object. With "plane", equal IDs are one object only
             within an XY plane. With "track", equal IDs are one object
             throughout the experiment, including across empty observations.
         axes : str or None, optional
-            Layout of the array, or of each observation for an iterable.
+            Layout of the array, or of each observation for an iterable or directory.
             Infer the layout from the native shape when unambiguous.
             For a single-plane, single-time experiment, specify ZYX or
-            TYX for a three-dimensional input.
+            TYX for an array or NPY input with three dimensions. For TIFF,
+            use its identified axes or specify axes for unidentified dimensions.
+            Explicit axes must agree with any identified TIFF axes.
         background_label : int or None, optional
             External background value, default 0. An integer may be negative.
             With None, every distinct value is an object ID, including zero.
             A declared background value may be absent from an observation.
+        name_format : str or None, optional
+            Required for directory inputs only. Use one positional decimal
+            field for the acquisition source index, for example "t{:04d}.npy".
+            Numeric width does not constrain matching. Omit the extension
+            to match NPY, TIF and TIFF files, including OME-TIFF.
 
         Returns
         -------
@@ -942,6 +952,13 @@ class cellSegTrack(object):
         if max(self.stack_dims) > np.iinfo(np.uint16).max + 1:
             raise ValueError("Label plane dimensions exceed uint16 coordinate capacity.")
 
+        is_path = isinstance(segmentations, (str, bytes, os.PathLike))
+        if is_path and os.path.isdir(segmentations):
+            segmentations = _resolve_segmentation_files(segmentations, name_format, self.source_indices)
+        elif name_format is not None:
+            raise ValueError("name_format is only supported for segmentation directories.")
+        elif is_path:
+            segmentations, axes = _read_segmentation_file(segmentations, axes)
         shape = (self.slices, *self.stack_dims)
         if isinstance(segmentations, np.ndarray):
             layouts = {"TZYX": (self.total_times, *shape)}
@@ -965,14 +982,12 @@ class cellSegTrack(object):
             else:
                 segmentations = (segmentations,)
         else:
-            if isinstance(segmentations, (str, bytes, os.PathLike)):
-                raise TypeError("Pass loaded NumPy arrays to import_segmentation.")
             if axes not in (None, "YX", "ZYX"):
                 raise ValueError("Axes for an iterable describe each observation and must be YX or ZYX.")
         try:
             observations = iter(segmentations)
         except TypeError as exc:
-            raise TypeError("Pass a NumPy array or an ordered iterable of NumPy arrays.") from exc
+            raise TypeError("Pass a NumPy array, a segmentation file or an ordered iterable of arrays or files.") from exc
 
         with os.scandir(self.path_to_save) as entries:
             for entry in entries:
@@ -987,12 +1002,17 @@ class cellSegTrack(object):
                     raster = next(observations)
                 except StopIteration:
                     raise ValueError(f"Missing segmentation for observation {t}.") from None
+                raster_axes = axes
+                if isinstance(raster, (str, bytes, os.PathLike)):
+                    raster, raster_axes = _read_segmentation_file(raster, axes)
+                    if raster_axes not in (None, "YX", "ZYX"):
+                        raise ValueError(f"Segmentation file for observation {t} must have YX or ZYX axes.")
                 if (not isinstance(raster, np.ndarray) or raster.dtype.kind not in "iu"
                         or np.ma.isMaskedArray(raster)):
                     raise TypeError(f"Segmentation for observation {t} must be an integer NumPy array.")
-                if (axes is None or axes == "YX") and self.slices == 1 and raster.shape == self.stack_dims:
+                if raster_axes in (None, "YX") and self.slices == 1 and raster.shape == self.stack_dims:
                     raster = raster[None, ...]
-                elif axes == "YX" or raster.shape != shape:
+                elif raster_axes == "YX" or raster.shape != shape:
                     raise ValueError(f"Segmentation for observation {t} does not match native shape {shape}.")
 
                 if plane_scope:

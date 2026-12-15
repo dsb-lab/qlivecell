@@ -77,6 +77,61 @@ def resolve_image_files(path_data, name_format="{}"):
     return [path for _, path in entries], [index for index, _ in entries]
 
 
+def _resolve_segmentation_files(path, name_format, source_indices):
+    """Return one segmentation path per acquisition index in source order.
+
+    The format matches filenames without opening them. Its one decimal
+    field accepts any digit width. A supported final extension restricts
+    matches to that extension. A stem-only format can match NPY or TIFF.
+    """
+    path = os.fsdecode(path)
+    if name_format is None:
+        raise ValueError(f"{path}: supply name_format for a segmentation directory.")
+    if not isinstance(name_format, str):
+        raise TypeError("Segmentation name_format must be a string.")
+    if os.path.basename(name_format) != name_format or "\0" in name_format:
+        raise ValueError("Segmentation name_format must describe a filename in the directory.")
+    for _, field, spec, _ in Formatter().parse(name_format):
+        if field is not None and re.fullmatch(r"[0-9]*d?", spec) is None:
+            raise ValueError("Segmentation name_format must use a decimal time-point field.")
+
+    suffixes = (".npy", *_TIFF_SUFFIXES)
+    stem_format, suffix = os.path.splitext(name_format)
+    suffix = suffix.lower()
+    explicit_suffix = suffix in suffixes
+    pattern = _time_filename_pattern(stem_format if explicit_suffix else name_format)
+
+    files = {}
+    with os.scandir(path) as entries:
+        for entry in entries:
+            stem, extension = os.path.splitext(entry.name)
+            extension = extension.lower()
+            if extension not in suffixes or (explicit_suffix and extension != suffix):
+                continue
+            match = pattern.fullmatch(stem)
+            if (match is None and not explicit_suffix and extension in _TIFF_SUFFIXES
+                    and stem.lower().endswith(".ome")):
+                match = pattern.fullmatch(stem[:-4])
+            if match is None or not entry.is_file():
+                continue
+            index = int(match.group(1))
+            if index in files:
+                raise ValueError(f"{path}: duplicate segmentation index {index}: {files[index]} and {entry.path}.")
+            files[index] = entry.path
+
+    if not files:
+        raise ValueError(f"{path}: no segmentation files match name_format {name_format!r}.")
+    source_indices = list(source_indices)
+    missing = [index for index in source_indices if index not in files]
+    unexpected = sorted(files.keys() - set(source_indices))
+    if missing or unexpected:
+        raise ValueError(
+            f"{path}: segmentation filenames do not match the acquisition source indices. "
+            f"Missing indices: {missing}. Unexpected indices: {unexpected}."
+        )
+    return [files[index] for index in source_indices]
+
+
 def get_file_names(path_data):
     files = os.listdir(path_data)
     return files
@@ -263,6 +318,47 @@ def _read_tiff_pixels(path, axes):
     with TiffFile(path) as tif:
         series, file_axes = _resolve_tiff_series(tif, path, axes)
         return _decode_tiff_5D(tif, series, file_axes, path)
+
+
+def _read_segmentation_file(path, axes):
+    """Return a native label array and its axes without pixel conversion.
+
+    NPY arrays are memory-mapped read-only and use the supplied axes, if any.
+    TIFF pixels are decoded from one series into memory. The supplied axes
+    must agree with identified TIFF axes. Only native labels in YX, ZYX, TYX
+    or TZYX order are supported.
+    """
+    path = os.fsdecode(path)
+    if os.path.isdir(path):
+        raise ValueError(f"{path}: pass an explicit segmentation file or an ordered iterable of files.")
+    extension = os.path.splitext(path)[1].lower()
+    if extension == ".npy":
+        try:
+            raster = np.load(path, mmap_mode="r", allow_pickle=False)
+        except (ValueError, EOFError) as exc:
+            raise ValueError(f"{path}: could not read NPY segmentation: {exc}") from exc
+        if not isinstance(raster, np.ndarray):
+            raster.close()
+            raise ValueError(f"{path}: expected one NPY array.")
+        return raster, axes
+    if extension not in _TIFF_SUFFIXES:
+        raise ValueError(f"{path}: expected a .npy, .tif or .tiff segmentation file.")
+
+    try:
+        with TiffFile(path) as tif:
+            series, file_axes = _resolve_tiff_series(tif, path, axes)
+            if file_axes not in ("YX", "ZYX", "TYX", "TZYX"):
+                raise ValueError(f"{path}: segmentation TIFF axes must be YX, ZYX, TYX or TZYX, found {file_axes!r}.")
+            if len(series.levels) != 1:
+                raise ValueError(f"{path}: pyramidal segmentation TIFFs are unsupported.")
+            if tif.is_ome and any(page is None for page in series):
+                raise ValueError(f"{path}: segmentation TIFF has missing pages.")
+            raster = tif.asarray(series=series)
+            if raster.shape != series.shape:
+                raise ValueError(f"{path}: decoded labels do not match the TIFF series shape.")
+    except TiffFileError as exc:
+        raise ValueError(f"{path}: could not read TIFF segmentation: {exc}") from exc
+    return raster, file_axes
 
 
 def tif_reader_5D(path_to_file, axes=None):
