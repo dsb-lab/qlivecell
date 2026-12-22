@@ -346,3 +346,13 @@ inference on the same device. Watershed and graph reconstruction ran on
 CPU. The small test used 221.8 MiB peak live CUDA allocation. Automatic
 CUDA patch selection, AMP, other GPU configurations and coexistence with
 other learned backends remain unvalidated.
+
+## CytoNucs dependency profile and examples
+
+The optional `cytonucs2D` and `cytonucs3D` methods load local pretrained
+checkpoints from the pinned upstream source and return a selected biological
+layer. See the [CytoNucs guide](CYTONUCS.md) for the validated shared runtime,
+CUDA 13 NVVM requirement, checkpoint conditions, input channel packing and
+native-mask semantics. The [2D notebook](cytonucs2D.ipynb) demonstrates IF54
+channel packing and an official HeLa prediction; the [3D notebook](cytonucs3D.ipynb)
+uses native volumetric prediction on the official synthetic data.

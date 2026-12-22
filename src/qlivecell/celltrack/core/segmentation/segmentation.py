@@ -1,5 +1,7 @@
 from importlib.metadata import PackageNotFoundError, version
 from numbers import Real
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -262,6 +264,81 @@ def _omnipose_masks(image, model, **eval_args):
     return raster
 
 
+def load_cytonucs_model(config_path, weights_path):
+    """Load a local CytoNucs checkpoint and its calibrated inference settings.
+
+    Return (predictor, config, calibration, thresholds) for cytonucs2D/3D.
+    The pinned upstream source and its optional dependencies must be importable.
+    Configure TensorFlow device visibility before calling this function.
+    """
+    try:
+        from cytonucs_config import CytoNucsConfig, read_config
+        from cytonucs_hierarchy import read_calibration
+        from cytonucs_model import build_cytonucs_model
+    except ImportError as exc:
+        raise ImportError(
+            "CytoNucs requires its upstream source on PYTHONPATH and compatible inference "
+            "dependencies. See the qlivecell CytoNucs segmentation guide."
+        ) from exc
+
+    weights_path = str(Path(weights_path).resolve(strict=True))
+    raw = read_config(str(Path(config_path).resolve(strict=True)), weights_path)
+    raw["mode"] = "inference"
+    raw["inference"]["checkpoint_path"] = weights_path
+    with TemporaryDirectory(prefix="qlivecell-cytonucs-") as directory:
+        raw["output"]["basedir"] = directory
+        cfg = CytoNucsConfig.from_dict(raw, checkpoint_path=weights_path)
+        predictor = build_cytonucs_model(cfg, name="predict", basedir=directory)
+        predictor.load_weights(weights_path)
+        calibration = read_calibration(weights_path)
+    inference = raw["inference"]
+    thresholds = {key: inference[key] for key in (
+        "prob_thresh_nucleus", "prob_thresh_cytoplasm", "nms_thresh",
+    )}
+    return predictor, cfg, calibration, thresholds
+
+
+def _check_cytonucs_packing(packing, expected, channel_count=None):
+    if packing is None:
+        if channel_count is not None and channel_count != expected:
+            raise ValueError(f"This CytoNucs model requires {expected} input channels, got {channel_count}.")
+        return
+    if (not isinstance(packing, (list, tuple, range, np.ndarray))
+            or (isinstance(packing, np.ndarray) and packing.ndim != 1)
+            or len(packing) != expected):
+        raise ValueError(f"CytoNucs channel_packing must contain {expected} model channel entries.")
+    for index in packing:
+        if index is None:
+            continue
+        if (isinstance(index, (bool, np.bool_)) or not isinstance(index, (int, np.integer))
+                or index < 0 or (channel_count is not None and index >= channel_count)):
+            raise ValueError("CytoNucs channel_packing entries must be valid prepared channel indices or None.")
+
+
+def _cytonucs_masks(image, model, *, target, channel_packing=None):
+    predictor, cfg, calibration, thresholds = model
+    if image.ndim != cfg.ndim + 1:
+        raise ValueError("CytoNucs requires a prepared CYX plane or ZCYX volume matching its model dimensionality.")
+    channel_axis = 0 if cfg.ndim == 2 else 1
+    _check_cytonucs_packing(channel_packing, cfg.n_image_channels, image.shape[channel_axis])
+    image = np.moveaxis(image, channel_axis, -1)
+    if channel_packing is not None:
+        packed = np.zeros((*image.shape[:-1], len(channel_packing)), dtype=image.dtype)
+        for destination, source in enumerate(channel_packing):
+            if source is not None:
+                packed[..., destination] = image[..., source]
+        image = packed
+    try:
+        from cytonucs_hierarchy import predict_hierarchy
+    except ImportError as exc:
+        raise ImportError(
+            "CytoNucs requires its upstream source on PYTHONPATH and compatible inference "
+            "dependencies. See the qlivecell CytoNucs segmentation guide."
+        ) from exc
+    result = predict_hierarchy(predictor, cfg, image, calibration=calibration, thresholds=thresholds)
+    return result["levels"][target]
+
+
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, channel_selection,
     preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
@@ -281,13 +358,15 @@ def cell_segmentation3D_from2D(
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
         img = plane[0] if method == "stardist2D" and plane.shape[0] == 1 else plane
-        if method in ("custom2D", "instanseg2D", "microsam2D", "omnipose2D"):
+        if method in ("custom2D", "instanseg2D", "microsam2D", "omnipose2D", "cytonucs2D"):
             if np.shares_memory(img, stack) or np.shares_memory(img, reference):
                 img = img.copy()
             if method == "instanseg2D":
                 raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
             elif method == "omnipose2D":
                 raster = _omnipose_masks(img, segmentation_args["model"], **segmentation_method_args)
+            elif method == "cytonucs2D":
+                raster = _cytonucs_masks(img, segmentation_args["model"], **segmentation_method_args)
             elif method == "microsam2D":
                 raster = _microsam_masks(img, segmentation_args["model"], **segmentation_method_args)
             else:
@@ -310,7 +389,7 @@ def cell_segmentation3D_from2D(
         raster = np.asarray(raster)
         if raster.shape != (native_shape if spatial_shape is None else spatial_shape):
             raise ValueError("2D segmentation must return a matching YX label raster.")
-        if method in ("custom2D", "microsam2D", "omnipose2D") and raster.dtype.kind not in "iu":
+        if method in ("custom2D", "microsam2D", "omnipose2D", "cytonucs2D") and raster.dtype.kind not in "iu":
             raise ValueError(f"{method} must return an integer YX label raster.")
         if spatial_shape is not None:
             raster, plane_lost = restore_native_labels(raster, native_shape, min_size=min_size)
@@ -582,6 +661,8 @@ def cell_segmentation3D_from3D(
     elif method == "microsam3D":
         raster = np.asarray(_microsam_masks(stack, segmentation_args["model"], ndim=3,
                                            **segmentation_method_args))
+    elif method == "cytonucs3D":
+        raster = np.asarray(_cytonucs_masks(stack, segmentation_args["model"], **segmentation_method_args))
     elif method == "custom3D":
         raster = np.asarray(segmentation_args["model"](stack, **segmentation_method_args))
     elif method == "cellpose3D":
@@ -596,7 +677,7 @@ def cell_segmentation3D_from3D(
         raise ValueError(f"Unhandled 3D segmentation method: {method!r}.")
     if raster.shape != (stack.shape[0], *stack.shape[-2:]):
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
-    if method in ("custom3D", "microsam3D", "cellseg3D") and raster.dtype.kind not in "iu":
+    if method in ("custom3D", "microsam3D", "cellseg3D", "cytonucs3D") and raster.dtype.kind not in "iu":
         raise ValueError(f"{method} must return an integer ZYX label raster.")
     if native_shape is not None:
         raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
@@ -656,7 +737,7 @@ def cell_segmentation3D(
             pixel_size=float((y + x) / 2),
         )
     if volume:
-        if method in ("custom3D", "watershed3D", "microsam3D", "cellseg3D", "panseg3D") and channel_selection is not None:
+        if method in ("custom3D", "watershed3D", "microsam3D", "cellseg3D", "panseg3D", "cytonucs3D") and channel_selection is not None:
             stack = stack[:, channel_selection]
             channel_selection = None
         stack = preprocess_image(stack, preprocessing_args, time_index=time_index, native_reference=reference)
@@ -714,7 +795,7 @@ def cell_segmentation3D(
                 segmentation_method_args["pixel_pitch"] = spacing
             else:
                 segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
-        if method in ("custom3D", "microsam3D", "cellseg3D", "panseg3D") and (
+        if method in ("custom3D", "microsam3D", "cellseg3D", "panseg3D", "cytonucs3D") and (
             np.shares_memory(stack, source) or np.shares_memory(stack, reference)
         ):
             stack = stack.copy()
@@ -732,7 +813,7 @@ def cell_segmentation3D(
 
 def check_segmentation_args(
     segmentation_args,
-    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D", "omnipose2D", "panseg3D"],
+    available_segmentation=["cellpose2D", "cellpose3D", "stardist2D", "stardist3D", "instanseg2D", "microsam2D", "microsam3D", "custom2D", "custom3D", "watershed2D", "watershed3D", "sobel2D", "cellseg3D", "omnipose2D", "panseg3D", "cytonucs2D", "cytonucs3D"],
 ):
     if "method" not in segmentation_args.keys() or segmentation_args["method"] is None:
         segmentation_args["method"] = None
@@ -867,6 +948,31 @@ def fill_segmentation_args(segmentation_args):
             for name in _MICROSAM3D_APG_ARGS:
                 if name in segmentation_args:
                     seg_method_args[name] = segmentation_args[name]
+    elif segmentation_method in ("cytonucs2D", "cytonucs3D"):
+        model = segmentation_args["model"]
+        if not isinstance(model, tuple) or len(model) != 4:
+            raise TypeError("CytoNucs requires a model tuple from load_cytonucs_model.")
+        predictor, cfg, calibration, thresholds = model
+        if (getattr(predictor, "keras_model", None) is None or cfg is None
+                or getattr(predictor, "config", None) is not cfg
+                or not isinstance(calibration, dict) or not isinstance(thresholds, dict)):
+            raise TypeError("CytoNucs requires a model tuple from load_cytonucs_model.")
+        ndim = getattr(cfg, "ndim", None)
+        if (isinstance(ndim, (bool, np.bool_)) or not isinstance(ndim, (int, np.integer))
+                or ndim != (2 if segmentation_method == "cytonucs2D" else 3)):
+            raise ValueError(f"{segmentation_method} requires a matching dimensionality CytoNucs model.")
+        expected = getattr(cfg, "n_image_channels", None)
+        if (isinstance(expected, (bool, np.bool_)) or not isinstance(expected, (int, np.integer))
+                or expected < 1):
+            raise ValueError("CytoNucs configuration must specify a positive image channel count.")
+        levels = getattr(cfg, "levels", None)
+        target = segmentation_args.get("target")
+        if (not isinstance(levels, (list, tuple)) or not isinstance(target, str)
+                or target not in levels):
+            raise ValueError(f"CytoNucs target must name an available biological layer: {levels!r}.")
+        packing = segmentation_args.get("channel_packing")
+        _check_cytonucs_packing(packing, expected)
+        seg_method_args = {"target": target, "channel_packing": None}
     elif segmentation_method in ("custom2D", "custom3D"):
         seg_method_args = {}
     elif "cellpose" in segmentation_method:

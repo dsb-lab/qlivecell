@@ -11,7 +11,7 @@ It provides a modular pipeline that combines state-of-the-art segmentation metho
 ## Key features
 
 - **2D and 3D segmentation workflows**
-  - Integrates **StarDist** and **Cellpose** segmentation models.
+  - Integrates **StarDist**, **Cellpose** and optional **CytoNucs** segmentation models.
   - Supports a **2D-to-3D concatenation** strategy for anisotropic stacks (segment in 2D, link masks across z).
 
 - **3D mask building + automatic correction utilities**
@@ -606,6 +606,20 @@ exact reopening on a synthetic membrane time lapse. See the
 [full parameter reference](examples/segmentation/README.md#panseg-3d-parameter-reference)
 for defaults, calibration and limitations. Choose the checkpoint and
 settings for the signal and specimen being studied.
+
+### CytoNucs segmentation
+
+`cytonucs2D` segments prepared planes and optionally concatenates across Z.
+`cytonucs3D` preserves the instance identities of direct volumetric
+prediction. Initialize a local checkpoint with `load_cytonucs_model`, select
+acquisition channels with `input_channels` and use `channel_packing` when the
+model expects specific channel positions or an unused zero-filled channel.
+Choose `target` from the biological levels defined by the checkpoint. The
+upstream `cytoplasm` target is the whole-cell mask, including nuclear regions.
+The conventional backend persists the selected layer and supports model-free
+reopening. Upstream parent-child links remain outside this persistence format.
+See the [CytoNucs guide](examples/segmentation/CYTONUCS.md) for the optional
+runtime, checkpoint provenance and complete channel mapping example.
 
 ### Custom 2D segmentation
 
@@ -1608,6 +1622,7 @@ rasters and `metadata.json` for reopening and editing experiments.
 - **Single-plane segmentation** · [Cellpose-SAM v2 notebook](examples/segmentation/cellpose2D.ipynb) · [StarDist fluorescent nuclei notebook](examples/segmentation/stardist2D.ipynb) · [Custom 2D notebook](examples/segmentation/custom2D.ipynb) · [Omnipose 2D notebook](examples/segmentation/omnipose2D.ipynb)
 - **3D semantic output selection** · [CellSeg3D WNet3D notebook](examples/segmentation/cellseg3D_WNet.ipynb)
 - **3D membrane compartments** · [PanSeg 3D notebook](examples/segmentation/panseg3D.ipynb)
+- **CytoNucs nested structure prediction** · [2D fluorescence notebook](examples/segmentation/cytonucs2D.ipynb) · [Native 3D notebook](examples/segmentation/cytonucs3D.ipynb) · [Guide](examples/segmentation/CYTONUCS.md)
 - **Cellpose-DINO** · [Segment and track](examples/segmentation/cellposeDINO.ipynb) · [Compare four checkpoints](examples/segmentation/cellpose_comparison.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
 
