@@ -18,6 +18,8 @@ from .celltrack.celltrack import (arboretum_napari, cellSegTrack, check_or_creat
                                   fill_channels, compute_distance_xyz_jit, compute_distance_xy_jit, 
                                   compute_dists_jit)
 from .celltrack.core.segmentation.segmentation import load_cytonucs_model
+from .celltrack.core.segmentation.overlap import (compute_instance_overlaps,
+                                                    compute_instance_overlaps_from_files)
 from .celltrack.core.segmentation.temporal_background import estimate_temporal_background
 from .config import PROGRESS
 from .cytodonut.cytodonut import ERKKTR, load_donuts, plot_donuts

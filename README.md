@@ -1623,6 +1623,7 @@ rasters and `metadata.json` for reopening and editing experiments.
 - **3D semantic output selection** · [CellSeg3D WNet3D notebook](examples/segmentation/cellseg3D_WNet.ipynb)
 - **3D membrane compartments** · [PanSeg 3D notebook](examples/segmentation/panseg3D.ipynb)
 - **CytoNucs nested structure prediction** · [2D fluorescence notebook](examples/segmentation/cytonucs2D.ipynb) · [Native 3D notebook](examples/segmentation/cytonucs3D.ipynb) · [Guide](examples/segmentation/CYTONUCS.md)
+- **Exact instance overlaps** · [Executable example](examples/segmentation/instance_overlaps.py) · [Numerical API](examples/segmentation/README.md#exact-instance-overlaps)
 - **Cellpose-DINO** · [Segment and track](examples/segmentation/cellposeDINO.ipynb) · [Compare four checkpoints](examples/segmentation/cellpose_comparison.ipynb)
 - **Labelled teaching dataset** · [Generate the challenging 2D series](examples/artifitial_data/generate_challenging_2D_agent_based_data.py)
 

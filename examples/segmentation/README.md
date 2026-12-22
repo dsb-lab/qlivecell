@@ -356,3 +356,54 @@ CUDA 13 NVVM requirement, checkpoint conditions, input channel packing and
 native-mask semantics. The [2D notebook](cytonucs2D.ipynb) demonstrates IF54
 channel packing and an official HeLa prediction; the [3D notebook](cytonucs3D.ipynb)
 uses native volumetric prediction on the official synthetic data.
+
+## Exact instance overlaps
+
+Two independent segmentations can be compared on their corresponding native
+spatial coordinates with `compute_instance_overlaps`.
+
+```python
+from qlivecell import compute_instance_overlaps, compute_instance_overlaps_from_files
+
+sizes_A, sizes_B, overlaps = compute_instance_overlaps(labels_A, labels_B)
+sizes_A, sizes_B, overlaps = compute_instance_overlaps_from_files("A.npy", "B.npy")
+```
+
+The inputs must be aligned 2D YX or 3D ZYX integer label rasters of identical
+shape. The caller must establish registration, calibration and correspondence
+of axes; matching shapes alone are insufficient. Zero is background and each
+positive ID identifies an instance, including disconnected regions of the
+same ID. IDs in A and B are independent and are preserved through the full
+uint64 range. Mixed integer dtypes, read-only arrays, noncontiguous NumPy
+arrays and non-native byte order are supported for the resident-array API.
+
+The size dictionaries map every foreground ID to its number of pixels or
+voxels. The overlap dictionary maps each intersecting pair `(ID_A, ID_B)`
+to four measurements, where `I` is the intersection count and `S_A` and
+`S_B` are the respective complete instance sizes.
+
+| Field | Definition |
+|---|---|
+| `intersection` | `I` |
+| `iou` | `I / (S_A + S_B - I)` |
+| `fraction_A` | `I / S_A` |
+| `fraction_B` | `I / S_B` |
+
+An instance without an intersecting counterpart still appears in its size
+dictionary. Directional fractions describe how much of each instance is
+covered. On ZYX volumes, counts cover the complete grid at corresponding Z
+coordinates. To compare individual sections, supply corresponding YX slices.
+The counts are exact Python integers and ratios are double-precision floats.
+The functions return measurements without applying matching thresholds.
+
+The file API reads single-array NPY files in C-order (versions 1.0 and 2.0)
+using read-only memory-mapped windows of 1,048,576 positions per input by
+default. Non-native byte order is converted within each window. Fortran-order
+files, other NPY versions and noninteger dtypes are rejected. Both APIs accept
+the optional positive integer `chunk_size` to change the window size. Input
+working memory is bounded by the window size; sparse counts and returned
+dictionaries also require memory proportional to actual instances and
+intersecting pairs. The functions preserve the original rasters and files.
+
+Run [instance_overlaps.py](instance_overlaps.py) for an example of partial,
+one-to-many and unlinked instances, including equivalent file-based results.
