@@ -407,3 +407,7 @@ intersecting pairs. The functions preserve the original rasters and files.
 
 Run [instance_overlaps.py](instance_overlaps.py) for an example of partial,
 one-to-many and unlinked instances, including equivalent file-based results.
+
+## Complementary segmentation
+
+[Combine aligned predictions](COMPLEMENTARY.md) with an explicit source priority and relative-overlap threshold. [Executable example](complementary_segmentation.py).
