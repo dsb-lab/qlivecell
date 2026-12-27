@@ -422,3 +422,7 @@ compares both consensus modes and complementary segmentation.
 
 [Contract an explicitly paired 2D target mask](REFERENCE_CONTRACTION.md) against a reference
 boundary. The [executable example](reference_contraction.py) shows the score curve and removed pixels.
+
+[Refine a complete target instance raster](REFERENCE_REFINEMENT.md) with
+explicit pairs or reciprocal matching and optional quality criteria.
+The [executable comparison](reference_refinement.py) shows both failure policies.
