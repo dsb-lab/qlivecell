@@ -1,5 +1,6 @@
 """Combine independently predicted instance labels on a native spatial grid."""
 
+from collections import Counter
 from numbers import Integral, Real
 
 import numpy as np
@@ -26,6 +27,13 @@ def _write_labels(combined, source, output_labels):
         target = combined_flat[start:stop]
         free = (target == 0) & (labels != 0)
         target[free] = combined_ids[np.searchsorted(source_ids, labels[free])]
+
+
+def _reciprocal_partner(hits, partner_counts):
+    """Return the sole qualified partner if it has no other qualified match."""
+    if len(hits) == 1 and partner_counts[hits[0]] == 1:
+        return hits[0]
+    return None
 
 
 def _reference_consensus(segmentations, combined, overlap_threshold, min_agreement):
@@ -70,9 +78,10 @@ def _reference_consensus(segmentations, combined, overlap_threshold, min_agreeme
         for reference_id, hits in reference_hits.items():
             instance = instances[reference_id]
             support = instance["support"][source_index]
-            if len(hits) == 1 and source_hits[hits[0]] == 1:
+            partner = _reciprocal_partner(hits, source_hits)
+            if partner is not None:
                 support["status"] = "supported"
-                support["supporting_id"] = hits[0]
+                support["supporting_id"] = partner
                 instance["agreement_count"] += 1
             else:
                 support["status"] = "ambiguous"
@@ -106,9 +115,121 @@ def _reference_consensus(segmentations, combined, overlap_threshold, min_agreeme
     return combined, report
 
 
+def _maximal_agreement_groups(graph, min_agreement):
+    """Enumerate maximal eligible cliques using pivoted Bron–Kerbosch search."""
+    groups = []
+    remaining = set(graph)
+    for vertex in sorted(graph):
+        remaining.remove(vertex)
+        neighbors = graph[vertex]
+        pending = [((vertex,), neighbors & remaining, neighbors - remaining)]
+        while pending:
+            members, candidates, visited = pending.pop()
+            if len(members) + len(candidates) < min_agreement:
+                continue
+            if not candidates and not visited:
+                groups.append(tuple(sorted(members)))
+                continue
+
+            # Only vertices outside the pivot's neighborhood need a branch.
+            pivot = max(candidates | visited, key=lambda node: len(candidates & graph[node]))
+            for node in sorted(candidates - graph[pivot]):
+                neighbors = graph[node]
+                pending.append((members + (node,), candidates & neighbors, visited & neighbors))
+                candidates.remove(node)
+                visited.add(node)
+    return sorted(groups)
+
+
+def _symmetric_consensus(segmentations, combined, overlap_threshold, min_agreement):
+    """Find mutual detections before resolving overlap between their original masks."""
+    sources = [{} for source in segmentations]
+    pairwise = {}
+    graph = {}
+    for left in range(len(segmentations) - 1):
+        for right in range(left + 1, len(segmentations)):
+            sources[left], sources[right], overlaps = compute_instance_overlaps(
+                segmentations[left], segmentations[right],
+            )
+            pairwise[left, right] = overlaps
+            left_hits = {}
+            right_counts = {}
+            for (left_id, right_id), pair in overlaps.items():
+                relative = max(pair["fraction_A"], pair["fraction_B"])
+                qualifies = relative >= overlap_threshold
+                pair.update(relative_overlap=relative, qualifies=qualifies, reciprocal=False)
+                if qualifies:
+                    left_hits.setdefault(left_id, []).append(right_id)
+                    right_counts[right_id] = right_counts.get(right_id, 0) + 1
+
+            for left_id, hits in left_hits.items():
+                right_id = _reciprocal_partner(hits, right_counts)
+                if right_id is not None:
+                    overlaps[left_id, right_id]["reciprocal"] = True
+                    a, b = (left, left_id), (right, right_id)
+                    graph.setdefault(a, set()).add(b)
+                    graph.setdefault(b, set()).add(a)
+
+    members_by_group = _maximal_agreement_groups(graph, min_agreement)
+    membership = Counter(member for members in members_by_group for member in members)
+    representatives = {}
+    groups = []
+    for members in members_by_group:
+        shared = tuple(member for member in members if membership[member] > 1)
+        group = {
+            "members": members,
+            "agreement_count": len(members),
+            "shared_detections": shared,
+            "representative": None,
+            "output_id": None,
+        }
+        if shared:
+            group["decision"] = "rejected_competing_groups"
+            group["reason"] = "Original detections belong to multiple maximal eligible groups."
+        else:
+            source, label = members[0]
+            group["representative"] = (source, label)
+            representatives.setdefault(source, set()).add(label)
+        groups.append(group)
+
+    spatial, instance_count = _combine_by_priority(
+        segmentations, combined, overlap_threshold, representatives,
+    )
+    reasons = {
+        "accepted_unchanged": "No overlap with retained representatives.",
+        "accepted_trimmed": "All positive overlaps are below threshold and unoccupied pixels remain.",
+        "rejected_empty": "Retained representatives occupy the entire mask.",
+        "rejected_high_overlap": "An overlap with a retained representative reaches the threshold.",
+    }
+    for group in groups:
+        if group["representative"] is not None:
+            source, label = group["representative"]
+            group.update(spatial[source][label])
+            group["reason"] = reasons[group["decision"]]
+
+    insufficient = tuple(
+        (source, label) for source, sizes in enumerate(sources)
+        for label in sorted(sizes) if (source, label) not in membership
+    )
+    report = {
+        "method": "consensus",
+        "mode": "symmetric",
+        "overlap_threshold": float(overlap_threshold),
+        "min_agreement": int(min_agreement),
+        "source_count": len(segmentations),
+        "sources": sources,
+        "pairwise": pairwise,
+        "groups": groups,
+        "insufficient_consensus": insufficient,
+        "instance_count": instance_count,
+        "fits_qlivecell_label_capacity": instance_count <= int(MAX_CELL_LABEL) + 1,
+    }
+    return combined, report
+
+
 def combine_segmentations(segmentations, *, method="complementary", overlap_threshold,
                           mode=None, min_agreement=None):
-    """Combine aligned instances by priority or by reference agreement.
+    """Combine aligned instances by priority or by agreement.
 
     Parameters
     ----------
@@ -120,7 +241,7 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
         alignment and correspondence to the same observation.
     method : str, optional
         "complementary" adds detections in priority order. "consensus"
-        keeps reference instances supported by enough independent sources.
+        validates instances using agreement across independent sources.
     overlap_threshold : real
         Required finite threshold in [0, 1]. Relative overlap is
         intersection / min(instance sizes). In complementary mode, any
@@ -128,10 +249,14 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
         Below it, retain unoccupied pixels. In consensus, threshold-qualified
         positive pairs vote only when each partner is unique in that source.
     mode : str or None, optional
-        Consensus mode. None selects "reference", the first input raster.
+        "reference" (also selected by None) uses only the first input
+        raster for candidate masks. "symmetric" admits mutually agreeing
+        groups from any sources, rejects groups sharing a detection, and
+        uses the highest-priority mask of each remaining group.
     min_agreement : int, optional
-        Required for consensus. Number of votes needed, including one
-        from the reference, between 2 and the total source count.
+        Required for consensus. Minimum number of agreeing sources,
+        including the reference in reference mode. Between 2 and the
+        total source count, inclusive.
 
     Returns
     -------
@@ -149,6 +274,16 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
         decision. Each record maps intersecting sources in "support" to
         their vote status, supporting ID and positive overlap pairs. An
         absent source index indicates a missing intersecting detection.
+
+        Symmetric consensus records original instance sizes in "sources".
+        "pairwise" maps each source-index pair to positive intersections
+        keyed by the original instance IDs, with threshold and reciprocity
+        flags. "groups" lists maximal eligible groups with their members,
+        agreement counts, shared detections, final decisions and reasons.
+        Groups free of competition record the representative (source index, ID)
+        and the same spatial-decision fields as complementary
+        segmentation. "insufficient_consensus" lists detections outside
+        all eligible groups.
 
         For complementary segmentation, "sources" is a list of
         dictionaries keyed by original instance ID.
@@ -170,11 +305,15 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
 
     Notes
     -----
-    Input arrays remain untouched. Consensus retains the complete geometry
-    of accepted reference masks. A contained instance gives relative
-    overlap one even if its partner is much larger. Supporting sources
-    vote independently and retain no pixels. Complementary trimming may
-    disconnect a lower-priority mask and all pieces keep its ID.
+    Input arrays remain untouched. Reference consensus retains complete
+    reference masks and counts votes independently. Symmetric consensus
+    requires direct agreement between every pair in a group and resolves
+    spatial overlap using the complementary rules. Trimming may disconnect
+    a representative mask and all pieces keep its ID. A contained instance
+    gives relative overlap one even if its partner is much larger.
+    Symmetric consensus compares all source pairs. Exact maximal group
+    enumeration can take exponential time and report space in the worst
+    case as the number of sources increases.
     Pair metrics describe geometric agreement and do not establish
     biological identity. The output requires one dense raster. Overlap
     counting and label assignment process blocks, and the report grows
@@ -195,8 +334,8 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
             raise ValueError("Label rasters must have identical YX or ZYX spatial shapes.")
 
     if method == "consensus":
-        if mode not in (None, "reference"):
-            raise ValueError("Only mode='reference' is supported for consensus.")
+        if mode not in (None, "reference", "symmetric"):
+            raise ValueError("Consensus mode must be 'reference' or 'symmetric'.")
         if (isinstance(min_agreement, (bool, np.bool_))
                 or not isinstance(min_agreement, Integral)
                 or not 2 <= min_agreement <= len(segmentations)):
@@ -207,15 +346,37 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
     first = segmentations[0]
     dtype = np.uint32 if first.size <= np.iinfo(np.uint32).max else np.uint64
     combined = np.zeros(first.shape, dtype=dtype)
+    if mode == "symmetric":
+        return _symmetric_consensus(segmentations, combined, overlap_threshold, min_agreement)
     if method == "consensus":
         return _reference_consensus(segmentations, combined, overlap_threshold, min_agreement)
+    sources, instance_count = _combine_by_priority(segmentations, combined, overlap_threshold)
+    report = {
+        "method": method,
+        "overlap_threshold": float(overlap_threshold),
+        "sources": sources,
+        "instance_count": instance_count,
+        "fits_qlivecell_label_capacity": instance_count <= int(MAX_CELL_LABEL) + 1,
+    }
+    return combined, report
+
+
+def _combine_by_priority(segmentations, combined, overlap_threshold, representatives=None):
+    """Write all instances, or only selected IDs, using the same spatial policy."""
     sources = []
     origins = [None]
     for source_index, source in enumerate(segmentations):
+        selected = None if representatives is None else representatives.get(source_index, ())
+        if selected is not None and not selected:
+            sources.append({})
+            continue
         source = np.asarray(source)
         retained_sizes, original_sizes, overlaps = compute_instance_overlaps(combined, source)
         instances = {}
-        for label in sorted(original_sizes):
+        labels = sorted(original_sizes)
+        for label in labels:
+            if selected is not None and label not in selected:
+                continue
             instances[label] = {
                 "source_index": source_index,
                 "original_id": label,
@@ -224,6 +385,8 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
                 "overlaps": [],
             }
         for (retained_id, label), pair in overlaps.items():
+            if selected is not None and label not in selected:
+                continue
             previous_source, previous_id = origins[retained_id]
             instances[label]["overlaps"].append({
                 "source_index": previous_source,
@@ -235,7 +398,7 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
             })
             instances[label]["shared_size"] += pair["intersection"]
 
-        output_labels = {}
+        output_labels = {} if selected is None else dict.fromkeys(labels, 0)
         first_id = len(origins)
         for label, instance in instances.items():
             original_size = instance["original_size"]
@@ -260,12 +423,4 @@ def combine_segmentations(segmentations, *, method="complementary", overlap_thre
             _write_labels(combined, source, output_labels)
         sources.append(instances)
 
-    instance_count = len(origins) - 1
-    report = {
-        "method": method,
-        "overlap_threshold": float(overlap_threshold),
-        "sources": sources,
-        "instance_count": instance_count,
-        "fits_qlivecell_label_capacity": instance_count <= int(MAX_CELL_LABEL) + 1,
-    }
-    return combined, report
+    return sources, len(origins) - 1

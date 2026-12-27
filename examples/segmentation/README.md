@@ -411,3 +411,9 @@ one-to-many and unlinked instances, including equivalent file-based results.
 ## Complementary segmentation
 
 [Combine aligned predictions](COMPLEMENTARY.md) with an explicit source priority and relative-overlap threshold. [Executable example](complementary_segmentation.py).
+
+## Symmetric consensus
+
+[Find mutually supported detections across all sources](SYMMETRIC_CONSENSUS.md),
+including groups that do not contain the first source. The [executable example](symmetric_consensus.py)
+compares both consensus modes and complementary segmentation.

@@ -164,7 +164,7 @@ def test_consensus_options_and_input_validation():
     with pytest.raises(ValueError, match="min_agreement"):
         combine_segmentations(labels[:1], method="consensus", overlap_threshold=.5, min_agreement=2)
     with pytest.raises(ValueError, match="mode"):
-        combine_segmentations(labels, method="consensus", mode="symmetric", overlap_threshold=.5, min_agreement=2)
+        combine_segmentations(labels, method="consensus", mode="unknown", overlap_threshold=.5, min_agreement=2)
     with pytest.raises(TypeError, match="only supported for consensus"):
         combine_segmentations(labels, overlap_threshold=.5, min_agreement=2)
     with pytest.raises(TypeError, match="without masks"):
