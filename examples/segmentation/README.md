@@ -456,3 +456,23 @@ of distinct EDT radii when processing large volumes.
 
 Run [local_thickness.py](local_thickness.py) for native 2D and anisotropic 3D
 masks, calibrated EDT and radius maps, and foreground radius distributions.
+
+## Protrusion candidates from exact thickness
+
+Use `detect_protrusions(original_mask, reference_mask, spacing=...,
+max_radius=..., min_body_distance=...)` on a pair of aligned native Boolean
+YX or ZYX masks. Supply axis spacing and both thresholds in the same units.
+The returned Boolean mask contains only original foreground with finite local
+thickness strictly below `max_radius`. The threshold is a radius.
+
+Use `min_body_distance=None` to skip reference screening. Zero selects only
+foreground exterior to the reference. A positive value also requires at least
+that calibrated Euclidean center-to-center distance to the nearest reference
+site. Active screening requires a nonempty reference. Undefined thickness
+cannot contribute a candidate. The report records the supplied settings and
+native site counts. Neither input mask changes.
+
+Run [protrusion_detection.py](protrusion_detection.py) for 2D and anisotropic
+3D synthetic examples, maps and a sensitivity comparison across explicit
+radius and distance settings. Width and distance evidence can select a
+genuine branch or a geometrically similar artifact.
