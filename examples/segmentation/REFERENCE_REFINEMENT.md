@@ -85,3 +85,84 @@ lists every target outcome. To display a real field, pass an NPZ with
 `target` and `reference` integer arrays. An optional `image` supplies the
 aligned fluorescence background. The accompanying archive documents the
 historical explicit pairing and QC replay on three original fields.
+
+## Volumetric instance refinement
+
+Pass aligned native ZYX instance rasters and supply the physical
+parameters for the acquired grid. Establish cross-Z associations before
+refinement. The procedure applies the
+[standalone volume contraction](REFERENCE_CONTRACTION.md#volumetric-contraction)
+to each matched pair and keeps its complete optimization report.
+
+```python
+refined, report = refine_segmentation_to_reference(
+    target_labels,
+    reference_labels,
+    voxel_spacing_um=(1.5, 0.2, 0.2),
+    max_erosion_um=3.0,
+    boundary_tolerance_um=0.4,
+    border_margin_um=(None, 1.0, 1.0),
+    overlap_threshold=0.5,
+    on_failure="keep",
+)
+```
+
+YX calls require `max_erosion_px` and `boundary_tolerance_px`.
+ZYX calls require `voxel_spacing_um`, `max_erosion_um` and
+`boundary_tolerance_um`. The signature defaults these keywords to
+`None` and checks the required set for the raster dimensionality.
+Supply only parameters for that dimensionality, including the margin.
+Use `pairs={10: 101}` in place of the automatic overlap threshold to
+prescribe the entire mapping explicitly.
+
+In ZYX, coverage, IoU and purity use counts of native voxels. Voxel
+volume cancels in the ratios. Directional recall compares exposed face
+centers within the physical tolerance and weights reference faces by
+their area. This numerical agreement depends on the paired reference
+and does not establish biological accuracy. Existing failure policies,
+original ID ownership and optional QC remain the same for either grid.
+
+### Physical border margin and diagnostics
+
+`border_margin_um=None` disables the criterion. A finite, nonnegative
+scalar applies to every axis. A three-element ZYX sequence uses individual
+physical margins, with `None` disabling that axis. For both original
+masks, the distance on an axis is the smaller number of voxel-center steps
+from the occupied extrema to either acquired edge, multiplied by that
+axis's spacing. The comparison is inclusive. Zero rejects actual contact
+on an enabled axis. Every nonempty instance touches a singleton axis, so
+disable that axis where its contact is expected. Native acquisition limits
+apply even when the calculation uses a tight crop.
+
+The ZYX report records `voxel_spacing_um`, `max_erosion_um` and
+`boundary_tolerance_um` at the top level. Under `qc_criteria`,
+`border_margin_um` is `None` or the effective ZYX tuple, with scalar
+values repeated across the axes. Each instance's `qc` provides
+the existing aggregate touch and within-margin flags, plus:
+
+| ZYX diagnostic keys | Values |
+| --- | --- |
+| `target_border_distances_um`, `reference_border_distances_um` | Physical distance to the closer native edge on each axis. |
+| `target_touches_border_axes`, `reference_touches_border_axes` | Boolean contact with either native edge on each axis, even when the margin is disabled. |
+| `target_within_border_margin_axes`, `reference_within_border_margin_axes` | Inclusive test on each enabled axis, with `None` on disabled axes. |
+
+Reference tuples are `None` if no reference was assigned. An aggregate
+within-margin flag is `None` when every axis is disabled or the mask
+is absent. Otherwise it indicates a hit on any enabled axis. A disjoint
+explicit pair can still report geometry and original overlap diagnostics.
+The `contraction` record is the proposed edit, including the full curve,
+even when QC prevents application. `decision` and `contraction_applied`
+describe the resulting output. The YX report retains its existing schema.
+
+### Executable volumetric example
+
+```bash
+MPLBACKEND=Agg python examples/segmentation/volume_refinement.py --output /tmp/volume-refinement.png
+```
+
+The example uses a synthetic calibrated grid with explicitly placed shapes.
+The XY and XZ panels compare the original rasters, both automatic failure
+policies, and an explicit reject run. The table shows how the ambiguous,
+unmatched and border-failed targets are handled. The selected masks keep
+their original IDs, and the figure includes the complete curve for one
+accepted contraction.

@@ -20,6 +20,7 @@ from .celltrack.celltrack import (arboretum_napari, cellSegTrack, check_or_creat
 from .celltrack.core.segmentation.segmentation import load_cytonucs_model
 from .celltrack.core.segmentation.combination import combine_segmentations
 from .celltrack.core.segmentation.refinement import (contract_mask_to_reference,
+                                                      contract_volume_to_reference,
                                                       refine_segmentation_to_reference)
 from .celltrack.core.segmentation.overlap import (compute_instance_overlaps,
                                                     compute_instance_overlaps_from_files)

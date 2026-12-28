@@ -60,3 +60,62 @@ To show a microscopy pair, pass an NPZ with aligned Boolean `target` and
 `reference` arrays. An optional aligned grayscale `image` is used as the
 background of the mask panels. An optional `yx_origin` records the native
 crop origin in pixels.
+
+## Volumetric contraction
+
+Use paired Boolean masks on the same aligned native ZYX grid for a
+volumetric instance. Establish correspondence and cross-Z association
+before contraction. Supply native Z, Y and X spacings in micrometres,
+including when the image contains only one acquired Z plane.
+
+```python
+from qlivecell import contract_volume_to_reference
+
+contracted, report = contract_volume_to_reference(
+    target_mask, reference_mask,
+    voxel_spacing_um=(1.5, 0.2, 0.2),
+    max_erosion_um=3.0,
+    boundary_tolerance_um=0.4,
+)
+```
+
+All three physical inputs are required. The radius cap and boundary
+tolerance must be finite and nonnegative. At a positive radius the
+candidate retains target voxels whose centers are strictly farther than
+that radius from acquired background voxel centers. Radius zero retains
+the original target. The tolerance measures distance between exposed
+face centers. Each recalled reference face contributes its physical area.
+A face is observable when two acquired voxels share a face and exactly one
+is foreground. Only the reference supplies weights, so additional target
+surface is not penalized directly.
+
+The operation scores every distinct geometry through the cap. The
+complete step curve includes radius zero, each reachable float64 depth
+transition and the actual cap. If the cap falls on a plateau, its score
+is reused. Ties choose the smallest radius. An empty observable surface
+scores zero. A field-filling target stays unchanged because there is no
+acquired background for erosion. The `maximum_at_limit` flag includes
+ties at the actual cap. Sizes count native voxels and component counts
+use 26-connected foreground. The output is a new native Boolean subset
+of the target. No mask is resampled or expanded.
+
+This guarantees the optimum of the numerical face-agreement objective.
+Biological accuracy depends on the masks and the acquisition. Uniform
+erosion can remove thin structures or split a mask, so review the
+reference, output and topology diagnostics together. An in-grid crop
+around both masks limits temporary allocations. Runtime increases with
+crop size, surface complexity and the number of distinct physical depth
+transitions. Fine or unequal voxel spacing can produce more transitions
+within the same physical cap.
+
+```bash
+MPLBACKEND=Agg python examples/segmentation/volume_contraction.py \
+    --max-erosion-um 3 --boundary-tolerance-um 0.6 \
+    --output /tmp/volume_contraction.png
+```
+
+This example samples a synthetic tilted ellipsoid and thin extension on
+a calibrated native grid. The figure shows XY and XZ sections of the
+target, reference and contracted target, alongside the full optimization
+curve. The terminal reports the selected radius, voxel counts and
+component counts.
