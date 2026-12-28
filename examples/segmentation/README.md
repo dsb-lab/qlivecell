@@ -432,3 +432,27 @@ explicit pairs or reciprocal matching and optional quality criteria.
 The [executable comparison](reference_refinement.py) shows both failure policies.
 The [volumetric example](volume_refinement.py) shows automatic and explicit pairs,
 physical border QC and both failure policies on native ZYX rasters.
+
+## Exact local thickness
+
+Use `compute_local_thickness(mask, spacing=...)` on an aligned native binary
+mask to measure the radius of the largest inscribed digital ball covering
+each foreground site. Supply finite positive physical spacing in YX or ZYX
+order, including singleton axes. For example, use `spacing=(0.6, 0.6)` for a 2D
+mask or `spacing=(1.8, 0.6, 0.9)` for an anisotropic 3D volume, in micrometres.
+
+The float64 result has the original shape. Foreground values are radii in
+the supplied units and background is zero. Only distances strictly below a
+ball radius count as coverage. The interior Euclidean distance transform
+(EDT) gives the radius of a ball centered at each foreground voxel. Local
+thickness also considers balls centered elsewhere that cover that voxel.
+The mask stays on the native grid and remains unchanged.
+
+Acquired background is the only constraint at acquisition edges. A nonempty
+mask that fills the entire grid returns NaN because the radii are undefined.
+An empty mask returns zeros. Temporary distance arrays are crop-local, while
+the result covers the full input grid. Callers should account for the number
+of distinct EDT radii when processing large volumes.
+
+Run [local_thickness.py](local_thickness.py) for native 2D and anisotropic 3D
+masks, calibrated EDT and radius maps, and foreground radius distributions.
