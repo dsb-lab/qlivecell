@@ -256,7 +256,7 @@ def predict(image, *, threshold=200):
     ({"method": "custom2D", "model": predict}, {}, "segment"),
     ({"method": "custom2D", "model": predict, "input_channels": [0], "extra": 7}, {}, "segment"),
     ({"method": "custom2D", "model": predict, "input_channels": [0]},
-     {"concatenation3D_args": {"distance_th_units": "seconds"}}, "segment"),
+     {"concatenation3D_args": {"distance_th_units": "seconds"}}, "init"),
 ])
 def test_backend_and_legacy_errors_are_identical(tmp_path, options, target, phase):
     source, _, _, _, _ = acquisition(tmp_path, times=1, slices=2)

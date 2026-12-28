@@ -1,5 +1,5 @@
 from importlib.metadata import PackageNotFoundError, version
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -1012,8 +1012,9 @@ def fill_segmentation_args(segmentation_args):
 
 
 def check_and_fill_concatenation3D_args(concatenation3D_args):
+    """Fill defaults and validate settings used by cross-Z association."""
     new_concatenation3d_args = {
-        "do_3Dconcatenation":True,
+        "do_3Dconcatenation": True,
         "distance_th": 3.0,
         "distance_th_units": "um",
         "relative_overlap": False,
@@ -1029,17 +1030,42 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
             raise ValueError(f"Unknown 3D concatenation argument {sarg!r}.")
         new_concatenation3d_args[sarg] = concatenation3D_args[sarg]
 
+    enabled = new_concatenation3d_args["do_3Dconcatenation"]
+    if not isinstance(enabled, (bool, np.bool_)):
+        raise ValueError("do_3Dconcatenation must be Boolean.")
+    if not enabled:
+        return new_concatenation3d_args
+
+    _check_concatenation_distance(new_concatenation3d_args)
+    for key in ("relative_overlap", "use_full_matrix_to_compute_overlap"):
+        if not isinstance(new_concatenation3d_args[key], (bool, np.bool_)):
+            raise ValueError(f"{key} must be Boolean.")
+    for key in ("z_neighborhood", "near_th_cellbarriers", "min_cell_planes"):
+        value = new_concatenation3d_args[key]
+        if (isinstance(value, (bool, np.bool_, np.timedelta64))
+                or not isinstance(value, Integral) or value < 0):
+            raise ValueError(f"{key} must be a nonnegative integer.")
+        # Plane indices use Python integers. Keep subtraction signed for NumPy counts.
+        new_concatenation3d_args[key] = int(value)
+    gradient = new_concatenation3d_args["overlap_gradient_th"]
+    if (isinstance(gradient, (bool, np.bool_, np.timedelta64))
+            or not isinstance(gradient, Real) or not -np.inf < gradient < np.inf):
+        raise ValueError("overlap_gradient_th must be a finite real number.")
     return new_concatenation3d_args
 
 
-def resolve_concatenation_distance(args, voxel_size, slices):
+def _check_concatenation_distance(args):
     units = args["distance_th_units"]
     if not isinstance(units, str) or units not in ("um", "px"):
         raise ValueError(f'distance_th_units must be "um" or "px", got {units!r}.')
     threshold = args["distance_th"]
-    if not isinstance(threshold, Real):
+    if isinstance(threshold, (bool, np.bool_, np.timedelta64)) or not isinstance(threshold, Real):
         raise ValueError("distance_th must be finite and positive.")
+    return _physical_value(threshold, 1., "distance_th"), units
 
+
+def resolve_concatenation_distance(args, voxel_size, slices):
+    threshold, units = _check_concatenation_distance(args)
     lateral_scale = (1., 1.)
     if units == "um" and slices > 1:
         lateral_scale = tuple(voxel_size[1:])
@@ -1048,4 +1074,4 @@ def resolve_concatenation_distance(args, voxel_size, slices):
                 'Concatenation in "um" requires X and Y pixel sizes. '
                 'Supply calibration["voxel_size_um"] or set distance_th_units="px".'
             )
-    return _physical_value(threshold, 1., "distance_th"), lateral_scale
+    return threshold, lateral_scale

@@ -26,9 +26,8 @@ def test_default_threshold(slices):
 
 @pytest.mark.parametrize("units", ["UM", "µm", "pixels", "planes", None, 1])
 def test_invalid_concatenation_units(units):
-    args = check_and_fill_concatenation3D_args({"distance_th_units": units})
     with pytest.raises(ValueError, match='distance_th_units must be "um" or "px"'):
-        resolve_concatenation_distance(args, (None, .3, .2), 3)
+        check_and_fill_concatenation3D_args({"distance_th_units": units})
 
 
 def test_explicit_pixel_threshold():
@@ -46,9 +45,8 @@ def test_physical_threshold_requires_both_lateral_sizes(voxel_size):
 @pytest.mark.parametrize("units", ["um", "px"])
 @pytest.mark.parametrize("value", [0., -1., np.nan, np.inf, True, "3", None])
 def test_invalid_selected_threshold(units, value):
-    args = check_and_fill_concatenation3D_args({"distance_th": value, "distance_th_units": units})
     with pytest.raises(ValueError, match="distance_th must be finite and positive"):
-        resolve_concatenation_distance(args, (None, .3, .2), 3)
+        check_and_fill_concatenation3D_args({"distance_th": value, "distance_th_units": units})
 
 
 @pytest.mark.parametrize("name", ["distance_th_z", "distance_th_um", "distance_th_px"])

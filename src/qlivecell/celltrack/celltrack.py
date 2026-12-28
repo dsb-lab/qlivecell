@@ -528,10 +528,19 @@ class cellSegTrack(object):
         segargs = self._seg_args.copy()
         segargs["model"] = None
         segargs = deepcopy(segargs)
+        concat_args = self._conc3D_args.copy()
+        for key, value in concat_args.items():
+            if isinstance(value, np.bool_):
+                concat_args[key] = bool(value)
+            elif isinstance(value, np.integer) and not isinstance(value, np.timedelta64):
+                concat_args[key] = int(value)
+            elif isinstance(value, Real) and not isinstance(value, (int, float)):
+                # Store a JSON number without narrowing the value used for association.
+                concat_args[key] = float(value)
         args = {
             "seg_args": segargs,
             "track_args": self._track_args,
-            "conc3D_args": self._conc3D_args,
+            "conc3D_args": concat_args,
             "segment3D": self.segment3D,
         }
 
@@ -944,18 +953,6 @@ class cellSegTrack(object):
                     raise ValueError("Direct volumetric predictions already have Z identities.")
             else:
                 concat_args = check_and_fill_concatenation3D_args(concatenation or {})
-                for key in ("do_3Dconcatenation", "relative_overlap", "use_full_matrix_to_compute_overlap"):
-                    if not isinstance(concat_args[key], (bool, np.bool_)):
-                        raise ValueError(f"{key} must be Boolean.")
-                for key in ("z_neighborhood", "min_cell_planes"):
-                    value = concat_args[key]
-                    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral) or value < 0:
-                        raise ValueError(f"{key} must be a nonnegative integer.")
-                for key in ("near_th_cellbarriers", "overlap_gradient_th"):
-                    value = concat_args[key]
-                    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, Real)
-                            or not 0 <= value < np.inf):
-                        raise ValueError(f"{key} must be finite and nonnegative.")
                 if concat_args["do_3Dconcatenation"]:
                     concat_distance = resolve_concatenation_distance(concat_args, voxel_size, self.slices)
             resolved[name] = dict(seg_args=seg_args, method_args=method_args, operations=operations,

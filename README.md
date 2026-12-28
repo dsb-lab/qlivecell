@@ -1352,6 +1352,18 @@ order or explicitly select `distance_th_units="px"`. Direct 3D segmentation,
 single-plane segmentation, and workflows with concatenation disabled need
 no calibration for concatenation.
 
+Set cross-Z options in `concatenation3D_args`, including separately for each
+named 2D segmentation source. `do_3Dconcatenation`, `relative_overlap` and
+`use_full_matrix_to_compute_overlap` accept Boolean values. When association
+is enabled, `distance_th` must be finite and positive in `"px"` or `"um"`.
+`z_neighborhood`, `near_th_cellbarriers` and `min_cell_planes` accept
+nonnegative integers in section or plane counts. Zero disables the overlap
+band, proximity-based merging of candidate valleys and minimum-plane
+filtering, respectively. `overlap_gradient_th` accepts any finite real value.
+Signed intensity profiles can require values outside [0, 1]. Numeric options
+exclude Boolean values. With
+`do_3Dconcatenation=False`, the association options are unused.
+
 Configure [isotropization](examples/preprocessing/README.md#isotropization)
 as the final operation in `preprocessing_args`. Specify a physical
 `target_spacing_um` and supply native calibration for the selected axes.
