@@ -98,23 +98,32 @@ def compute_planes_overlap(stack, labels, Masks, fullmat, relative):
 
 
 def compute_overlap_measure(stack, labels, Masks, fullmat, relative, zneigh):
-    Zoverlaps = compute_planes_overlap(stack, labels, Masks, fullmat, relative)
+    """Average only the overlap entries consumed by each section's Z band."""
+    Zlabel_l, Zlabel_z = label_per_z(stack.shape[0], labels)
     Zoverlaps_conv = []
-    for c, Zoverlap in enumerate(Zoverlaps):
+    zero = np.float64(0.0)
+    for lab, planes in zip(Zlabel_l, Zlabel_z):
+        masks = [Masks[z][labels[z].index(lab)] for z in planes]
+        # Full mode consumes a symmetric score twice. Keep it only until the later row.
+        pending = {}
         Zoverlaps_conv.append([])
-        for z in range(Zoverlap.shape[0]):
+        for i, z in enumerate(planes):
             val = 0.0
             n = 0
-            for i in range(
-                np.maximum(z - zneigh, 0), np.minimum(z + zneigh + 1, Zoverlap.shape[0])
-            ):
-                if i != z:
-                    val += Zoverlap[z, i]
-                    n += 1
-            if n == 0:
-                Zoverlaps_conv[-1].append(0.0)
-            else:
-                Zoverlaps_conv[-1].append(val / n)
+            for j in range(np.maximum(i - zneigh, 0), np.minimum(i + zneigh + 1, len(planes))):
+                if j == i:
+                    continue
+                overlap = zero
+                if planes[j] != z and (fullmat or j < i):
+                    overlap = pending.pop((i, j), None) if fullmat and j < i else None
+                    if overlap is None:
+                        overlap = np.float64(compute_overlap(relative, masks[i], masks[j]))
+                        if fullmat and j > i and masks[i].dtype == masks[j].dtype:
+                            pending[j, i] = overlap
+                # The triangular matrix's future zero entries still count in the mean.
+                val += overlap
+                n += 1
+            Zoverlaps_conv[-1].append(val / n if n else 0.0)
     return Zoverlaps_conv
 
 
