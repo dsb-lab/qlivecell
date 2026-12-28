@@ -23,7 +23,7 @@ from .celltrack.core.segmentation.refinement import (contract_mask_to_reference,
                                                       contract_volume_to_reference,
                                                       refine_segmentation_to_reference)
 from .celltrack.core.segmentation.local_thickness import compute_local_thickness
-from .celltrack.core.segmentation.protrusions import detect_protrusions
+from .celltrack.core.segmentation.protrusions import detect_protrusions, recover_protrusions
 from .celltrack.core.segmentation.overlap import (compute_instance_overlaps,
                                                     compute_instance_overlaps_from_files)
 from .celltrack.core.segmentation.temporal_background import estimate_temporal_background

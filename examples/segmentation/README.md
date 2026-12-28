@@ -476,3 +476,46 @@ Run [protrusion_detection.py](protrusion_detection.py) for 2D and anisotropic
 3D synthetic examples, maps and a sensitivity comparison across explicit
 radius and distance settings. Width and distance evidence can select a
 genuine branch or a geometrically similar artifact.
+
+## Reconnect protrusion candidates
+
+Apply recovery to one aligned native YX or ZYX instance mask at a time. Pass
+the original mask, its contracted version and the candidate mask, for example
+from `detect_protrusions()`. The contracted and candidate foreground must be
+subsets of the original foreground.
+
+```python
+from qlivecell import recover_protrusions
+
+recovered_mask, report = recover_protrusions(
+    original_mask,
+    contracted_mask,
+    candidates,
+    spacing=(1.8, 0.6, 0.9),  # Z, Y, X in micrometres
+    max_bridge_length=2.8,   # micrometres
+)
+```
+
+Search begins at the original contracted foreground and follows face neighbors
+inside the original mask. Moves cost the spacing of the axis they traverse.
+A candidate component is restored with its shortest connecting path when the
+path length is at or below the supplied limit. This limits the bridge to the
+component. A long protrusion can still qualify. Recovery does not use earlier
+accepted protrusions as new starting points.
+
+A zero limit accepts a component only when it already overlaps the core. The
+entire overlapping component is retained. An exterior face neighbor costs
+one axis step. Candidates with no path to the core remain unrestored. Therefore
+a fully removed disconnected part of the original mask cannot reappear. A
+candidate overlapping two core components can connect them. Inputs remain
+unchanged and the output uses the original grid and foreground ownership.
+
+The report distinguishes added candidate foreground from additional bridge
+sites. Its per-component records give the nearest connection distance and
+the reason for unsuccessful recovery. The masks alone cannot establish
+whether a geometrically valid connection is a biologically correct attachment.
+Choose the bridge length for the experiment using the same units as spacing.
+
+Run [protrusion_recovery.py](protrusion_recovery.py) for a 2D and anisotropic
+3D illustration of selected routes, long or disconnected candidates and
+the final recovered masks.

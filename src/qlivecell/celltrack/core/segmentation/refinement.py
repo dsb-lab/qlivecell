@@ -10,6 +10,7 @@ from skimage.segmentation import find_boundaries
 
 from .combination import _reciprocal_partner
 from .overlap import compute_instance_overlaps
+from .protrusions import detect_protrusions, recover_protrusions
 
 
 def _mask_pair_region(target_mask, reference_mask):
@@ -615,20 +616,19 @@ def _instance_border_qc(border_distances, criteria, spacing):
     }
 
 
-def _instance_qc(overlap, contraction, reference_pixels, reference_id, border_distances, criteria, spacing):
-    """Calculate original and contracted measurements and optional QC failures."""
+def _instance_qc(overlap, recall, reference_pixels, reference_id, border_distances, criteria, spacing):
+    """Calculate original and proposed-mask QC, using None for an unavailable proposal."""
     if overlap is not None:
         coverage, iou = overlap["fraction_B"], overlap["iou"]
     elif reference_id is not None:
         coverage = iou = 0.
     else:
         coverage = iou = None
-    purity = reference_overlap = recall = None
-    if contraction is not None:
+    purity = reference_overlap = None
+    if recall is not None:
         reference_overlap = int(np.count_nonzero(reference_pixels))
         if reference_overlap:
             purity = np.count_nonzero(reference_pixels == reference_id) / reference_overlap
-        recall = contraction["selected_score"]
 
     border = _instance_border_qc(border_distances, criteria, spacing)
     qc = {
@@ -640,7 +640,7 @@ def _instance_qc(overlap, contraction, reference_pixels, reference_id, border_di
         **border,
     }
     failed = []
-    if contraction is not None:
+    if recall is not None:
         for name, value in (("min_reference_coverage", coverage), ("min_boundary_recall", recall),
                             ("min_overlap_purity", purity)):
             limit = criteria[name]
@@ -649,6 +649,67 @@ def _instance_qc(overlap, contraction, reference_pixels, reference_id, border_di
         if border["target_within_border_margin"] or border["reference_within_border_margin"]:
             failed.append("border_margin_px" if spacing is None else "border_margin_um")
     return qc, failed
+
+
+def _check_protrusion_recovery_args(args, units):
+    """Validate all explicit thresholds before matching, even on empty rasters."""
+    if not isinstance(args, Mapping):
+        raise TypeError("protrusion_recovery_args must be a mapping or None.")
+    names = tuple(f"{name}_{units}" for name in ("max_radius", "min_body_distance", "max_bridge_length"))
+    for name in args:
+        if name not in names and name != "on_failure":
+            raise ValueError(f"Unknown protrusion recovery parameter {name!r} for {units} distances.")
+    settings = {}
+    for name in names:
+        if name not in args:
+            raise ValueError(f"protrusion_recovery_args requires {name}.")
+        value = args[name]
+        if name == names[1] and value is None:
+            settings[name] = None
+            continue
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+            raise TypeError(f"{name} must be a real number.")
+        try:
+            value = float(value)
+        except OverflowError as error:
+            raise ValueError(f"{name} must be finite and nonnegative.") from error
+        if not 0 <= value < np.inf:
+            raise ValueError(f"{name} must be finite and nonnegative.")
+        settings[name] = value
+    policy = args.get("on_failure", "reject")
+    if not isinstance(policy, str):
+        raise TypeError("Protrusion recovery on_failure must be a string.")
+    if policy not in ("reject", "keep"):
+        raise ValueError("Protrusion recovery on_failure must be 'reject' or 'keep'.")
+    settings["on_failure"] = policy
+    return settings
+
+
+def _recovery_boundary_recall(recovered, reference, tolerance, volume_metrics):
+    """Score one proposed mask on the existing joint native-grid crop.
+
+    YX uses inner boundary pixel centers. ZYX uses the calibrated B2 face
+    centers, their area weights and the existing inclusive distance guard.
+    Missing observable boundaries give the same zero score as contraction.
+    """
+    if volume_metrics is None:
+        boundary = find_boundaries(recovered, mode="inner", connectivity=1)
+        reference_boundary = find_boundaries(reference, mode="inner", connectivity=1)
+        if boundary.any() and reference_boundary.any():
+            distance = ndi.distance_transform_edt(~boundary)
+            return float((distance[reference_boundary] <= tolerance).mean())
+        return 0.
+
+    half_spacing, search_radius, areas = volume_metrics
+    faces = _exposed_volume_faces(recovered)
+    reference_faces = _exposed_volume_faces(reference)
+    if not len(faces) or not len(reference_faces):
+        return 0.
+    ref_axes = np.nonzero(reference_faces % 2)[1]
+    ref_area = np.bincount(ref_axes, minlength=3) @ areas
+    hits = _nearest_volume_faces(reference_faces, reference_faces * half_spacing, faces,
+                                 half_spacing, tolerance, search_radius)
+    return float(np.bincount(ref_axes[hits], minlength=3) @ areas / ref_area)
 
 
 def refine_segmentation_to_reference(
@@ -668,8 +729,9 @@ def refine_segmentation_to_reference(
     max_erosion_um=None,
     boundary_tolerance_um=None,
     border_margin_um=None,
+    protrusion_recovery_args=None,
 ):
-    """Contract matched target instances against reference boundaries.
+    """Contract matched target instances and optionally reconnect protrusions.
 
     Parameters
     ----------
@@ -717,6 +779,18 @@ def refine_segmentation_to_reference(
         Keep the original target by default when unmatched, ambiguous,
         lacking usable boundary agreement, or failing enabled QC.
         "reject" removes that entire original target.
+    protrusion_recovery_args : mapping or None, optional
+        None preserves ordinary refinement and its report. Recovery needs
+        explicit `max_radius_px`, `min_body_distance_px` and
+        `max_bridge_length_px` for YX, or the corresponding `_um` keys for
+        ZYX. Thresholds are finite and nonnegative. Local thickness radius
+        must be strictly below the ceiling. None disables body clearance,
+        zero requires exterior foreground and positive clearance is inclusive.
+        The bridge length limits the path to enter a candidate component.
+        YX assumes unit pixel spacing. ZYX uses `voxel_spacing_um`.
+        The nested `on_failure` defaults to "reject", which retains the
+        accepted contraction when recovered geometry fails QC. "keep"
+        writes the recovered proposal and reports the failed criteria.
 
     Returns
     -------
@@ -735,6 +809,12 @@ def refine_segmentation_to_reference(
         target/reference border_distances_um, touches_border_axes and
         within_border_margin_axes tuples in ZYX order. Whole tuples are
         None for absent references. Disabled margin entries are None.
+        When recovery is configured, the report adds its settings and each
+        instance has a `protrusion_recovery` record. It contains the candidate
+        and bridge diagnostics, proposed size and component count, proposal
+        QC and failure criteria, and the recovery decision. The outer
+        `final_size` and `decision` describe the raster that was written.
+        The original contraction diagnostics remain available.
 
     Raises
     ------
@@ -753,6 +833,11 @@ def refine_segmentation_to_reference(
     limit and changes in component count are diagnostics. Original inputs
     are unchanged. Joint mask crops retain one real margin pixel per side,
     clipped at true acquisition edges. The output is a subset of the target.
+    Only accepted positive-radius contractions are eligible for recovery.
+    The same enabled QC limits are applied to the proposed geometry without
+    another contraction search. Purity ignores unlabeled reference background.
+    Recovery may connect previously separate parts of an instance. A short
+    geometric bridge does not establish a biological attachment.
 
     Examples
     --------
@@ -774,12 +859,14 @@ def refine_segmentation_to_reference(
     if target_labels.shape != reference_labels.shape:
         raise ValueError("Label rasters must have identical spatial shapes and dimensionality.")
     shape = target_labels.shape
-    spacing = None
+    spacing = volume_metrics = None
+    units = "px" if len(shape) == 2 else "um"
     if len(shape) == 2:
         if any(value is not None for value in (
                 voxel_spacing_um, max_erosion_um, boundary_tolerance_um, border_margin_um)):
             raise ValueError("Physical contraction and border parameters apply to ZYX rasters only.")
         maximum = _check_contraction_args(max_erosion_px, boundary_tolerance_px)
+        tolerance = boundary_tolerance_px
         contraction_args = {"max_erosion_px": maximum, "boundary_tolerance_px": boundary_tolerance_px}
         contract = contract_mask_to_reference
         radius_key = "selected_radius_px"
@@ -793,9 +880,12 @@ def refine_segmentation_to_reference(
     else:
         if any(value is not None for value in (max_erosion_px, boundary_tolerance_px, border_margin_px)):
             raise ValueError("Pixel contraction and border parameters apply to YX rasters only.")
-        spacing, maximum, tolerance, _, _ = _volume_contraction_parameters(
+        spacing, maximum, tolerance, diagonal, areas = _volume_contraction_parameters(
             shape, voxel_spacing_um, max_erosion_um, boundary_tolerance_um,
         )
+        if protrusion_recovery_args is not None:
+            search_radius = min(tolerance, diagonal) + 32 * np.finfo(float).eps * diagonal
+            volume_metrics = spacing / 2, search_radius, areas
         spacing = tuple(float(step) for step in spacing)
         contraction_args = {"voxel_spacing_um": spacing, "max_erosion_um": maximum,
                             "boundary_tolerance_um": tolerance}
@@ -830,6 +920,14 @@ def refine_segmentation_to_reference(
             if not 0 <= value <= 1:
                 raise ValueError(f"{name} must be finite and in [0, 1].")
 
+    recovery_settings = None
+    if protrusion_recovery_args is not None:
+        recovery_settings = _check_protrusion_recovery_args(protrusion_recovery_args, units)
+        recovery_spacing = (1., 1.) if spacing is None else spacing
+        max_radius = recovery_settings[f"max_radius_{units}"]
+        min_body_distance = recovery_settings[f"min_body_distance_{units}"]
+        max_bridge_length = recovery_settings[f"max_bridge_length_{units}"]
+
     target_labels = np.asarray(target_labels)
     reference_labels = np.asarray(reference_labels)
     target_sizes, reference_sizes, overlaps = compute_instance_overlaps(target_labels, reference_labels)
@@ -855,7 +953,8 @@ def refine_segmentation_to_reference(
             region = _joint_instance_region(target_region, reference_region, shape)
             target_mask = target_labels[region] == target
             reference_crop = reference_labels[region]
-            contracted, contraction = contract(target_mask, reference_crop == reference, **contraction_args)
+            reference_mask = reference_crop == reference
+            contracted, contraction = contract(target_mask, reference_mask, **contraction_args)
             reference_pixels = reference_crop[contracted]
             if contraction["target_boundary_empty"]:
                 reasons.append("empty_target_boundary")
@@ -864,15 +963,22 @@ def refine_segmentation_to_reference(
             if contraction["all_scores_zero"]:
                 reasons.append("zero_boundary_recall")
 
+        border_distances = target_distances, reference_distances
+        recall = None if contraction is None else contraction["selected_score"]
         qc, failed = _instance_qc(
-            overlap, contraction, reference_pixels, reference,
-            (target_distances, reference_distances), criteria, spacing,
+            overlap, recall, reference_pixels, reference, border_distances, criteria, spacing,
         )
         reasons.extend(failed)
         size = target_sizes[target]
         final_size = size
         output_id = target
         applied = False
+        if recovery_settings is not None:
+            recovery = {
+                "status": "not_attempted", "reason": "contraction_unsuccessful",
+                "detection": None, "bridge": None, "proposed_size": None,
+                "proposed_components": None, "proposed_qc": None, "failed_criteria": [],
+            }
         if reasons:
             decision = "kept_on_failure"
             if on_failure == "reject":
@@ -880,14 +986,48 @@ def refine_segmentation_to_reference(
                 final_size, output_id = 0, None
                 decision = "rejected_target"
         elif contraction[radius_key]:
-            refined[region][target_mask & ~contracted] = 0
+            final_mask = contracted
             final_size = contraction["contracted_size"]
             decision = "refined"
             reasons.append("accepted_contraction")
             applied = True
+            if recovery_settings is not None:
+                candidates, detection = detect_protrusions(
+                    target_mask, reference_mask, spacing=recovery_spacing, max_radius=max_radius,
+                    min_body_distance=min_body_distance,
+                )
+                proposed, bridge = recover_protrusions(
+                    target_mask, contracted, candidates, spacing=recovery_spacing,
+                    max_bridge_length=max_bridge_length,
+                )
+                recovery.update(detection=detection, bridge=bridge, proposed_size=bridge["recovered_size"])
+                if bridge["added_size"]:
+                    proposed_recall = _recovery_boundary_recall(proposed, reference_mask, tolerance, volume_metrics)
+                    proposed_qc, recovery_failed = _instance_qc(
+                        overlap, proposed_recall, reference_crop[proposed], reference,
+                        border_distances, criteria, spacing,
+                    )
+                    connectivity = ndi.generate_binary_structure(proposed.ndim, proposed.ndim)
+                    recovery.update(proposed_qc=proposed_qc, failed_criteria=recovery_failed,
+                                    proposed_components=ndi.label(proposed, structure=connectivity)[1])
+                    if recovery_failed and recovery_settings["on_failure"] == "reject":
+                        recovery.update(status="rejected", reason="recovered_qc_failed")
+                    else:
+                        recovery.update(status="accepted",
+                                        reason="kept_after_failed_qc" if recovery_failed else None)
+                        final_mask = proposed
+                        final_size = bridge["recovered_size"]
+                        decision = "refined_with_recovery"
+                else:
+                    recovery.update(status="unnecessary",
+                                    reason="no_added_foreground" if detection["candidate_size"] else "no_candidates",
+                                    proposed_qc=qc.copy(), proposed_components=contraction["contracted_components"])
+            refined[region][target_mask & ~final_mask] = 0
         else:
             decision = "accepted_unchanged"
             reasons.append("selected_zero_radius")
+            if recovery_settings is not None:
+                recovery.update(status="unnecessary", reason="selected_zero_radius")
 
         instances[target] = {
             "target_id": target, "reference_id": reference, "matching_status": status,
@@ -896,9 +1036,13 @@ def refine_segmentation_to_reference(
             "final_size": final_size, "output_id": output_id, "decision": decision,
             "contraction_applied": applied,
         }
+        if recovery_settings is not None:
+            instances[target]["protrusion_recovery"] = recovery
     report = {
         "matching_method": "explicit" if pairs is not None else "reciprocal",
         "overlap_threshold": overlap_threshold, **contraction_args, "qc_criteria": criteria,
         "on_failure": on_failure, "instances": instances,
     }
+    if recovery_settings is not None:
+        report["protrusion_recovery_args"] = recovery_settings
     return refined, report

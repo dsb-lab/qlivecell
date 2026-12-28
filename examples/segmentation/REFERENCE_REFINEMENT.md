@@ -166,3 +166,80 @@ policies, and an explicit reject run. The table shows how the ambiguous,
 unmatched and border-failed targets are handled. The selected masks keep
 their original IDs, and the figure includes the complete curve for one
 accepted contraction.
+
+## Optional protrusion recovery
+
+Pass `protrusion_recovery_args` to identify and reconnect protrusion candidates
+after an instance passes contraction QC with a positive selected radius. The
+existing contraction objective and selected radius remain the basis of the
+contracted proposal. Omitting recovery or passing `None` preserves the usual
+refinement output and report.
+
+```python
+refined, report = refine_segmentation_to_reference(
+    target_labels,
+    reference_labels,
+    max_erosion_px=4,
+    boundary_tolerance_px=1,
+    overlap_threshold=0.5,
+    min_overlap_purity=0.8,
+    protrusion_recovery_args={
+        "max_radius_px": 3,
+        "min_body_distance_px": 2,
+        "max_bridge_length_px": 5,
+        "on_failure": "reject",
+    },
+)
+```
+
+All three geometric thresholds are required when recovery is enabled. YX uses
+unit pixel spacing and the `_px` keys. For ZYX use the `_um` keys with the
+native calibration already supplied to volumetric refinement. For example:
+
+```python
+refined, report = refine_segmentation_to_reference(
+    target_volume,
+    reference_volume,
+    voxel_spacing_um=(1.8, 0.6, 0.9),
+    max_erosion_um=3.0,
+    boundary_tolerance_um=0.6,
+    pairs={10: 21},
+    protrusion_recovery_args={
+        "max_radius_um": 1.5,
+        "min_body_distance_um": 1.4,
+        "max_bridge_length_um": 2.8,
+    },
+)
+```
+
+| Threshold | Measurement |
+| --- | --- |
+| `max_radius_px` or `max_radius_um` | Select original foreground whose finite exact local thickness radius is strictly below this ceiling. |
+| `min_body_distance_px` or `min_body_distance_um` | `None` disables reference clearance. Zero selects exterior foreground. A positive value requires at least that distance to the assigned reference. |
+| `max_bridge_length_px` or `max_bridge_length_um` | The physical face-connected path from the contracted core to the candidate component must be at or below this limit. A zero limit accepts only components that overlap the core. |
+
+After detection and reconnection, refinement applies the enabled QC limits to
+the proposal. It recomputes 2D reference-boundary pixel recall or 3D calibrated
+reference-face recall and the purity of overlap with the assigned reference.
+Original reference coverage, original IoU and native-border QC remain based
+on the original pair. Purity ignores reference background. An undefined
+purity fails only when its criterion is enabled.
+
+The nested `on_failure="reject"` defaults to retaining the accepted contraction
+if the proposal fails QC. `"keep"` writes the recovered proposal and reports
+the failed criteria. The outer `on_failure` still applies to unsuccessful
+contractions and can reject an entire target independently.
+
+With recovery enabled, `report["instances"][target_id]["protrusion_recovery"]`
+records the proposal's `status`, `reason`, detection and bridge diagnostics,
+proposed size and component count, proposal QC, and failed criteria. The
+contraction and its QC remain at the instance level. Read `final_size`,
+`output_id` and `decision` at that level for the geometry actually written.
+Components in the proposal's QC count use 8-connectivity in YX or
+26-connectivity in ZYX. The bridge diagnostics use face connectivity.
+
+The [optional recovery example](reference_protrusion_recovery.py) recreates
+controlled YX and anisotropic ZYX masks where recovery keeps reference-boundary
+recall high while lowering purity. It shows why the two recovery policies
+retain different geometry. Good geometric connectivity does not establish a
+biologically correct attachment.
