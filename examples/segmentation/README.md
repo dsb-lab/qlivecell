@@ -519,3 +519,7 @@ Choose the bridge length for the experiment using the same units as spacing.
 Run [protrusion_recovery.py](protrusion_recovery.py) for a 2D and anisotropic
 3D illustration of selected routes, long or disconnected candidates and
 the final recovered masks.
+
+## Named sources
+
+Configure a single model with the ordinary dictionary or a [named singleton source](SEGMENTATION_SOURCES.md).

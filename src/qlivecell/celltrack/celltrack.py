@@ -4,6 +4,8 @@ import warnings
 from collections import deque
 from copy import deepcopy
 from datetime import datetime
+from inspect import signature
+from numbers import Integral, Real
 from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
@@ -40,11 +42,16 @@ from .core.plot.plot_extraclasses import Slider_t, Slider_t_batch
 from .core.plot.qt_platform import qt_platform
 from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z, pixel_index)
+from .core.segmentation.combination import combine_segmentations
 from .core.segmentation.preprocessing import check_preprocessing_args
+from .core.segmentation.refinement import (_volume_contraction_parameters,
+                                          refine_segmentation_to_reference)
+from .core.segmentation.spatial_resampling import SPATIAL_METHODS
 from .core.segmentation.temporal_background import prepare_temporal_backgrounds
 from .core.segmentation.segmentation import (
-    cell_segmentation3D, check_and_fill_concatenation3D_args,
-    check_segmentation_args, fill_segmentation_args, resolve_concatenation_distance)
+    _cellpose_args, _check_cytonucs_packing, _stardist_args, cell_segmentation3D,
+    check_and_fill_concatenation3D_args, check_segmentation_args, fill_segmentation_args,
+    resolve_concatenation_distance, sobel2D, watershed2D, watershed3D)
 from .core.segmentation.segmentation_tools import (assign_labels,
                                                    check3Dmethod,
                                                    concatenate_to_3D,
@@ -137,6 +144,69 @@ LINE_UP = "\033[1A"
 LINE_CLEAR = "\x1b[2K"
 
 
+def _resolve_combination_operations(source_names, operations):
+    """Resolve ordered raster inputs and count their remaining consumers."""
+    uses = dict.fromkeys(source_names, 0)
+    plan = []
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise TypeError("Each combination operation must be a dictionary.")
+        arguments = dict(operation)
+        method = arguments.pop("method", None)
+        if not isinstance(method, str) or method not in ("complementary", "consensus", "refinement"):
+            raise ValueError(f"Unknown combination method {method!r}.")
+        output = arguments.pop("output", None)
+        if not isinstance(output, str) or not output.strip() or output in uses:
+            raise ValueError("A combination output requires a new nonempty name.")
+        if method == "refinement":
+            inputs = (arguments.pop("target", None), arguments.pop("reference", None))
+        else:
+            inputs = arguments.pop("inputs", None)
+            if not isinstance(inputs, (tuple, list)) or len(inputs) < 2:
+                raise ValueError(f"{method} requires at least two named inputs.")
+        if any(not isinstance(name, str) or name not in uses for name in inputs):
+            raise ValueError("Combination inputs must name sources or outputs of earlier operations.")
+        if method == "consensus" and len(inputs) != len(set(inputs)):
+            raise ValueError("A consensus operation requires distinct input names.")
+        for name in inputs:
+            uses[name] += 1
+        uses[output] = 0
+        plan.append((method, tuple(inputs), output, arguments))
+
+    if len(source_names) < 2:
+        raise ValueError("A combination operation requires multiple named segmentation sources.")
+    if any(uses[name] == 0 for name in source_names):
+        raise ValueError("Every named segmentation source must be used by the combination sequence.")
+    # With earlier-only references, any disconnected branch has an unused output.
+    for method, inputs, output, arguments in plan[:-1]:
+        if uses[output] == 0:
+            raise ValueError(f"Unused intermediate combination output {output!r}.")
+
+    empty = np.empty((0, 0), dtype=LABEL_DTYPE)
+    for method, inputs, output, arguments in plan:
+        if method == "refinement":
+            if "pairs" in arguments:
+                raise ValueError("Workflow refinement uses automatic matching and does not accept pairs.")
+            if "voxel_spacing_um" in arguments:
+                raise ValueError("Workflow refinement obtains voxel_spacing_um from experiment calibration.")
+            if arguments.get("overlap_threshold") is None:
+                raise ValueError("Automatic matching requires overlap_threshold.")
+        else:
+            # Reuse the standalone argument checks before opening the acquisition.
+            combine_segmentations([empty] * len(inputs), method=method, **arguments)
+    return plan, uses
+
+
+def _native_source_raster(shape, masks, labels):
+    """Write authoritative XY masks into an exclusive native ZYX raster."""
+    raster = np.zeros(shape, dtype=LABEL_DTYPE)
+    for z, (plane_masks, plane_labels) in enumerate(zip(masks, labels)):
+        for mask, label in zip(plane_masks, plane_labels):
+            x, y = mask.T
+            raster[z, y, x] = int(label) + 1
+    return raster
+
+
 class cellSegTrack(object):
     def __init__(
         self,
@@ -153,7 +223,48 @@ class cellSegTrack(object):
         calibration=None,
         analysis_channel=None,
         preprocessing_args=None,
+        combined_segmentation_args=None,
     ):
+        if isinstance(combined_segmentation_args, dict):
+            combined_segmentation_args = [combined_segmentation_args]
+        if combined_segmentation_args is not None and not isinstance(combined_segmentation_args, list):
+            raise TypeError("combined_segmentation_args must be an operation dictionary, a list or None.")
+        combined_sources = None
+        if isinstance(segmentation_args, list):
+            if not segmentation_args:
+                raise ValueError("segmentation_args must contain at least one named source.")
+            if preprocessing_args or concatenation3D_args:
+                raise ValueError("Set preprocessing_args and concatenation3D_args inside each named source.")
+            source_names = set()
+            for source in segmentation_args:
+                if not isinstance(source, dict):
+                    raise TypeError("Each named segmentation source must be a dictionary.")
+                name = source.get("name")
+                if not isinstance(name, str) or not name.strip() or name in source_names:
+                    raise ValueError("Segmentation source names must be distinct nonempty strings.")
+                source_names.add(name)
+
+            if combined_segmentation_args:
+                plan, uses = _resolve_combination_operations(source_names, combined_segmentation_args)
+                centers = [source.get("compute_center_method", "weighted_centroid") for source in segmentation_args]
+                if any(not isinstance(value, str) or value not in ("centroid", "weighted_centroid")
+                       for value in centers):
+                    raise ValueError("compute_center_method must be 'centroid' or 'weighted_centroid'.")
+                if any(value != centers[0] for value in centers):
+                    raise ValueError("All named sources must use the same compute_center_method.")
+                combined_sources = segmentation_args
+                segmentation_args = {"compute_center_method": centers[0]}
+            else:
+                if len(segmentation_args) != 1:
+                    raise ValueError("Multiple named segmentation sources require a combination operation.")
+                # A shallow copy keeps the model and backend argument objects owned by the caller.
+                segmentation_args = dict(segmentation_args[0])
+                segmentation_args.pop("name")
+                preprocessing_args = segmentation_args.pop("preprocessing_args", None)
+                concatenation3D_args = segmentation_args.pop("concatenation3D_args", None)
+        elif combined_segmentation_args:
+            raise ValueError("combined_segmentation_args requires a list of named segmentation sources.")
+
         segmentation_args = segmentation_args or {}
         concatenation3D_args = concatenation3D_args or {}
         tracking_args = tracking_args or {}
@@ -172,6 +283,8 @@ class cellSegTrack(object):
         # Directory in which to save results. If folder does not exist, it will be created on pthtosave
         self.path_to_save = correct_path(pthtosave)
         self.path_to_backup = self.path_to_save + "backup"
+        if combined_sources is not None:
+            self._check_combined_destination()
 
         printfancy("path to data = {}".format(self.path_to_data))
         printfancy("path to save = {}".format(self.path_to_save))
@@ -194,6 +307,31 @@ class cellSegTrack(object):
             analysis_channel,
             preprocessing_args,
         )
+        if combined_sources is not None:
+            self._combined_operations = []
+            for method, inputs, output, arguments in plan:
+                if method == "refinement":
+                    shape = (self.slices, *self.stack_dims)
+                    empty = np.empty((0, 0) if self.slices == 1 else (0, 0, 0), dtype=LABEL_DTYPE)
+                    if self.slices > 1:
+                        spacing = self.calibration["voxel_size_um"]
+                        if None in spacing:
+                            raise ValueError("Volumetric refinement requires known native ZYX voxel sizes in micrometres.")
+                        arguments["voxel_spacing_um"] = spacing
+                    # Check dimension-specific settings and nested recovery criteria with no instances.
+                    _, validation = refine_segmentation_to_reference(empty, empty, **arguments)
+                    if self.slices > 1:
+                        _volume_contraction_parameters(
+                            shape, spacing, arguments["max_erosion_um"], arguments["boundary_tolerance_um"],
+                        )
+                        if arguments.get("border_margin_um") is not None:
+                            arguments["border_margin_um"] = validation["qc_criteria"]["border_margin_um"]
+                    if "protrusion_recovery_args" in validation:
+                        arguments["protrusion_recovery_args"] = validation["protrusion_recovery_args"]
+                self._combined_operations.append((method, inputs, output, arguments))
+            self._combined_sources = self._resolve_combined_sources(combined_sources)
+            self._combined_uses = uses
+            self._combined_output = plan[-1][2]
         check_or_create_dir(self.path_to_save)
         check_or_create_dir(self.path_to_backup)
 
@@ -763,7 +901,286 @@ class cellSegTrack(object):
             raise ValueError("Saved manual_calibration in saved metadata changed after initialization. "
                              "Reopen the experiment before accessing results.")
 
+    def _resolve_combined_sources(self, sources):
+        """Resolve model arguments, preprocessing and native association before inference."""
+        resolved = {}
+        shape = (self.slices, *self.stack_dims)
+        if max(self.stack_dims) > np.iinfo(np.uint16).max + 1:
+            raise ValueError("Label plane dimensions exceed uint16 coordinate capacity.")
+        voxel_size = self.calibration["voxel_size_um"]
+        channel_count = self._source["channels"]
+        for source in sources:
+            args = dict(source)
+            name = args.pop("name")
+            pipeline = args.pop("preprocessing_args", None)
+            concatenation = args.pop("concatenation3D_args", None)
+            check_segmentation_args(args)
+            seg_args, method_args = fill_segmentation_args(args)
+            method = seg_args["method"]
+            if method is None:
+                raise ValueError(f"Segmentation source {name!r} requires a method.")
+            if method in ("sobel2D", "watershed2D", "watershed3D"):
+                if seg_args["model"] is not None:
+                    raise ValueError(f"{method} is model-free.")
+            elif seg_args["model"] is None:
+                raise ValueError(f"Segmentation source {name!r} requires a model.")
+            segment3D = check3Dmethod(method)
+            channels = seg_args["input_channels"]
+            if channels is None and channel_count == 1:
+                channels = [0]
+            seg_args["input_channels"] = check_channel_indices(channels, channel_count, f"{name} input_channels")
+            operations = check_preprocessing_args(
+                pipeline, voxel_size=voxel_size, spatial_shape=shape, total_times=self.total_times,
+                input_channels=seg_args["input_channels"], channel_count=channel_count, segment3D=segment3D,
+            )
+            if self._source["rescale"] is not None and any(op.get("source_channels") is not None for op in operations):
+                raise ValueError("Native-channel background subtraction requires TIFF counts without rescaling.")
+            self._check_combined_source_input(seg_args, method_args, operations, shape, voxel_size, segment3D)
+            concat_args, concat_distance = {}, None
+            if concatenation is not None and not isinstance(concatenation, dict):
+                raise TypeError("concatenation3D_args must be a dictionary or None.")
+            if segment3D:
+                if concatenation:
+                    raise ValueError("Direct volumetric predictions already have Z identities.")
+            else:
+                concat_args = check_and_fill_concatenation3D_args(concatenation or {})
+                for key in ("do_3Dconcatenation", "relative_overlap", "use_full_matrix_to_compute_overlap"):
+                    if not isinstance(concat_args[key], (bool, np.bool_)):
+                        raise ValueError(f"{key} must be Boolean.")
+                for key in ("z_neighborhood", "min_cell_planes"):
+                    value = concat_args[key]
+                    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral) or value < 0:
+                        raise ValueError(f"{key} must be a nonnegative integer.")
+                for key in ("near_th_cellbarriers", "overlap_gradient_th"):
+                    value = concat_args[key]
+                    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, Real)
+                            or not 0 <= value < np.inf):
+                        raise ValueError(f"{key} must be finite and nonnegative.")
+                if concat_args["do_3Dconcatenation"]:
+                    concat_distance = resolve_concatenation_distance(concat_args, voxel_size, self.slices)
+            resolved[name] = dict(seg_args=seg_args, method_args=method_args, operations=operations,
+                                  segment3D=segment3D, concat_args=concat_args, concat_distance=concat_distance)
+        return resolved
+
+    def _check_combined_source_input(self, seg_args, method_args, operations, shape, voxel_size, volume):
+        """Check static adapter contracts on the final prepared channel count and grid."""
+        method, model = seg_args["method"], seg_args["model"]
+        channels = len(seg_args["input_channels"])
+        for operation in operations:
+            if operation["method"] == "channel_combination":
+                if operation["weights"].size != channels:
+                    raise ValueError("channel_combination requires one weight per prepared channel.")
+                channels = 1
+            elif operation["method"] == "spectral_unmixing" and operation["inverse"].shape[1] != channels:
+                raise ValueError("spectral_unmixing requires a mixing matrix matching the prepared channels.")
+        if operations and operations[-1]["method"] in SPATIAL_METHODS:
+            spatial = operations[-1]
+            if spatial["scope"] == "volume":
+                shape, voxel_size = spatial["shape"], spatial["voxel_size_um"]
+            else:
+                shape = (shape[0], *spatial["shape"])
+                voxel_size = (voxel_size[0], *spatial["voxel_size_um"])
+        if method in ("custom2D", "custom3D"):
+            try:
+                model_signature = signature(model)
+            except (TypeError, ValueError):
+                return
+            model_signature.bind(None, **method_args)
+        elif method in ("sobel2D", "watershed2D", "watershed3D"):
+            # A tiny empty foreground exercises the ordinary model-free argument checks.
+            if channels != 1:
+                raise ValueError(f"{method} requires one prepared input channel.")
+            if method == "sobel2D":
+                sobel2D(np.zeros((1, 2, 2), dtype=np.float32), **method_args)
+            elif volume:
+                watershed3D(np.full((1, 1, 1, 1), -np.inf), **method_args)
+            else:
+                watershed2D(np.full((1, 1, 1), -np.inf), **method_args)
+        elif "cellpose" in method:
+            _cellpose_args(model, channels, method_args)
+            if (method_args.get("channel_axis") not in (None, 1 if volume else 0)
+                    or method_args.get("z_axis") not in (None, 0 if volume else None)
+                    or (not volume and method_args.get("do_3D"))):
+                raise ValueError("Cellpose axes must match the selected CYX plane or ZCYX volume.")
+            diameter = method_args.get("diameter")
+            if hasattr(diameter, "__iter__"):
+                sequence = np.asarray(diameter)
+                if sequence.ndim != 1 or not sequence.size or sequence.dtype.kind not in "iuf":
+                    raise ValueError("Cellpose diameter sequence must contain finite real values.")
+                if not np.isfinite(sequence).all():
+                    raise ValueError("Cellpose diameter sequence must contain finite real values.")
+        elif "stardist" in method:
+            _stardist_args(method_args, "ZCYX" if volume else ("YX" if channels == 1 else "CYX"))
+            required = getattr(getattr(model, "config", None), "n_channel_in", None)
+            if isinstance(required, Integral) and channels != required:
+                raise ValueError(f"This StarDist model requires {required} input channels, got {channels}.")
+            if method_args.get("overlap_label") is not None:
+                raise ValueError("StarDist overlap labels are not supported by qlivecell.")
+        elif method in ("microsam2D", "microsam3D", "cellseg3D", "panseg3D"):
+            if channels != 1 or min(shape if volume else shape[-2:]) < 2:
+                raise ValueError(f"{method} requires one channel and at least two samples per spatial axis.")
+            if (method_args.get("sigma_units") == "um" or method_args.get("distance_units") == "um") and None in voxel_size:
+                raise ValueError(f"{method} requires known working-grid ZYX voxel sizes in micrometres.")
+        elif method == "instanseg2D":
+            y, x = voxel_size[-2:]
+            if min(shape[-2:]) < 2:
+                raise ValueError("InstanSeg requires at least two pixels per spatial axis.")
+            if y is None or x is None or abs(y - x) > .01 * max(y, x):
+                raise ValueError("instanseg2D requires known approximately square working-grid pixels.")
+        elif method == "omnipose2D":
+            if min(shape[-2:]) < 2 or channels not in (1, model.nchan):
+                raise ValueError("Omnipose requires valid YX dimensions and one channel or all model channels.")
+        elif method in ("cytonucs2D", "cytonucs3D"):
+            _check_cytonucs_packing(method_args.get("channel_packing"), model[1].n_image_channels, channels)
+
+    def _check_combined_destination(self, staging=None):
+        """Require an empty results directory apart from its ordinary empty backup folder."""
+        if not os.path.lexists(os.path.normpath(self.path_to_save)):
+            return
+        with os.scandir(self.path_to_save) as entries:
+            for entry in entries:
+                if staging is not None and entry.name == os.path.basename(staging):
+                    continue
+                if entry.name == "backup" and entry.is_dir(follow_symlinks=False) and not os.listdir(entry.path):
+                    continue
+                raise FileExistsError("Combined segmentation requires a fresh results directory.")
+
+    def _segment_combined(self):
+        """Combine native predictions one observation at a time and publish final rasters only."""
+        self._check_combined_destination()
+        shape = (self.slices, *self.stack_dims)
+        operations = [op for config in self._combined_sources.values() for op in config["operations"]]
+        if any(args.get("percentile") is not None for args in operations):
+            operations = prepare_temporal_backgrounds(
+                operations, self.path_to_data, self._batch_args["axes"], self.image_files,
+            )
+        sources = {}
+        offset = 0
+        for name, config in self._combined_sources.items():
+            stop = offset + len(config["operations"])
+            sources[name] = dict(config, operations=operations[offset:stop])
+            offset = stop
+
+        with TemporaryDirectory(dir=self.path_to_save, prefix=".combined-") as staging:
+            for t, source_index in enumerate(self.source_indices):
+                printfancy(f"Combining {self._combined_output} at observation {source_index}")
+                reference = read_split_times(
+                    self.path_to_data, range(t, t + 1), axes=self._batch_args["axes"],
+                    dtype=self._batch_args["dtype"], intensity_range=self._batch_args["intensity_range"],
+                    image_files=self.image_files,
+                )[0]
+                rasters = {}
+                for name, config in sources.items():
+                    try:
+                        outlines, masks, labels = self._segment_observation(reference, t, **config)
+                    except Exception as exc:
+                        raise RuntimeError(f"Segmentation source {name!r} failed at observation {source_index}.") from exc
+                    rasters[name] = _native_source_raster(shape, masks, labels)
+                    del masks, labels, outlines
+                del reference
+                uses = self._combined_uses.copy()
+                for method, inputs, output, arguments in self._combined_operations:
+                    if method == "refinement":
+                        target, reference = (rasters[name] for name in inputs)
+                        if self.slices == 1:
+                            result, report = refine_segmentation_to_reference(target[0], reference[0], **arguments)
+                            result = result[None]
+                        else:
+                            result, report = refine_segmentation_to_reference(target, reference, **arguments)
+                        del target, reference
+                    else:
+                        result, report = combine_segmentations(
+                            [rasters[name] for name in inputs], method=method, **arguments,
+                        )
+                    rasters[output] = result
+                    del result, report
+                    for name in inputs:
+                        uses[name] -= 1
+                        if uses[name] == 0:
+                            del rasters[name]
+                combined = rasters.pop(self._combined_output)
+                if (not isinstance(combined, np.ndarray) or np.ma.isMaskedArray(combined)
+                        or combined.shape != shape or combined.dtype.kind not in "iu"):
+                    raise ValueError("Combined segmentation must be an integer raster on the native ZYX grid.")
+                # The existing writer checks capacity before narrowing the combined IDs.
+                save_labels_stack(combined[None], staging, [source_index], split_times=True)
+                del combined
+
+            metadata = self.init_metadata()
+            save_metadata(metadata, staging)
+            self._check_combined_destination(staging)
+            published = []
+            try:
+                for name in [*(f"{index}.npy" for index in self.source_indices), METADATA_FILENAME]:
+                    destination = os.path.join(self.path_to_save, name)
+                    with open(destination, "xb"):
+                        published.append(destination)
+                    os.replace(os.path.join(staging, name), destination)
+            except BaseException:
+                for destination in reversed(published):
+                    os.unlink(destination)
+                raise
+        self.metadata = metadata
+
+    def _segment_observation(self, reference, t, seg_args, method_args, operations,
+                             segment3D, concat_args, concat_distance):
+        """Predict one source on an acquired observation and return native XY masks and Z-linked IDs."""
+        input_channels = seg_args["input_channels"]
+        first_channel = input_channels[0]
+        contiguous = input_channels == list(range(first_channel, first_channel + len(input_channels)))
+        channel_selection = None
+        if contiguous:
+            stack_seg = reference[:, first_channel:first_channel + len(input_channels)]
+        elif segment3D:
+            stack_seg = reference[:, input_channels]
+        else:
+            stack_seg = reference
+            channel_selection = input_channels
+
+        seg_m_args = method_args
+
+        # In long movies, cells decrease significantly in size and the diameter argument
+        # needs to be adjusted accordingly. This allows for a range of values to be used
+        # without a major setback on the performance.
+        if "cellpose" in seg_args["method"] and hasattr(method_args.get("diameter"), "__iter__"):
+            seg_m_args = deepcopy(method_args)
+            if len(method_args['diameter']) == self.total_times:
+                diam_range = method_args['diameter']
+                seg_m_args['diameter'] = diam_range[t]
+            else:
+                diam_range = np.linspace(method_args['diameter'][0], method_args['diameter'][-1], self.total_times)
+                seg_m_args['diameter'] = np.rint(diam_range[t]).astype("int64")
+
+        outlines, masks, labels = cell_segmentation3D(
+            stack_seg, seg_args, seg_m_args, reference=reference,
+            channel_selection=channel_selection,
+            preprocessing_args=operations, time_index=t,
+            voxel_size=self.calibration["voxel_size_um"],
+        )
+        del stack_seg
+
+        if not segment3D:
+            stack = reference[:, self.analysis_channel]
+            # outlines and masks are modified in place
+            if concat_distance is not None:
+                labels = concatenate_to_3D(
+                    stack,
+                    outlines,
+                    masks,
+                    concat_args,
+                    *concat_distance,
+                )
+            else:
+                labels = dont_concatenate_to_3D(outlines)
+            max_label = max((max(plane, default=-1) for plane in labels), default=-1)
+            _require_label_capacity(max_label, 0)
+
+        return outlines, masks, labels
+
     def segment(self):
+        if hasattr(self, "_combined_sources"):
+            self._segment_combined()
+            return
         if self._seg_args["method"] is None:
             raise Exception("no segmentation method provided")
 
@@ -774,8 +1191,6 @@ class cellSegTrack(object):
         input_channels = self._seg_args["input_channels"]
         if input_channels is None:
             raise ValueError("Specify segmentation_args['input_channels'] for multichannel segmentation.")
-        first_channel = input_channels[0]
-        contiguous = input_channels == list(range(first_channel, first_channel + len(input_channels)))
 
         operations = self._preprocessing_args
         if any(args.get("percentile") is not None for args in operations):
@@ -813,53 +1228,10 @@ class cellSegTrack(object):
                 image_files=self.image_files,
             )
 
-            reference = self.hyperstack[0]
-            channel_selection = None
-            if contiguous:
-                stack_seg = reference[:, first_channel:first_channel + len(input_channels)]
-            elif self.segment3D:
-                stack_seg = reference[:, input_channels]
-            else:
-                stack_seg = reference
-                channel_selection = input_channels
-
-            seg_m_args = self._seg_method_args
-            
-            # In long movies, cells decrease significantly in size and the diameter argument
-            # needs to be adjusted accordingly. This allows for a range of values to be used
-            # without a major setback on the performance.
-            if "cellpose" in self._seg_args["method"] and hasattr(self._seg_method_args.get("diameter"), "__iter__"):
-                seg_m_args = deepcopy(self._seg_method_args)
-                if len(self._seg_method_args['diameter'])==self.total_times:
-                    diam_range = self._seg_method_args['diameter']
-                    seg_m_args['diameter'] = diam_range[t]
-                else:
-                    diam_range = np.linspace(self._seg_method_args['diameter'][0], self._seg_method_args['diameter'][-1], self.total_times)
-                    seg_m_args['diameter'] = np.rint(diam_range[t]).astype("int64")
-                    
-            outlines, masks, labels = cell_segmentation3D(
-                stack_seg, self._seg_args, seg_m_args, reference=reference,
-                channel_selection=channel_selection,
-                preprocessing_args=operations, time_index=t,
-                voxel_size=self.calibration["voxel_size_um"],
+            outlines, masks, labels = self._segment_observation(
+                self.hyperstack[0], t, self._seg_args, self._seg_method_args, operations,
+                self.segment3D, self._conc3D_args, concat_distance,
             )
-            del stack_seg, reference
-
-            if not self.segment3D:
-                stack = self.hyperstack[0, :, self.analysis_channel, :, :]
-                # outlines and masks are modified in place
-                if concat_distance is not None:
-                    labels = concatenate_to_3D(
-                        stack,
-                        outlines,
-                        masks,
-                        self._conc3D_args,
-                        *concat_distance,
-                    )
-                else:
-                    labels = dont_concatenate_to_3D(outlines)
-                max_label = max((max(plane, default=-1) for plane in labels), default=-1)
-                _require_label_capacity(max_label, 0)
 
             Outlines.append(outlines)
             Masks.append(masks)
