@@ -1020,6 +1020,7 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         "association_method": "centroid",
         "centroid_method": "weighted",
         "correction_method": "valley",
+        "correction_passes": 2,
         "relative_overlap": False,
         "use_full_matrix_to_compute_overlap": True,
         "z_neighborhood": 2,
@@ -1055,6 +1056,11 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
     _check_concatenation_distance(new_concatenation3d_args)
     counts = ("min_cell_planes",)
     if correction_method == "valley":
+        passes = new_concatenation3d_args["correction_passes"]
+        if (isinstance(passes, (bool, np.bool_, np.timedelta64))
+                or not isinstance(passes, Integral) or passes <= 0):
+            raise ValueError("correction_passes must be a positive integer.")
+        new_concatenation3d_args["correction_passes"] = int(passes)
         for key in ("relative_overlap", "use_full_matrix_to_compute_overlap"):
             if not isinstance(new_concatenation3d_args[key], (bool, np.bool_)):
                 raise ValueError(f"{key} must be Boolean.")

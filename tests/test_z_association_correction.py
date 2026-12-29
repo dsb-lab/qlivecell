@@ -287,7 +287,7 @@ def test_inactive_values_are_ignored_through_public_segmentation(tmp_path, monke
         do_3Dconcatenation=enabled, distance_th_units="px", distance_th=3.0,
         correction_method=None, min_cell_planes=2, relative_overlap="unused",
         use_full_matrix_to_compute_overlap=0, z_neighborhood=-1,
-        overlap_gradient_th="unused", near_th_cellbarriers=1.5,
+        overlap_gradient_th="unused", near_th_cellbarriers=1.5, correction_passes="unused",
     )
     if not enabled:
         options.update(distance_th_units="unused", distance_th=0,
@@ -329,4 +329,110 @@ def test_unknown_options_are_rejected_in_all_states(tmp_path, acquisition, mode,
                    distance_th_units="px", overlap_gradient_typo=0.3)
     with pytest.raises(ValueError, match="Unknown 3D concatenation argument.*overlap_gradient_typo"):
         cellSegTrack(source, str(tmp_path / "unknown"), **segmentation_config(mode, options, model))
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [1, np.int32(2), np.int64(3), np.uint64(5)])
+def test_active_correction_passes_accept_integer_scalars(value):
+    args = check_and_fill_concatenation3D_args({"correction_passes": value})
+    assert type(args["correction_passes"]) is int
+    assert args["correction_passes"] == value
+
+
+@pytest.mark.parametrize("value", [False, True, np.bool_(True), 0, np.uint32(0), -1, 2.0, 1.5,
+                                   np.float32(2), np.inf, np.nan, "2", None, np.timedelta64(2, "D")])
+def test_active_correction_passes_reject_invalid_values(value):
+    with pytest.raises(ValueError, match="correction_passes must be a positive integer"):
+        check_and_fill_concatenation3D_args({"correction_passes": value})
+
+
+@pytest.mark.parametrize("enabled,method", [(False, "valley"), (True, None)])
+def test_inactive_correction_passes_preserve_supplied_value(enabled, method):
+    unused = object()
+    args = check_and_fill_concatenation3D_args(dict(
+        do_3Dconcatenation=enabled, correction_method=method, correction_passes=unused,
+    ))
+    assert args["correction_passes"] is unused
+
+
+@pytest.mark.parametrize("passes", [1, 2, 3, 5])
+@pytest.mark.parametrize("centroid", ["weighted", "geometric"])
+@pytest.mark.parametrize("case", ["dim-neck", "empty"])
+def test_fixed_pass_count_and_final_filter_order(monkeypatch, passes, centroid, case):
+    stack, outlines, masks = observation(case)
+    args = check_and_fill_concatenation3D_args(dict(correction_passes=passes, centroid_method=centroid))
+    ordered = Mock()
+    for name in ("assign_labels", "detect_cell_barriers", "_remove_barrier_sections", "remove_short_cells"):
+        spy = Mock(wraps=getattr(tools, name))
+        monkeypatch.setattr(tools, name, spy)
+        ordered.attach_mock(spy, name)
+
+    expected_pass = ["assign_labels", "detect_cell_barriers", "_remove_barrier_sections"]
+    labels = tools.concatenate_to_3D(stack, outlines, masks, args, 3.0, (0.8, 0.6))
+    assert [entry[0] for entry in ordered.mock_calls] == expected_pass * passes + [
+        "assign_labels", "remove_short_cells",
+    ]
+    assert all(call.kwargs["centroid_method"] == centroid for call in ordered.assign_labels.call_args_list)
+    assert labels == ([[], [], []] if case == "empty" else [[0], [], [1]])
+
+
+@pytest.mark.parametrize("mode", ["dictionary", "singleton", "combined"])
+def test_explicit_and_implicit_two_passes_save_identical_results(tmp_path, acquisition, mode):
+    source, _ = acquisition
+    artifacts = []
+    for name, options in (("default", {}), ("explicit", {"correction_passes": np.int64(2)})):
+        output = tmp_path / name
+        config = segmentation_config(mode, dict(options, distance_th_units="px"))
+        cellSegTrack(source, str(output), **config).segment()
+        artifacts.append([(output / file).read_bytes() for file in ("0.npy", "metadata.json")])
+    assert artifacts[0] == artifacts[1]
+
+
+@pytest.mark.parametrize("mode", ["dictionary", "singleton", "combined"])
+def test_public_correction_counts_and_model_free_reopening(tmp_path, monkeypatch, acquisition, mode):
+    source, stack = acquisition
+    source_bytes = source.read_bytes()
+    output = tmp_path / "five-passes"
+    options = dict(distance_th_units="px", centroid_method="geometric", correction_passes=np.uint32(5))
+    associate = Mock(wraps=tools.assign_labels)
+    correct = Mock(wraps=tools.separate_concatenated_cells)
+    monkeypatch.setattr(tools, "assign_labels", associate)
+    monkeypatch.setattr(tools, "separate_concatenated_cells", correct)
+    cellSegTrack(source, str(output), **segmentation_config(mode, options)).segment()
+    assert [call.args[-1]["correction_passes"] for call in correct.call_args_list] == (
+        [5] * 5 + ([2, 2] if mode == "combined" else [])
+    )
+    assert [call.kwargs["centroid_method"] for call in associate.call_args_list] == (
+        ["geometric"] * 6 + (["weighted"] * 3 if mode == "combined" else [])
+    )
+    metadata_bytes = (output / "metadata.json").read_bytes()
+    args = json.loads(metadata_bytes)["args"]["conc3D_args"]
+    if mode == "combined":
+        assert args == {}
+    else:
+        assert args["correction_passes"] == 5
+        assert type(args["correction_passes"]) is int
+    reopened = cellSegTrack(source, str(output))
+    reopened.load()
+    assert reopened._seg_args["model"] is None
+    assert reopened.metadata.args["conc3D_args"] == args
+    assert (output / "metadata.json").read_bytes() == metadata_bytes
+    raster = np.load(output / "0.npy")
+    expected = stack > 0
+    expected[1] = False
+    np.testing.assert_array_equal(raster > 0, expected)
+    np.testing.assert_array_equal(
+        compute_labels_stack(np.zeros_like(raster[None]), reopened.jitcells, validate_geometry=True)[0],
+        raster, strict=True,
+    )
+    assert source.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize("mode", ["dictionary", "singleton", "combined"])
+def test_invalid_correction_pass_count_fails_before_inference(tmp_path, acquisition, mode):
+    source, _ = acquisition
+    model = Mock(side_effect=AssertionError("Unexpected inference."))
+    options = dict(distance_th_units="px", correction_passes=0)
+    with pytest.raises(ValueError, match="correction_passes"):
+        cellSegTrack(source, str(tmp_path / "invalid"), **segmentation_config(mode, options, model))
     model.assert_not_called()

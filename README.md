@@ -1373,11 +1373,15 @@ choices set the centers used to link neighboring sections.
 calculated for the resulting cells. Valley correction uses the native
 intensity × overlap profile with either centroid choice.
 
-`correction_method="valley"` is the default. The workflow associates
-sections, detects and removes sections at possible axial mergers, and repeats
-those two steps. It then associates the surviving sections one last time and
-applies `min_cell_planes`. To keep the centroid-based links and skip valley
-detection and section removal, set `correction_method=None`:
+`correction_method="valley"` is the default. Set `correction_passes` to a
+positive integer to choose how many times qlivecell associates sections and
+then detects and removes sections at possible axial mergers. The default is
+`correction_passes=2`. qlivecell runs the requested passes even if a pass
+removes no sections. It then associates the surviving sections one last time
+and applies `min_cell_planes`. Additional passes may leave the result
+unchanged or remove genuine foreground at a narrow or dim part of a cell.
+To keep the centroid-based links and skip valley correction, set
+`correction_method=None`:
 
 ```python
 concatenation3D_args = {
@@ -1393,7 +1397,7 @@ With this configuration qlivecell associates sections once and still filters
 groups occupying fewer than two planes. With `correction_method=None`,
 qlivecell validates the association and centroid methods, distance and units,
 and `min_cell_planes`.
-It ignores the values of the valley settings until correction is enabled.
+It ignores `correction_passes` and the other valley settings until correction is enabled.
 With `do_3Dconcatenation=False`, qlivecell validates the enable flag and
 option names and ignores the remaining values. Unknown names are rejected
 for all 2D cross-Z configurations. Direct 3D methods retain the volumetric
