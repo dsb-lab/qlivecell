@@ -262,9 +262,9 @@ def _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellba
         Masks[z].pop(lid)
 
 
-def extract_cell_centers(stack, Outlines, Masks):
+def extract_cell_centers(stack, Outlines, Masks, *, centroid_method="weighted"):
     # Function for extracting the cell centers for the masks of a given embryo.
-    # It is extracted computing the positional centroid weighted with the intensisty of each point.
+    # By default, the positional centroid is weighted by the intensity of each point.
     # It returns list of similar shape as Outlines and Masks.
     centersi = []
     centersj = []
@@ -282,7 +282,7 @@ def extract_cell_centers(stack, Outlines, Masks):
         for cell, outline in enumerate(outlines):
             # x and y coordinates of the centroid.
             mask = Masks[z][cell]
-            weights = img[mask[:, 1], mask[:, 0]]
+            weights = None if centroid_method == "geometric" else img[mask[:, 1], mask[:, 0]]
             try:
                 xs = np.average(mask[:, 1], weights=weights)
                 ys = np.average(mask[:, 0], weights=weights)
@@ -298,9 +298,9 @@ def extract_cell_centers(stack, Outlines, Masks):
 
 
 def compute_distances_with_pre_post_z(
-    stack, Outlines, Masks, distance_th, lateral_scale
+    stack, Outlines, Masks, distance_th, lateral_scale, *, centroid_method="weighted"
 ):
-    centersi, centersj = extract_cell_centers(stack, Outlines, Masks)
+    centersi, centersj = extract_cell_centers(stack, Outlines, Masks, centroid_method=centroid_method)
     slices = stack.shape[0]
     y_scale, x_scale = lateral_scale
     distances_idx = []
@@ -353,9 +353,9 @@ def remove_short_cells(stack, labels, Outlines, Masks, min_cell_planes):
                 Masks[z].pop(id_l)
 
 
-def assign_labels(stack, Outlines, Masks, distance_th, lateral_scale):
+def assign_labels(stack, Outlines, Masks, distance_th, lateral_scale, *, centroid_method="weighted"):
     distances_idx, distances_val = compute_distances_with_pre_post_z(
-        stack, Outlines, Masks, distance_th, lateral_scale
+        stack, Outlines, Masks, distance_th, lateral_scale, centroid_method=centroid_method
     )
 
     slices = stack.shape[0]
@@ -405,7 +405,10 @@ def assign_labels_direct(Outlines):
     return labels
 
 def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale):
-    associate_sections = partial(assign_labels, distance_th=distance_th, lateral_scale=lateral_scale)
+    centroid_method = conc3D_args.get("centroid_method", "weighted")
+    associate_sections = partial(
+        assign_labels, distance_th=distance_th, lateral_scale=lateral_scale, centroid_method=centroid_method
+    )
     return _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections)
 
 

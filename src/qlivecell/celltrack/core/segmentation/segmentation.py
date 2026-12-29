@@ -1017,6 +1017,8 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         "do_3Dconcatenation": True,
         "distance_th": 3.0,
         "distance_th_units": "um",
+        "association_method": "centroid",
+        "centroid_method": "weighted",
         "correction_method": "valley",
         "relative_overlap": False,
         "use_full_matrix_to_compute_overlap": True,
@@ -1036,6 +1038,13 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         raise ValueError("do_3Dconcatenation must be Boolean.")
     if not enabled:
         return new_concatenation3d_args
+
+    association_method = new_concatenation3d_args["association_method"]
+    if not isinstance(association_method, str) or association_method != "centroid":
+        raise ValueError('association_method must be "centroid".')
+    centroid_method = new_concatenation3d_args["centroid_method"]
+    if not isinstance(centroid_method, str) or centroid_method not in ("weighted", "geometric"):
+        raise ValueError('centroid_method must be "weighted" or "geometric".')
 
     correction_method = new_concatenation3d_args["correction_method"]
     if correction_method is not None and (

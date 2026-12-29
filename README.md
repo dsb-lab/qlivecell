@@ -1363,6 +1363,16 @@ filtering, respectively. `overlap_gradient_th` accepts any finite real value.
 Signed intensity profiles can require values outside [0, 1]. Numeric options
 exclude Boolean values.
 
+`association_method="centroid"` selects centroid association.
+`centroid_method="weighted"` is the default and uses native intensities from
+the analysis channel. Choose `centroid_method="geometric"` to use the
+arithmetic mean of the native mask pixel coordinates. Both choices use the
+same lateral calibration, distance cutoff, and assignment rules. These
+choices set the centers used to link neighboring sections.
+`segmentation_args["compute_center_method"]` separately controls the centers
+calculated for the resulting cells. Valley correction uses the native
+intensity × overlap profile with either centroid choice.
+
 `correction_method="valley"` is the default. The workflow associates
 sections, detects and removes sections at possible axial mergers, and repeats
 those two steps. It then associates the surviving sections one last time and
@@ -1373,6 +1383,7 @@ detection and section removal, set `correction_method=None`:
 concatenation3D_args = {
     "distance_th_units": "px",
     "distance_th": 3.0,
+    "centroid_method": "geometric",
     "correction_method": None,
     "min_cell_planes": 2,
 }
@@ -1380,12 +1391,20 @@ concatenation3D_args = {
 
 With this configuration qlivecell associates sections once and still filters
 groups occupying fewer than two planes. With `correction_method=None`,
-qlivecell validates the association distance, its units, and `min_cell_planes`.
+qlivecell validates the association and centroid methods, distance and units,
+and `min_cell_planes`.
 It ignores the values of the valley settings until correction is enabled.
 With `do_3Dconcatenation=False`, qlivecell validates the enable flag and
 option names and ignores the remaining values. Unknown names are rejected
 for all 2D cross-Z configurations. Direct 3D methods retain the volumetric
 identities returned by their backend.
+
+[Run the synthetic centroid comparison](examples/segmentation/compare_z_centroids.py)
+to see how shifting fluorescence changes the linked identities and how valley
+correction can remove a dim section with geometric centroids.
+
+[Open the visual cross-Z notebooks](examples/concatenation3D/README.md) for native
+centroids, calibrated candidate links, valley profiles, and section removal.
 
 Configure [isotropization](examples/preprocessing/README.md#isotropization)
 as the final operation in `preprocessing_args`. Specify a physical
