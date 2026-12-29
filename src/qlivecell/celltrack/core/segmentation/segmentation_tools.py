@@ -1,3 +1,4 @@
+from functools import partial
 from math import hypot
 
 import numpy as np
@@ -240,6 +241,11 @@ def separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args):
         overlap_th,
         near_th_cellbarriers,
     )
+    _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers)
+
+
+def _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers):
+    """Remove detected sections from the three aligned per-plane lists in place."""
     zids_remove = []
     labs_remove = []
     for c, cbs in enumerate(cellbarriers):
@@ -399,34 +405,24 @@ def assign_labels_direct(Outlines):
     return labels
 
 def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale):
+    associate_sections = partial(assign_labels, distance_th=distance_th, lateral_scale=lateral_scale)
+    return _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections)
+
+
+def _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections):
+    """Rebuild section labels after each correction and filter only final groups."""
     printfancy("")
-    printfancy("running concatenation correction... (1/2)")
+    for pass_number in (1, 2):
+        printfancy(f"running concatenation correction... ({pass_number}/2)")
+        labels = associate_sections(stack, Outlines, Masks)
+        separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
 
-    labels = assign_labels(
-        stack, Outlines, Masks, distance_th, lateral_scale
-    )
-    separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
+        printclear()
+        printfancy(f"concatenation correction completed ({pass_number}/2)")
+        printclear()
 
-    printclear()
-    printfancy("concatenation correction completed (1/2)")
-
-    printclear()
-    printfancy("running concatenation correction... (2/2)")
-
-    labels = assign_labels(
-        stack, Outlines, Masks, distance_th, lateral_scale
-    )
-    separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
-
-    printclear()
-    printfancy("concatenation correction completed (2/2)")
-
-    printclear()
     printfancy("running short cell removal...")
-
-    labels = assign_labels(
-        stack, Outlines, Masks, distance_th, lateral_scale
-    )
+    labels = associate_sections(stack, Outlines, Masks)
     remove_short_cells(stack, labels, Outlines, Masks, conc3D_args["min_cell_planes"])
 
     printclear()
