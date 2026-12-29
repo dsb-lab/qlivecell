@@ -1354,8 +1354,9 @@ no calibration for concatenation.
 
 Set cross-Z options in `concatenation3D_args`, including separately for each
 named 2D segmentation source. `do_3Dconcatenation`, `relative_overlap` and
-`use_full_matrix_to_compute_overlap` accept Boolean values. When association
-is enabled, `distance_th` must be finite and positive in `"px"` or `"um"`.
+`use_full_matrix_to_compute_overlap` accept Boolean values when active. With
+centroid association enabled, `distance_th` must be finite and positive in
+`"px"` or `"um"`.
 `z_neighborhood`, `near_th_cellbarriers` and `min_cell_planes` accept
 nonnegative integers in section or plane counts. Zero disables the overlap
 band, proximity-based merging of candidate valleys and minimum-plane
@@ -1372,6 +1373,33 @@ choices set the centers used to link neighboring sections.
 `segmentation_args["compute_center_method"]` separately controls the centers
 calculated for the resulting cells. Valley correction uses the native
 intensity × overlap profile with either centroid choice.
+
+Choose `association_method="reciprocal_overlap"` to link projected native XY
+masks across consecutive Z planes. Set an explicit `overlap_threshold` in
+[0, 1]. `overlap_metric="iou"` (the default) divides the intersection by the
+union. `overlap_metric="relative"` divides the intersection by the smaller
+section area. qlivecell only links positive intersections at or above the
+threshold when both sections uniquely prefer each other. An exact tie leaves
+the competing link unresolved. A missing plane breaks the association. This
+method uses native pixel ownership and does not require lateral calibration,
+`distance_th`, `distance_th_units` or `centroid_method`.
+
+`overlap_metric` controls association and reassociation. The separate
+`relative_overlap` setting still controls the valley-correction profile.
+With valley correction enabled, barrier-section removal and final
+minimum-plane filtering use the same workflow as with centroid association.
+
+```python
+concatenation3D_args = {
+    "association_method": "reciprocal_overlap",
+    "overlap_metric": "iou",
+    "overlap_threshold": 0.35,
+    "correction_method": None,
+}
+```
+
+[See both metrics on the same tissue](examples/concatenation3D/association/reciprocal_overlap.ipynb).
+The illustrated threshold is specific to the example.
 
 `correction_method="valley"` is the default. Set `correction_passes` to a
 positive integer to choose how many times qlivecell associates sections and
@@ -1395,7 +1423,7 @@ concatenation3D_args = {
 
 With this configuration qlivecell associates sections once and still filters
 groups occupying fewer than two planes. With `correction_method=None`,
-qlivecell validates the association and centroid methods, distance and units,
+qlivecell validates the selected association method and its active settings,
 and `min_cell_planes`.
 It ignores `correction_passes` and the other valley settings until correction is enabled.
 With `do_3Dconcatenation=False`, qlivecell validates the enable flag and

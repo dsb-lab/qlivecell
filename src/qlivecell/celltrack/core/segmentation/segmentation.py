@@ -1030,7 +1030,7 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
     }
 
     for sarg in concatenation3D_args:
-        if sarg not in new_concatenation3d_args:
+        if sarg not in new_concatenation3d_args and sarg not in ("overlap_metric", "overlap_threshold"):
             raise ValueError(f"Unknown 3D concatenation argument {sarg!r}.")
         new_concatenation3d_args[sarg] = concatenation3D_args[sarg]
 
@@ -1041,11 +1041,22 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         return new_concatenation3d_args
 
     association_method = new_concatenation3d_args["association_method"]
-    if not isinstance(association_method, str) or association_method != "centroid":
-        raise ValueError('association_method must be "centroid".')
-    centroid_method = new_concatenation3d_args["centroid_method"]
-    if not isinstance(centroid_method, str) or centroid_method not in ("weighted", "geometric"):
-        raise ValueError('centroid_method must be "weighted" or "geometric".')
+    if not isinstance(association_method, str) or association_method not in ("centroid", "reciprocal_overlap"):
+        raise ValueError('association_method must be "centroid" or "reciprocal_overlap".')
+    if association_method == "centroid":
+        centroid_method = new_concatenation3d_args["centroid_method"]
+        if not isinstance(centroid_method, str) or centroid_method not in ("weighted", "geometric"):
+            raise ValueError('centroid_method must be "weighted" or "geometric".')
+    else:
+        metric = new_concatenation3d_args.get("overlap_metric", "iou")
+        if not isinstance(metric, str) or metric not in ("iou", "relative"):
+            raise ValueError('overlap_metric must be "iou" or "relative".')
+        threshold = new_concatenation3d_args.get("overlap_threshold")
+        if (isinstance(threshold, (bool, np.bool_, np.timedelta64))
+                or not isinstance(threshold, Real) or not 0 <= threshold <= 1):
+            raise ValueError("overlap_threshold must be explicitly supplied as a real number in [0, 1].")
+        new_concatenation3d_args["overlap_metric"] = metric
+        new_concatenation3d_args["overlap_threshold"] = float(threshold)
 
     correction_method = new_concatenation3d_args["correction_method"]
     if correction_method is not None and (
@@ -1053,7 +1064,8 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
     ):
         raise ValueError('correction_method must be "valley" or None.')
 
-    _check_concatenation_distance(new_concatenation3d_args)
+    if association_method == "centroid":
+        _check_concatenation_distance(new_concatenation3d_args)
     counts = ("min_cell_planes",)
     if correction_method == "valley":
         passes = new_concatenation3d_args["correction_passes"]
@@ -1093,6 +1105,8 @@ def _check_concatenation_distance(args):
 
 
 def resolve_concatenation_distance(args, voxel_size, slices):
+    if args.get("association_method") == "reciprocal_overlap":
+        return None, None
     threshold, units = _check_concatenation_distance(args)
     lateral_scale = (1., 1.)
     if units == "um" and slices > 1:

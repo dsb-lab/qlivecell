@@ -6,6 +6,7 @@ Open any notebook in a Python Jupyter kernel with qlivecell and Matplotlib avail
 | --- | --- | --- |
 | Weighted centroids | [Weighted centroid association](association/weighted_centroid.ipynb) | How fluorescence moves a centroid, how two sections can compete for one preceding section, and how a tight physical cutoff can split one cell. |
 | Geometric centroids | [Geometric centroid association](association/geometric_centroid.ipynb) | How mask geometry determines the links when the fluorescent focus shifts, using the same tissue and competing sections. |
+| Reciprocal overlap | [Reciprocal overlap](association/reciprocal_overlap.ipynb) | How IoU and smaller-mask overlap score a contained cap, how reciprocal matching handles competition and ties, and how the resulting native identities differ. |
 | Valley correction | [Valley correction](correction/valley_correction.ipynb) | A single walkthrough of the two detector decisions, both whole-section removals, three associations, and final filtering. The ordinary `cellSegTrack` example sets `correction_passes=2` and compares its result with one, three and five passes. |
 
 ## Synthetic tissues

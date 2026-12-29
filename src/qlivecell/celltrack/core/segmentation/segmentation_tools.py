@@ -404,11 +404,75 @@ def assign_labels_direct(Outlines):
             labels[z].append(label)
     return labels
 
+def assign_labels_reciprocal_overlap(stack, Outlines, Masks, *, overlap_metric, overlap_threshold):
+    """Link disjoint native sections using unique reciprocal projected overlaps."""
+    width = stack.shape[2]
+    labels = []
+    last_label = -1
+    previous_pixels = np.empty(0, dtype=np.int64)
+    previous_owners = np.empty(0, dtype=np.intp)
+    previous_areas = np.empty(0, dtype=np.intp)
+
+    for plane in Masks:
+        areas = np.array([len(mask) for mask in plane], dtype=np.intp)
+        owners = np.repeat(np.arange(len(plane)), areas)
+        pixels = np.empty(0, dtype=np.int64)
+        if plane:
+            pixels = np.concatenate([mask[:, 1].astype(np.int64) * width + mask[:, 0] for mask in plane])
+
+        predecessors = np.full(len(plane), -1, dtype=np.intp)
+        if previous_pixels.size and pixels.size:
+            _, previous_indices, current_indices = np.intersect1d(
+                previous_pixels, pixels, assume_unique=True, return_indices=True
+            )
+            # Count intersecting section pairs without sorting a two-column pixel table.
+            width_ids = np.uint64(len(plane))
+            pixel_pairs = previous_owners[previous_indices].astype(np.uint64) * width_ids
+            pixel_pairs += owners[current_indices].astype(np.uint64)
+            pairs, intersection = np.unique(pixel_pairs, return_counts=True)
+            before = (pairs // width_ids).astype(np.intp)
+            after = (pairs % width_ids).astype(np.intp)
+            if overlap_metric == "iou":
+                denominator = previous_areas[before] + areas[after] - intersection
+            else:
+                denominator = np.minimum(previous_areas[before], areas[after])
+            scores = intersection / denominator
+
+            best_before = np.zeros(len(previous_areas))
+            best_after = np.zeros(len(areas))
+            np.maximum.at(best_before, before, scores)
+            np.maximum.at(best_after, after, scores)
+            preferred_before = scores == best_before[before]
+            preferred_after = scores == best_after[after]
+            before_ties = np.bincount(before[preferred_before], minlength=len(previous_areas))
+            after_ties = np.bincount(after[preferred_after], minlength=len(areas))
+            reciprocal = (preferred_before & preferred_after & (before_ties[before] == 1)
+                          & (after_ties[after] == 1) & (scores >= overlap_threshold))
+            predecessors[after[reciprocal]] = before[reciprocal]
+
+        plane_labels = []
+        for predecessor in predecessors:
+            if predecessor == -1:
+                last_label += 1
+                plane_labels.append(last_label)
+            else:
+                plane_labels.append(labels[-1][predecessor])
+        labels.append(plane_labels)
+        previous_pixels, previous_owners, previous_areas = pixels, owners, areas
+    return labels
+
+
 def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale):
-    centroid_method = conc3D_args.get("centroid_method", "weighted")
-    associate_sections = partial(
-        assign_labels, distance_th=distance_th, lateral_scale=lateral_scale, centroid_method=centroid_method
-    )
+    if conc3D_args.get("association_method") == "reciprocal_overlap":
+        associate_sections = partial(
+            assign_labels_reciprocal_overlap, overlap_metric=conc3D_args["overlap_metric"],
+            overlap_threshold=conc3D_args["overlap_threshold"],
+        )
+    else:
+        centroid_method = conc3D_args.get("centroid_method", "weighted")
+        associate_sections = partial(
+            assign_labels, distance_th=distance_th, lateral_scale=lateral_scale, centroid_method=centroid_method
+        )
     return _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections)
 
 
