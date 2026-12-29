@@ -1361,8 +1361,31 @@ nonnegative integers in section or plane counts. Zero disables the overlap
 band, proximity-based merging of candidate valleys and minimum-plane
 filtering, respectively. `overlap_gradient_th` accepts any finite real value.
 Signed intensity profiles can require values outside [0, 1]. Numeric options
-exclude Boolean values. With
-`do_3Dconcatenation=False`, the association options are unused.
+exclude Boolean values.
+
+`correction_method="valley"` is the default. The workflow associates
+sections, detects and removes sections at possible axial mergers, and repeats
+those two steps. It then associates the surviving sections one last time and
+applies `min_cell_planes`. To keep the centroid-based links and skip valley
+detection and section removal, set `correction_method=None`:
+
+```python
+concatenation3D_args = {
+    "distance_th_units": "px",
+    "distance_th": 3.0,
+    "correction_method": None,
+    "min_cell_planes": 2,
+}
+```
+
+With this configuration qlivecell associates sections once and still filters
+groups occupying fewer than two planes. With `correction_method=None`,
+qlivecell validates the association distance, its units, and `min_cell_planes`.
+It ignores the values of the valley settings until correction is enabled.
+With `do_3Dconcatenation=False`, qlivecell validates the enable flag and
+option names and ignores the remaining values. Unknown names are rejected
+for all 2D cross-Z configurations. Direct 3D methods retain the volumetric
+identities returned by their backend.
 
 Configure [isotropization](examples/preprocessing/README.md#isotropization)
 as the final operation in `preprocessing_args`. Specify a physical

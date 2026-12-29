@@ -412,14 +412,15 @@ def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_
 def _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections):
     """Rebuild section labels after each correction and filter only final groups."""
     printfancy("")
-    for pass_number in (1, 2):
-        printfancy(f"running concatenation correction... ({pass_number}/2)")
-        labels = associate_sections(stack, Outlines, Masks)
-        separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
+    if conc3D_args.get("correction_method", "valley") is not None:
+        for pass_number in (1, 2):
+            printfancy(f"running concatenation correction... ({pass_number}/2)")
+            labels = associate_sections(stack, Outlines, Masks)
+            separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
 
-        printclear()
-        printfancy(f"concatenation correction completed ({pass_number}/2)")
-        printclear()
+            printclear()
+            printfancy(f"concatenation correction completed ({pass_number}/2)")
+            printclear()
 
     printfancy("running short cell removal...")
     labels = associate_sections(stack, Outlines, Masks)

@@ -1017,6 +1017,7 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         "do_3Dconcatenation": True,
         "distance_th": 3.0,
         "distance_th_units": "um",
+        "correction_method": "valley",
         "relative_overlap": False,
         "use_full_matrix_to_compute_overlap": True,
         "z_neighborhood": 2,
@@ -1036,17 +1037,29 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
     if not enabled:
         return new_concatenation3d_args
 
+    correction_method = new_concatenation3d_args["correction_method"]
+    if correction_method is not None and (
+        not isinstance(correction_method, str) or correction_method != "valley"
+    ):
+        raise ValueError('correction_method must be "valley" or None.')
+
     _check_concatenation_distance(new_concatenation3d_args)
-    for key in ("relative_overlap", "use_full_matrix_to_compute_overlap"):
-        if not isinstance(new_concatenation3d_args[key], (bool, np.bool_)):
-            raise ValueError(f"{key} must be Boolean.")
-    for key in ("z_neighborhood", "near_th_cellbarriers", "min_cell_planes"):
+    counts = ("min_cell_planes",)
+    if correction_method == "valley":
+        for key in ("relative_overlap", "use_full_matrix_to_compute_overlap"):
+            if not isinstance(new_concatenation3d_args[key], (bool, np.bool_)):
+                raise ValueError(f"{key} must be Boolean.")
+        counts = ("z_neighborhood", "near_th_cellbarriers", *counts)
+    for key in counts:
         value = new_concatenation3d_args[key]
         if (isinstance(value, (bool, np.bool_, np.timedelta64))
                 or not isinstance(value, Integral) or value < 0):
             raise ValueError(f"{key} must be a nonnegative integer.")
         # Plane indices use Python integers. Keep subtraction signed for NumPy counts.
         new_concatenation3d_args[key] = int(value)
+    if correction_method is None:
+        return new_concatenation3d_args
+
     gradient = new_concatenation3d_args["overlap_gradient_th"]
     if (isinstance(gradient, (bool, np.bool_, np.timedelta64))
             or not isinstance(gradient, Real) or not -np.inf < gradient < np.inf):
