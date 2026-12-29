@@ -4,6 +4,7 @@ from math import hypot
 import numpy as np
 from numba import njit, typeof
 from numba.typed import List
+from scipy.optimize import linear_sum_assignment
 
 from ..tools.tools import printclear, printfancy
 
@@ -404,34 +405,47 @@ def assign_labels_direct(Outlines):
             labels[z].append(label)
     return labels
 
+def _encode_section_pixels(plane, width):
+    """Index native foreground pixels by their section in one plane."""
+    areas = np.array([len(mask) for mask in plane], dtype=np.intp)
+    owners = np.repeat(np.arange(len(plane)), areas)
+    pixels = np.empty(0, dtype=np.int64)
+    if plane:
+        pixels = np.concatenate([mask[:, 1].astype(np.int64) * width + mask[:, 0] for mask in plane])
+    return pixels, owners, areas
+
+
+def _projected_section_intersections(previous, current):
+    """Count the positive intersections between sections on adjacent native planes."""
+    previous_pixels, previous_owners, _ = previous
+    pixels, owners, areas = current
+    _, previous_indices, current_indices = np.intersect1d(
+        previous_pixels, pixels, assume_unique=True, return_indices=True
+    )
+    # Count intersecting section pairs without sorting a two-column pixel table.
+    width_ids = np.uint64(len(areas))
+    pixel_pairs = previous_owners[previous_indices].astype(np.uint64) * width_ids
+    pixel_pairs += owners[current_indices].astype(np.uint64)
+    pairs, intersection = np.unique(pixel_pairs, return_counts=True)
+    before = (pairs // width_ids).astype(np.intp)
+    after = (pairs % width_ids).astype(np.intp)
+    return before, after, intersection
+
+
 def assign_labels_reciprocal_overlap(stack, Outlines, Masks, *, overlap_metric, overlap_threshold):
     """Link disjoint native sections using unique reciprocal projected overlaps."""
     width = stack.shape[2]
     labels = []
     last_label = -1
-    previous_pixels = np.empty(0, dtype=np.int64)
-    previous_owners = np.empty(0, dtype=np.intp)
-    previous_areas = np.empty(0, dtype=np.intp)
+    previous = _encode_section_pixels([], width)
 
     for plane in Masks:
-        areas = np.array([len(mask) for mask in plane], dtype=np.intp)
-        owners = np.repeat(np.arange(len(plane)), areas)
-        pixels = np.empty(0, dtype=np.int64)
-        if plane:
-            pixels = np.concatenate([mask[:, 1].astype(np.int64) * width + mask[:, 0] for mask in plane])
-
+        current = _encode_section_pixels(plane, width)
+        pixels, _, areas = current
+        previous_pixels, _, previous_areas = previous
         predecessors = np.full(len(plane), -1, dtype=np.intp)
         if previous_pixels.size and pixels.size:
-            _, previous_indices, current_indices = np.intersect1d(
-                previous_pixels, pixels, assume_unique=True, return_indices=True
-            )
-            # Count intersecting section pairs without sorting a two-column pixel table.
-            width_ids = np.uint64(len(plane))
-            pixel_pairs = previous_owners[previous_indices].astype(np.uint64) * width_ids
-            pixel_pairs += owners[current_indices].astype(np.uint64)
-            pairs, intersection = np.unique(pixel_pairs, return_counts=True)
-            before = (pairs // width_ids).astype(np.intp)
-            after = (pairs % width_ids).astype(np.intp)
+            before, after, intersection = _projected_section_intersections(previous, current)
             if overlap_metric == "iou":
                 denominator = previous_areas[before] + areas[after] - intersection
             else:
@@ -458,12 +472,75 @@ def assign_labels_reciprocal_overlap(stack, Outlines, Masks, *, overlap_metric, 
             else:
                 plane_labels.append(labels[-1][predecessor])
         labels.append(plane_labels)
-        previous_pixels, previous_owners, previous_areas = pixels, owners, areas
+        previous = current
+    return labels
+
+
+def _fill_hybrid_scores(scores, previous_centers, centers, distance_th, lateral_scale, distance_weight, overlaps):
+    """Fill one adjacent-plane score matrix with distance and projected Dice evidence."""
+    for i, center in enumerate(previous_centers):
+        deltas = (centers - center) * lateral_scale
+        distances = np.hypot(deltas[:, 0], deltas[:, 1])
+        scores[i] = -1.
+        inside = distances < distance_th
+        scores[i, inside] = distance_weight * (1. - distances[inside] / distance_th)
+
+    before, after, dice = overlaps
+    inside = scores[before, after] >= 0
+    scores[before[inside], after[inside]] += (1. - distance_weight) * dice[inside]
+
+
+def assign_labels_hybrid_hungarian(stack, Outlines, Masks, distance_th, lateral_scale, *,
+                                   centroid_method, distance_weight, score_threshold):
+    """Maximize total hybrid score surplus while permitting unmatched sections."""
+    center_y, center_x = extract_cell_centers(stack, Outlines, Masks, centroid_method=centroid_method)
+    centers = [np.column_stack((y, x)) for y, x in zip(center_y, center_x)]
+    labels = []
+    last_label = -1
+    width = stack.shape[2]
+    previous = _encode_section_pixels([], width)
+
+    for z, plane in enumerate(Masks):
+        current = _encode_section_pixels(plane, width)
+        n, m = len(previous[2]), len(plane)
+        predecessors = np.full(m, -1, dtype=np.intp)
+        if n and m:
+            before, after, intersection = _projected_section_intersections(previous, current)
+            dice = 2. * intersection / (previous[2][before] + current[2][after])
+            # The dummy rows and columns retain zero utility for leaving sections unmatched.
+            utility = np.zeros((n + m, n + m))
+            scores = utility[:n, :m]
+            _fill_hybrid_scores(scores, centers[z - 1], centers[z], distance_th, lateral_scale,
+                                distance_weight, (before, after, dice))
+            scores -= score_threshold
+            scores[scores <= 0] = -1.
+            rows, columns = linear_sum_assignment(utility, maximize=True)
+            real = (rows < n) & (columns < m)
+            rows, columns = rows[real], columns[real]
+            accepted = scores[rows, columns] > 0
+            predecessors[columns[accepted]] = rows[accepted]
+
+        plane_labels = []
+        for predecessor in predecessors:
+            if predecessor == -1:
+                last_label += 1
+                plane_labels.append(last_label)
+            else:
+                plane_labels.append(labels[-1][predecessor])
+        labels.append(plane_labels)
+        previous = current
     return labels
 
 
 def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale):
-    if conc3D_args.get("association_method") == "reciprocal_overlap":
+    association_method = conc3D_args.get("association_method")
+    if association_method == "hybrid_hungarian":
+        associate_sections = partial(
+            assign_labels_hybrid_hungarian, distance_th=distance_th, lateral_scale=lateral_scale,
+            centroid_method=conc3D_args["centroid_method"], distance_weight=conc3D_args["hybrid_distance_weight"],
+            score_threshold=conc3D_args["hybrid_score_threshold"],
+        )
+    elif association_method == "reciprocal_overlap":
         associate_sections = partial(
             assign_labels_reciprocal_overlap, overlap_metric=conc3D_args["overlap_metric"],
             overlap_threshold=conc3D_args["overlap_threshold"],

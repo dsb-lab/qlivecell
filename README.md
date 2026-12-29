@@ -1355,8 +1355,8 @@ no calibration for concatenation.
 Set cross-Z options in `concatenation3D_args`, including separately for each
 named 2D segmentation source. `do_3Dconcatenation`, `relative_overlap` and
 `use_full_matrix_to_compute_overlap` accept Boolean values when active. With
-centroid association enabled, `distance_th` must be finite and positive in
-`"px"` or `"um"`.
+centroid or hybrid Hungarian association enabled, `distance_th` must be
+finite and positive in `"px"` or `"um"`.
 `z_neighborhood`, `near_th_cellbarriers` and `min_cell_planes` accept
 nonnegative integers in section or plane counts. Zero disables the overlap
 band, proximity-based merging of candidate valleys and minimum-plane
@@ -1400,6 +1400,41 @@ concatenation3D_args = {
 
 [See both metrics on the same tissue](examples/concatenation3D/association/reciprocal_overlap.ipynb).
 The illustrated threshold is specific to the example.
+
+Choose `association_method="hybrid_hungarian"` for joint one-to-one assignment
+between consecutive planes. The candidate score combines projected Dice
+with a distance score that decreases from 1 at coincidence to 0 at
+`distance_th`. Its defaults are geometric centroids, `distance_th=5.0` µm,
+`hybrid_distance_weight=0.5` and `hybrid_score_threshold=0.25`. Set
+`centroid_method="weighted"` to use native fluorescence in the centroid
+calculation. Distances use calibrated lateral spacing with
+`distance_th_units="um"`, or native pixel units with `"px"`.
+
+The distance must be strictly below `distance_th` and the score strictly
+above `hybrid_score_threshold`. Both hybrid parameters accept values in
+[0, 1]. Weight 0 uses only Dice within the same distance gate, while weight
+1 uses only the distance score. Assignment maximizes the sum of margins
+above the score cutoff. Sections can remain unmatched, including when two
+eligible choices conflict. Fixed input order and SciPy determine the
+choice among exactly equal optima. An empty plane ends the links from the
+preceding plane. The matching itself preserves section masks.
+
+```python
+concatenation3D_args = {
+    "association_method": "hybrid_hungarian",
+    "centroid_method": "geometric",
+    "distance_th": 5.0,
+    "distance_th_units": "um",
+    "hybrid_distance_weight": 0.5,
+    "hybrid_score_threshold": 0.25,
+    "correction_method": "valley",
+    "correction_passes": 2,
+}
+```
+
+[See hybrid scoring and assignment on a teaching example](examples/concatenation3D/association/hybrid_hungarian.ipynb).
+Dice is the hybrid overlap term. The reciprocal-association `overlap_metric`
+and the valley-correction `relative_overlap` setting control their own paths.
 
 `correction_method="valley"` is the default. Set `correction_passes` to a
 positive integer to choose how many times qlivecell associates sections and
