@@ -1,5 +1,7 @@
 # Cellpose dependency profiles
 
+See the [native tiling guide](../tiling/native/README.md) for backend controls and executable StarDist and Cellpose-SAM examples.
+
 The [segmentation guide](../../README.md#cellpose-segmentation) explains qlivecell’s Cellpose methods. The [DINO tracking example](cellposeDINO.ipynb) and [four-checkpoint comparison](cellpose_comparison.ipynb) use Cellpose 4. Keep Cellpose 3 and Cellpose 4 in separate Python environments because they use the same `cellpose` distribution. The qlivecell extras are `cellpose3` and `cellpose`, respectively. Install DINOv3 separately for the DINO checkpoints.
 
 ## Tested configurations
