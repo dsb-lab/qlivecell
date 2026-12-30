@@ -1460,7 +1460,20 @@ With this configuration qlivecell associates sections once and still filters
 groups occupying fewer than two planes. With `correction_method=None`,
 qlivecell validates the selected association method and its active settings,
 and `min_cell_planes`.
-It ignores `correction_passes` and the other valley settings until correction is enabled.
+It ignores `correction_passes`, `barrier_section_policy` and the other valley settings until correction is enabled.
+
+With valley correction active, `barrier_section_policy="remove"` is the
+existing default. Set `barrier_section_policy="closest"` to consider restoring
+whole removed sections after the final association. Both original adjacent
+sections must survive and have different final identities. The closer one
+is determined by geometric centroid distance on the acquired native grid,
+using calibrated Y and X pixel sizes in µm even when association uses `"px"`
+or reciprocal overlap. Ties, occupied receiving planes and competing
+restorations stay removed. qlivecell does not reassociate after restoration.
+Restored sections count towards `min_cell_planes`. A whole section can include
+foreground from the other cell, as the [valley correction notebook](examples/concatenation3D/correction/valley_correction.ipynb)
+illustrates. Use the existing `calibration["voxel_size_um"]` setting if native
+lateral calibration is absent from the acquisition.
 With `do_3Dconcatenation=False`, qlivecell validates the enable flag and
 option names and ignores the remaining values. Unknown names are rejected
 for all 2D cross-Z configurations. Direct 3D methods retain the volumetric

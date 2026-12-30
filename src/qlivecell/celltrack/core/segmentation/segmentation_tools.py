@@ -1,3 +1,4 @@
+from collections import Counter
 from functools import partial
 from math import hypot
 
@@ -6,6 +7,7 @@ from numba import njit, typeof
 from numba.typed import List
 from scipy.optimize import linear_sum_assignment
 
+from ..tools.experiment_calibration import _manual_value
 from ..tools.tools import printclear, printfancy
 
 
@@ -224,7 +226,7 @@ def detect_cell_barriers(
     return cellbarriers
 
 
-def separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args):
+def separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args, *, removed_sections=None):
     fullmat = conc3D_args["use_full_matrix_to_compute_overlap"]
     relative = conc3D_args["relative_overlap"]
     zneigh = conc3D_args["z_neighborhood"]
@@ -242,10 +244,13 @@ def separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args):
         overlap_th,
         near_th_cellbarriers,
     )
-    _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers)
+    if removed_sections is None:
+        _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers)
+    else:
+        _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers, removed_sections)
 
 
-def _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers):
+def _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellbarriers, removed_sections=None):
     """Remove detected sections from the three aligned per-plane lists in place."""
     zids_remove = []
     labs_remove = []
@@ -256,11 +261,57 @@ def _remove_barrier_sections(labels, Outlines, Masks, Zlabel_l, Zlabel_z, cellba
                 label = Zlabel_l[c]
                 zids_remove.append(zlevel)
                 labs_remove.append(label)
+                if removed_sections is not None:
+                    index = labels[zlevel].index(label)
+                    anchors = []
+                    for z in (zlevel - 1, zlevel + 1):
+                        anchor = None
+                        if 0 <= z < len(labels) and label in labels[z]:
+                            anchor = (z, id(Masks[z][labels[z].index(label)]))
+                        anchors.append(anchor)
+                    removed_sections.append((zlevel, Masks[zlevel][index], Outlines[zlevel][index], *anchors))
     for i, z in enumerate(zids_remove):
         lid = labels[z].index(labs_remove[i])
         labels[z].pop(lid)
         Outlines[z].pop(lid)
         Masks[z].pop(lid)
+
+
+def _geometric_section_centroid(mask):
+    return np.mean(mask[:, 1]), np.mean(mask[:, 0])
+
+
+def _restore_barrier_sections(labels, Outlines, Masks, removed_sections, lateral_scale):
+    """Resolve proposals against the final association before restoring any section."""
+    # Active masks and recorded removals retain the original mask objects across passes.
+    sections = {(z, id(mask)): (label, mask) for z, plane in enumerate(Masks)
+                for label, mask in zip(labels[z], plane)}
+    y_scale, x_scale = lateral_scale
+    proposals = []
+    for z, mask, outline, below, above in removed_sections:
+        if below not in sections or above not in sections:
+            continue
+        left_label, left_mask = sections[below]
+        right_label, right_mask = sections[above]
+        if left_label == right_label:
+            continue
+        y, x = _geometric_section_centroid(mask)
+        left_y, left_x = _geometric_section_centroid(left_mask)
+        right_y, right_x = _geometric_section_centroid(right_mask)
+        left_distance = hypot((left_y - y) * y_scale, (left_x - x) * x_scale)
+        right_distance = hypot((right_y - y) * y_scale, (right_x - x) * x_scale)
+        if left_distance == right_distance:
+            continue
+        receiver = left_label if left_distance < right_distance else right_label
+        if receiver not in labels[z]:
+            proposals.append((z, receiver, mask, outline))
+
+    targets = Counter((z, label) for z, label, _, _ in proposals)
+    for z, label, mask, outline in proposals:
+        if targets[z, label] == 1:
+            labels[z].append(label)
+            Masks[z].append(mask)
+            Outlines[z].append(outline)
 
 
 def extract_cell_centers(stack, Outlines, Masks, *, centroid_method="weighted"):
@@ -283,15 +334,17 @@ def extract_cell_centers(stack, Outlines, Masks, *, centroid_method="weighted"):
         for cell, outline in enumerate(outlines):
             # x and y coordinates of the centroid.
             mask = Masks[z][cell]
-            weights = None if centroid_method == "geometric" else img[mask[:, 1], mask[:, 0]]
-            try:
-                xs = np.average(mask[:, 1], weights=weights)
-                ys = np.average(mask[:, 0], weights=weights)
-            except ZeroDivisionError:
-                if len(mask) == 0:
-                    raise
-                xs = np.mean(mask[:, 1])
-                ys = np.mean(mask[:, 0])
+            if centroid_method == "geometric":
+                xs, ys = _geometric_section_centroid(mask)
+            else:
+                weights = img[mask[:, 1], mask[:, 0]]
+                try:
+                    xs = np.average(mask[:, 1], weights=weights)
+                    ys = np.average(mask[:, 0], weights=weights)
+                except ZeroDivisionError:
+                    if len(mask) == 0:
+                        raise
+                    xs, ys = _geometric_section_centroid(mask)
             centersi[z].append(xs)
             centersj[z].append(ys)
 
@@ -532,7 +585,18 @@ def assign_labels_hybrid_hungarian(stack, Outlines, Masks, distance_th, lateral_
     return labels
 
 
-def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale):
+def _barrier_lateral_scale(conc3D_args, voxel_size):
+    if (not conc3D_args.get("do_3Dconcatenation", True)
+            or conc3D_args.get("correction_method", "valley") is None
+            or conc3D_args.get("barrier_section_policy") != "closest"):
+        return None
+    if voxel_size is None or len(voxel_size) != 3 or None in voxel_size[1:]:
+        raise ValueError('barrier_section_policy="closest" requires calibrated native Y and X pixel sizes.')
+    return tuple(_manual_value(value, f'barrier_section_policy="closest" native {axis} pixel size')
+                 for axis, value in zip("YX", voxel_size[1:]))
+
+
+def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_scale, *, voxel_size=None):
     association_method = conc3D_args.get("association_method")
     if association_method == "hybrid_hungarian":
         associate_sections = partial(
@@ -550,18 +614,24 @@ def concatenate_to_3D(stack, Outlines, Masks, conc3D_args, distance_th, lateral_
         associate_sections = partial(
             assign_labels, distance_th=distance_th, lateral_scale=lateral_scale, centroid_method=centroid_method
         )
-    return _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections)
+    restoration_scale = _barrier_lateral_scale(conc3D_args, voxel_size)
+    return _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections, restoration_scale)
 
 
-def _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections):
+def _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_sections, restoration_scale=None):
     """Rebuild section labels after each correction and filter only final groups."""
     printfancy("")
+    correct = separate_concatenated_cells
+    removed_sections = None
+    if restoration_scale is not None:
+        removed_sections = []
+        correct = partial(correct, removed_sections=removed_sections)
     if conc3D_args.get("correction_method", "valley") is not None:
         correction_passes = conc3D_args.get("correction_passes", 2)
         for pass_number in range(1, correction_passes + 1):
             printfancy(f"running concatenation correction... ({pass_number}/{correction_passes})")
             labels = associate_sections(stack, Outlines, Masks)
-            separate_concatenated_cells(stack, labels, Outlines, Masks, conc3D_args)
+            correct(stack, labels, Outlines, Masks, conc3D_args)
 
             printclear()
             printfancy(f"concatenation correction completed ({pass_number}/{correction_passes})")
@@ -569,6 +639,8 @@ def _concatenate_sections(stack, Outlines, Masks, conc3D_args, associate_section
 
     printfancy("running short cell removal...")
     labels = associate_sections(stack, Outlines, Masks)
+    if removed_sections:
+        _restore_barrier_sections(labels, Outlines, Masks, removed_sections, restoration_scale)
     remove_short_cells(stack, labels, Outlines, Masks, conc3D_args["min_cell_planes"])
 
     printclear()

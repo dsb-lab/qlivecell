@@ -1160,12 +1160,17 @@ class cellSegTrack(object):
             stack = reference[:, self.analysis_channel]
             # outlines and masks are modified in place
             if concat_distance is not None:
+                restoration = {}
+                if (concat_args.get("correction_method") == "valley"
+                        and concat_args.get("barrier_section_policy") == "closest"):
+                    restoration["voxel_size"] = self.calibration["voxel_size_um"]
                 labels = concatenate_to_3D(
                     stack,
                     outlines,
                     masks,
                     concat_args,
                     *concat_distance,
+                    **restoration,
                 )
             else:
                 labels = dont_concatenate_to_3D(outlines)

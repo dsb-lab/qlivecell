@@ -9,7 +9,7 @@ from ..tools.cell_tools import extract_plane_masks, outline_from_mask_nb
 from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
 from .preprocessing import preprocess_image, preprocess_planes
-from .segmentation_tools import check3Dmethod
+from .segmentation_tools import _barrier_lateral_scale, check3Dmethod
 from .sobel import sobel2D
 from .watershed import watershed2D, watershed3D
 from .spatial_resampling import SPATIAL_METHODS, resample_image, restore_native_labels, warn_spatial_loss
@@ -1029,11 +1029,17 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         "min_cell_planes": 0,
     }
 
-    optional_args = ("overlap_metric", "overlap_threshold", "hybrid_distance_weight", "hybrid_score_threshold")
+    optional_args = ("overlap_metric", "overlap_threshold", "hybrid_distance_weight", "hybrid_score_threshold",
+                     "barrier_section_policy")
     for sarg in concatenation3D_args:
         if sarg not in new_concatenation3d_args and sarg not in optional_args:
             raise ValueError(f"Unknown 3D concatenation argument {sarg!r}.")
         new_concatenation3d_args[sarg] = concatenation3D_args[sarg]
+
+    policy = new_concatenation3d_args.get("barrier_section_policy", "remove")
+    if isinstance(policy, str) and policy == "remove":
+        # The default and explicit removal share the original metadata representation.
+        new_concatenation3d_args.pop("barrier_section_policy", None)
 
     enabled = new_concatenation3d_args["do_3Dconcatenation"]
     if not isinstance(enabled, (bool, np.bool_)):
@@ -1079,6 +1085,8 @@ def check_and_fill_concatenation3D_args(concatenation3D_args):
         _check_concatenation_distance(new_concatenation3d_args)
     counts = ("min_cell_planes",)
     if correction_method == "valley":
+        if not isinstance(policy, str) or policy not in ("remove", "closest"):
+            raise ValueError('barrier_section_policy must be "remove" or "closest".')
         passes = new_concatenation3d_args["correction_passes"]
         if (isinstance(passes, (bool, np.bool_, np.timedelta64))
                 or not isinstance(passes, Integral) or passes <= 0):
@@ -1116,6 +1124,7 @@ def _check_concatenation_distance(args):
 
 
 def resolve_concatenation_distance(args, voxel_size, slices):
+    _barrier_lateral_scale(args, voxel_size)
     if args.get("association_method") == "reciprocal_overlap":
         return None, None
     threshold, units = _check_concatenation_distance(args)
