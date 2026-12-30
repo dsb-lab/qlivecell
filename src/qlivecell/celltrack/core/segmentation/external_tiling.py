@@ -63,21 +63,18 @@ def _active_tiling_args(tiling_args, native_shape, preprocessing_args):
     return tiling_args
 
 
+def _predict_tile(image, predict, read):
+    """Give the adapter a private read and detach its returned labels."""
+    selection = (read[0], slice(None), *read[1:]) if len(read) == 3 else (Ellipsis, *read)
+    labels = predict(image[selection].copy())
+    # A custom predictor can return a view or reuse an output buffer.
+    return labels.copy() if isinstance(labels, np.ndarray) else labels
+
+
 def _tile_records(image, predict, core_shape, halo, *, cellpose3d=False):
-    """Collect predictions with independent input and output buffers."""
-    volume = len(core_shape) == 3
-    shape = (image.shape[0], *image.shape[-2:]) if volume else image.shape[-2:]
-    if cellpose3d:
-        for read, _, _ in _iter_fixed_tiles(shape, core_shape, halo):
-            if any(axis.stop - axis.start < 2 for axis in read):
-                raise ValueError("External cellpose3D tiling requires at least two samples per spatial axis in every read.")
-    records = []
-    for read, core, _ in _iter_fixed_tiles(shape, core_shape, halo):
-        selection = (read[0], slice(None), *read[1:]) if volume else (Ellipsis, *read)
-        patch = image[selection].copy()
-        labels = predict(patch)
-        # A custom predictor can return a view or reuse an output buffer.
-        if isinstance(labels, np.ndarray):
-            labels = labels.copy()
-        records.append((read, core, labels))
-    return records
+    """Plan fixed-grid reads and predict labels only as the stitcher requests them."""
+    shape = (image.shape[0], *image.shape[-2:]) if len(core_shape) == 3 else image.shape[-2:]
+    regions = list(_iter_fixed_tiles(shape, core_shape, halo))
+    if cellpose3d and any(axis.stop - axis.start < 2 for read, _, _ in regions for axis in read):
+        raise ValueError("External cellpose3D tiling requires at least two samples per spatial axis in every read.")
+    return regions, (_predict_tile(image, predict, read) for read, _, _ in regions)

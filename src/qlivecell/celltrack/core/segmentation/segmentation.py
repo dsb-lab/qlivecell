@@ -382,11 +382,12 @@ def _predict_2D_plane(img, segmentation_args, segmentation_method_args, stack, r
 
 def _predict_stitched(image, predict, shape, tiling_args, *, cellpose3d=False):
     """Predict and reconcile external reads using the same YX and ZYX contract."""
-    records = _tile_records(image, predict, tiling_args["core_shape"], tiling_args["halo"],
-                            cellpose3d=cellpose3d)
+    regions, predictions = _tile_records(image, predict, tiling_args["core_shape"], tiling_args["halo"],
+                                         cellpose3d=cellpose3d)
     return _stitch_tile_instances(
-        shape, records, overlap_threshold=tiling_args["overlap_threshold"],
+        shape, predictions, overlap_threshold=tiling_args["overlap_threshold"],
         min_intersection=tiling_args["min_intersection"], ambiguity_margin=tiling_args["ambiguity_margin"],
+        regions=regions,
     )
 
 
