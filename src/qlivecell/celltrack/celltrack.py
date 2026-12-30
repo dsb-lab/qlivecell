@@ -81,7 +81,7 @@ from .core.tools.batch_tools import (_future_label_changes, _init_hints,
                                      update_mito_cells,
                                      update_new_label_correspondance,
                                      update_unique_labels_T)
-from .core.tools.cell_tools import (_predefine_jitcell_inputs,
+from .core.tools.cell_tools import (_native_source_raster, _predefine_jitcell_inputs,
                                     compute_movement_cell, create_cell,
                                     extract_jitcells_from_label_stack,
                                     find_t_discontinuities_jit,
@@ -195,16 +195,6 @@ def _resolve_combination_operations(source_names, operations):
             # Reuse the standalone argument checks before opening the acquisition.
             combine_segmentations([empty] * len(inputs), method=method, **arguments)
     return plan, uses
-
-
-def _native_source_raster(shape, masks, labels):
-    """Write authoritative XY masks into an exclusive native ZYX raster."""
-    raster = np.zeros(shape, dtype=LABEL_DTYPE)
-    for z, (plane_masks, plane_labels) in enumerate(zip(masks, labels)):
-        for mask, label in zip(plane_masks, plane_labels):
-            x, y = mask.T
-            raster[z, y, x] = int(label) + 1
-    return raster
 
 
 class cellSegTrack(object):

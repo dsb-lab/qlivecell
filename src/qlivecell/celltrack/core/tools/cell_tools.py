@@ -654,6 +654,16 @@ def extract_plane_masks(label_image, *, persistent=False):
     return masks, labels
 
 
+def _native_source_raster(shape, masks, labels):
+    """Write authoritative XY masks into an exclusive native ZYX raster."""
+    raster = np.zeros(shape, dtype=LABEL_DTYPE)
+    for z, (plane_masks, plane_labels) in enumerate(zip(masks, labels)):
+        for mask, label in zip(plane_masks, plane_labels):
+            x, y = mask.T
+            raster[z, y, x] = int(label) + 1
+    return raster
+
+
 @njit()
 def _extract_jitcell_from_label_stack(lab, labels_stack, unique_labels_T):
     jitcellinputs = _predefine_jitcell_inputs()

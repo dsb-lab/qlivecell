@@ -10,6 +10,8 @@ Open any notebook in a Python Jupyter kernel with qlivecell and Matplotlib avail
 | Hybrid Hungarian | [Hybrid Hungarian](association/hybrid_hungarian.ipynb) | How lateral distance and projected Dice contribute to the score, how joint assignment handles competition, and where valley correction changes the result. |
 | Valley correction | [Valley correction](correction/valley_correction.ipynb) | A single walkthrough of the two detector decisions, both whole-section removals, three associations, and final filtering. The notebook compares pass counts and shows how `barrier_section_policy="closest"` can restore a removed cap before minimum-plane filtering. |
 
+[Associate external sections](associate_external_sections.ipynb) shows the standalone API on a native ZYX label raster produced outside qlivecell, with optional fluorescence and a map from external detections to stored IDs.
+
 ## Synthetic tissues
 
 The shared [teaching helper](tissue_demo.py) places five fixed cell agents on a 1.6 × 0.8 × 0.8 µm ZYX grid using qlivecell's `add_ellipsoid_safe()` raster placement utility. Agent positions, radii and tilt specify spheres or ellipsoids. A broad intracellular signal, an off-center fluorescent focus and blur supply the intensity image. The association scene also includes seeded detector noise. The known volumes are cut into independently numbered plane-local masks. qlivecell receives those masks and the native image. The known volumes are used for the teaching views and display colors. The positions are intentionally chosen for clear static teaching examples.

@@ -1486,6 +1486,16 @@ correction can remove a dim section with geometric centroids.
 [Open the visual cross-Z notebooks](examples/concatenation3D/README.md) for native
 centroids, calibrated candidate links, valley profiles, and section removal.
 
+To link external plane-local masks for one observation, import
+`associate_z_sections` from `qlivecell`. Pass a native ZYX integer raster
+with zero background and the same `concatenation3D_args` described above.
+Pass the aligned native analysis image for weighted centroids or valley
+correction, and `voxel_size_um` in ZYX order when physical calibration is
+needed. The result is a native uint16 raster. Set `return_report=True` to
+also get counts and per-plane external-to-stored ID mappings after correction
+and filtering. Removed sections map to zero. See the
+[external sections notebook](examples/concatenation3D/associate_external_sections.ipynb).
+
 Configure [isotropization](examples/preprocessing/README.md#isotropization)
 as the final operation in `preprocessing_args`. Specify a physical
 `target_spacing_um` and supply native calibration for the selected axes.

@@ -5,11 +5,15 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from ..tools.cell_tools import extract_plane_masks, outline_from_mask_nb
+from ..dataclasses import _require_label_capacity
+from ..tools.cell_tools import _native_source_raster, extract_plane_masks, outline_from_mask_nb
+from ..tools.experiment_calibration import normalize_manual_calibration
 from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
 from .preprocessing import preprocess_image, preprocess_planes
-from .segmentation_tools import _barrier_lateral_scale, check3Dmethod
+from .segmentation_tools import (
+    _barrier_lateral_scale, check3Dmethod, concatenate_to_3D, dont_concatenate_to_3D,
+)
 from .sobel import sobel2D
 from .watershed import watershed2D, watershed3D
 from .spatial_resampling import SPATIAL_METHODS, resample_image, restore_native_labels, warn_spatial_loss
@@ -1137,3 +1141,88 @@ def resolve_concatenation_distance(args, voxel_size, slices):
                 'Supply calibration["voxel_size_um"] or set distance_th_units="px".'
             )
     return threshold, lateral_scale
+
+
+def associate_z_sections(
+    section_labels,
+    analysis_image=None,
+    *,
+    voxel_size_um=None,
+    concatenation3D_args=None,
+    return_report=False,
+):
+    """Associate plane-local instance labels on a native ZYX grid.
+
+    Zero denotes background. Positive input IDs are interpreted within each
+    plane. Supply aligned native fluorescence for weighted centroids or valley
+    correction. Optional native voxel sizes are in ZYX order and micrometers.
+    Association settings match cellSegTrack's concatenation3D_args.
+
+    Return a new uint16 raster. With return_report=True, also return input,
+    retained and removed section counts and a list of per-plane mappings from
+    external IDs to final stored IDs. Removed sections map to zero.
+    """
+    if not isinstance(section_labels, np.ndarray) or np.ma.isMaskedArray(section_labels):
+        raise ValueError("section_labels must be a NumPy integer ZYX raster.")
+    section_labels = np.asarray(section_labels)
+    if section_labels.ndim != 3 or 0 in section_labels.shape or section_labels.dtype.kind not in "iu":
+        raise ValueError("section_labels must be a nonempty integer ZYX raster with zero background.")
+    if not isinstance(return_report, (bool, np.bool_)):
+        raise ValueError("return_report must be Boolean.")
+    if concatenation3D_args is None:
+        concatenation3D_args = {}
+    if not isinstance(concatenation3D_args, dict):
+        raise ValueError("concatenation3D_args must be a dictionary or None.")
+    args = check_and_fill_concatenation3D_args(concatenation3D_args)
+    enabled = args["do_3Dconcatenation"]
+    calibration = normalize_manual_calibration({"voxel_size_um": voxel_size_um}, 1)
+    spacing = calibration.get("voxel_size_um", (None, None, None))
+
+    if analysis_image is not None:
+        if not isinstance(analysis_image, np.ndarray) or np.ma.isMaskedArray(analysis_image):
+            raise ValueError("analysis_image must be a real-valued NumPy raster aligned to section_labels.")
+        analysis_image = np.asarray(analysis_image)
+        if analysis_image.shape != section_labels.shape or analysis_image.dtype.kind not in "biuf":
+            raise ValueError("analysis_image must be real and have the same ZYX shape as section_labels.")
+    if enabled:
+        weighted = args["association_method"] != "reciprocal_overlap" and args["centroid_method"] == "weighted"
+        if analysis_image is None and (weighted or args["correction_method"] == "valley"):
+            raise ValueError("analysis_image is required for weighted centroids or valley correction.")
+        distance, scale = resolve_concatenation_distance(args, spacing, section_labels.shape[0])
+        if analysis_image is None:
+            # Geometry-only routines use the stack's shape, but no intensity values.
+            analysis_image = np.broadcast_to(np.uint8(0), section_labels.shape)
+
+    outlines, masks, section_map = [], [], []
+    for plane in section_labels:
+        pixels, ids = extract_plane_masks(plane)
+        masks.append(pixels)
+        if enabled:
+            outlines.append([outline_from_mask_nb(mask) for mask in pixels])
+        if return_report:
+            section_map.append(dict.fromkeys(ids, 0))
+
+    if enabled:
+        labels = concatenate_to_3D(analysis_image, outlines, masks, args, distance, scale, voxel_size=spacing)
+    else:
+        # The disabled path derives the number of independent IDs from list lengths.
+        labels = dont_concatenate_to_3D(masks)
+    max_label = max(max(plane, default=-1) for plane in labels)
+    _require_label_capacity(max_label, 0)
+    native = _native_source_raster(section_labels.shape, masks, labels)
+    if not return_report:
+        return native
+
+    for z, (plane_masks, plane_labels) in enumerate(zip(masks, labels)):
+        for mask, label in zip(plane_masks, plane_labels):
+            x, y = mask[0]
+            section_map[z][int(section_labels[z, y, x])] = int(label) + 1
+    input_sections = sum(len(plane) for plane in section_map)
+    retained_sections = sum(len(plane) for plane in labels)
+    report = {
+        "input_sections": input_sections,
+        "retained_sections": retained_sections,
+        "removed_sections": input_sections - retained_sections,
+        "section_to_output": section_map,
+    }
+    return native, report

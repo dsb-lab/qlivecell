@@ -17,7 +17,7 @@ from .celltrack.celltrack import (arboretum_napari, cellSegTrack, check_or_creat
                                   agentsim3D, agentsim2D, scale_cell_centers3D, scale_cell_centers2D, create_volume, create_sheet,
                                   fill_channels, compute_distance_xyz_jit, compute_distance_xy_jit, 
                                   compute_dists_jit)
-from .celltrack.core.segmentation.segmentation import load_cytonucs_model
+from .celltrack.core.segmentation.segmentation import associate_z_sections, load_cytonucs_model
 from .celltrack.core.segmentation.combination import combine_segmentations
 from .celltrack.core.segmentation.refinement import (contract_mask_to_reference,
                                                       contract_volume_to_reference,
