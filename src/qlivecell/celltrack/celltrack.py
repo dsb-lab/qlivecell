@@ -43,6 +43,7 @@ from .core.plot.qt_platform import qt_platform
 from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z, pixel_index)
 from .core.segmentation.combination import combine_segmentations
+from .core.segmentation.external_tiling import _active_tiling_args, _check_tiling_args
 from .core.segmentation.preprocessing import check_preprocessing_args
 from .core.segmentation.refinement import (_volume_contraction_parameters,
                                           refine_segmentation_to_reference)
@@ -214,6 +215,7 @@ class cellSegTrack(object):
         analysis_channel=None,
         preprocessing_args=None,
         combined_segmentation_args=None,
+        tiling_args=None,
     ):
         if isinstance(combined_segmentation_args, dict):
             combined_segmentation_args = [combined_segmentation_args]
@@ -223,6 +225,8 @@ class cellSegTrack(object):
         if isinstance(segmentation_args, list):
             if not segmentation_args:
                 raise ValueError("segmentation_args must contain at least one named source.")
+            if tiling_args is not None:
+                raise ValueError("Set tiling_args inside each named source.")
             if preprocessing_args or concatenation3D_args:
                 raise ValueError("Set preprocessing_args and concatenation3D_args inside each named source.")
             source_names = set()
@@ -250,6 +254,7 @@ class cellSegTrack(object):
                 # A shallow copy keeps the model and backend argument objects owned by the caller.
                 segmentation_args = dict(segmentation_args[0])
                 segmentation_args.pop("name")
+                tiling_args = segmentation_args.pop("tiling_args", None)
                 preprocessing_args = segmentation_args.pop("preprocessing_args", None)
                 concatenation3D_args = segmentation_args.pop("concatenation3D_args", None)
         elif combined_segmentation_args:
@@ -296,6 +301,7 @@ class cellSegTrack(object):
             calibration,
             analysis_channel,
             preprocessing_args,
+            tiling_args=tiling_args,
         )
         if combined_sources is not None:
             self._combined_operations = []
@@ -340,6 +346,8 @@ class cellSegTrack(object):
         calibration,
         analysis_channel,
         preprocessing_args=None,
+        *,
+        tiling_args=None,
     ):
         # check and fill segmentation arguments
         self._center_method_explicit = "compute_center_method" in segmentation_args
@@ -347,6 +355,7 @@ class cellSegTrack(object):
         self._seg_args, self._seg_method_args = fill_segmentation_args(
             segmentation_args
         )
+        tiling_args = _check_tiling_args(tiling_args, self._seg_args["method"])
         # check and fill tracking arguments
         check_tracking_args(tracking_args, available_tracking=["greedy", "hungarian"])
         self._track_args = fill_tracking_args(tracking_args)
@@ -456,6 +465,10 @@ class cellSegTrack(object):
             segment3D=check3Dmethod(self._seg_args["method"]) if self._seg_args["method"] is not None else None,
         )
 
+        self._tiling_args = _active_tiling_args(
+            tiling_args, (self.slices, *self.stack_dims), self._preprocessing_args,
+        )
+
         if rescale is not None and any(op.get("source_channels") is not None for op in self._preprocessing_args):
             raise ValueError("Native-channel background subtraction requires TIFF counts without rescaling.")
 
@@ -533,6 +546,15 @@ class cellSegTrack(object):
             "conc3D_args": concat_args,
             "segment3D": self.segment3D,
         }
+        if self._tiling_args is not None:
+            args["tiling_args"] = self._tiling_args.copy()
+        if hasattr(self, "_combined_sources"):
+            source_tiling = {}
+            for name, config in self._combined_sources.items():
+                if config["tiling_args"] is not None:
+                    source_tiling[name] = config["tiling_args"].copy()
+            if source_tiling:
+                args["source_tiling_args"] = source_tiling
 
         mito_evs = [
             [list(mitocell) for mitocell in mitoev] for mitoev in self.mitotic_events
@@ -913,9 +935,11 @@ class cellSegTrack(object):
             name = args.pop("name")
             pipeline = args.pop("preprocessing_args", None)
             concatenation = args.pop("concatenation3D_args", None)
+            tiling = args.pop("tiling_args", None)
             check_segmentation_args(args)
             seg_args, method_args = fill_segmentation_args(args)
             method = seg_args["method"]
+            tiling = _check_tiling_args(tiling, method)
             if method is None:
                 raise ValueError(f"Segmentation source {name!r} requires a method.")
             if method in ("sobel2D", "watershed2D", "watershed3D"):
@@ -935,6 +959,7 @@ class cellSegTrack(object):
             if self._source["rescale"] is not None and any(op.get("source_channels") is not None for op in operations):
                 raise ValueError("Native-channel background subtraction requires TIFF counts without rescaling.")
             self._check_combined_source_input(seg_args, method_args, operations, shape, voxel_size, segment3D)
+            tiling = _active_tiling_args(tiling, shape, operations)
             concat_args, concat_distance = {}, None
             if concatenation is not None and not isinstance(concatenation, dict):
                 raise TypeError("concatenation3D_args must be a dictionary or None.")
@@ -946,7 +971,8 @@ class cellSegTrack(object):
                 if concat_args["do_3Dconcatenation"]:
                     concat_distance = resolve_concatenation_distance(concat_args, voxel_size, self.slices)
             resolved[name] = dict(seg_args=seg_args, method_args=method_args, operations=operations,
-                                  segment3D=segment3D, concat_args=concat_args, concat_distance=concat_distance)
+                                  segment3D=segment3D, concat_args=concat_args, concat_distance=concat_distance,
+                                  tiling_args=tiling)
         return resolved
 
     def _check_combined_source_input(self, seg_args, method_args, operations, shape, voxel_size, volume):
@@ -1110,7 +1136,7 @@ class cellSegTrack(object):
         self.metadata = metadata
 
     def _segment_observation(self, reference, t, seg_args, method_args, operations,
-                             segment3D, concat_args, concat_distance):
+                             segment3D, concat_args, concat_distance, tiling_args=None):
         """Predict one source on an acquired observation and return native XY masks and Z-linked IDs."""
         input_channels = seg_args["input_channels"]
         first_channel = input_channels[0]
@@ -1142,7 +1168,7 @@ class cellSegTrack(object):
             stack_seg, seg_args, seg_m_args, reference=reference,
             channel_selection=channel_selection,
             preprocessing_args=operations, time_index=t,
-            voxel_size=self.calibration["voxel_size_um"],
+            voxel_size=self.calibration["voxel_size_um"], tiling_args=tiling_args,
         )
         del stack_seg
 
@@ -1222,7 +1248,7 @@ class cellSegTrack(object):
 
             outlines, masks, labels = self._segment_observation(
                 self.hyperstack[0], t, self._seg_args, self._seg_method_args, operations,
-                self.segment3D, self._conc3D_args, concat_distance,
+                self.segment3D, self._conc3D_args, concat_distance, self._tiling_args,
             )
 
             Outlines.append(outlines)

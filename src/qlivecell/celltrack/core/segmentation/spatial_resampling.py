@@ -174,10 +174,15 @@ def restore_native_labels(raster, native_shape, min_size=0):
     labels, counts = np.unique(native, return_counts=True)
     lost = np.count_nonzero(working_labels) - np.count_nonzero(labels)
     if min_size > 0:
-        small = labels[(labels != 0) & (counts < min_size)]
-        if len(small):
-            native[np.isin(native, small)] = 0
+        _filter_small_labels(native, labels, counts, min_size)
     return native, lost
+
+
+def _filter_small_labels(raster, labels, counts, min_size):
+    """Remove positive IDs below the native site cutoff in place."""
+    small = labels[(labels != 0) & (counts < min_size)]
+    if len(small):
+        raster[np.isin(raster, small)] = 0
 
 
 def warn_spatial_loss(lost, time_index, mode):

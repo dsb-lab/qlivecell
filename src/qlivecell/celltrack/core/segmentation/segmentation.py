@@ -1,3 +1,4 @@
+from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from numbers import Integral, Real
 from pathlib import Path
@@ -10,13 +11,16 @@ from ..tools.cell_tools import _native_source_raster, extract_plane_masks, outli
 from ..tools.experiment_calibration import normalize_manual_calibration
 from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import get_default_args, printclear, progressbar
+from .external_tiling import _active_tiling_args, _tile_records
 from .preprocessing import preprocess_image, preprocess_planes
 from .segmentation_tools import (
     _barrier_lateral_scale, check3Dmethod, concatenate_to_3D, dont_concatenate_to_3D,
 )
 from .sobel import sobel2D
 from .watershed import watershed2D, watershed3D
-from .spatial_resampling import SPATIAL_METHODS, resample_image, restore_native_labels, warn_spatial_loss
+from .spatial_resampling import (SPATIAL_METHODS, _filter_small_labels, resample_image,
+                                 restore_native_labels, warn_spatial_loss)
+from .tile_stitching import _stitch_tile_instances
 
 
 def _cellpose_masks(model, image, method_args, *, volume=False, reference=None):
@@ -343,9 +347,52 @@ def _cytonucs_masks(image, model, *, target, channel_packing=None):
     return result["levels"][target]
 
 
+def _predict_2D_plane(img, segmentation_args, segmentation_method_args, stack, reference, z):
+    """Call the existing adapter for one prepared plane or a private tile crop."""
+    method = segmentation_args["method"]
+    if method in ("custom2D", "instanseg2D", "microsam2D", "omnipose2D", "cytonucs2D"):
+        if np.shares_memory(img, stack) or np.shares_memory(img, reference):
+            img = img.copy()
+        if method == "instanseg2D":
+            raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
+        elif method == "omnipose2D":
+            raster = _omnipose_masks(img, segmentation_args["model"], **segmentation_method_args)
+        elif method == "cytonucs2D":
+            raster = _cytonucs_masks(img, segmentation_args["model"], **segmentation_method_args)
+        elif method == "microsam2D":
+            raster = _microsam_masks(img, segmentation_args["model"], **segmentation_method_args)
+        else:
+            raster = segmentation_args["model"](img, **segmentation_method_args)
+    elif method == "sobel2D":
+        raster = sobel2D(img, **segmentation_method_args)
+    elif method == "watershed2D":
+        raster = watershed2D(img, **segmentation_method_args)
+    elif method == "cellpose2D":
+        raster = cell_segmentation2D_cellpose(
+            img, segmentation_args, segmentation_method_args, reference=reference[z]
+        )
+    elif method == "stardist2D":
+        raster = cell_segmentation2D_stardist(
+            img, segmentation_args, segmentation_method_args, reference=reference[z]
+        )
+    else:
+        raise ValueError(f"Unhandled 2D segmentation method: {method!r}.")
+    return raster
+
+
+def _predict_stitched(image, predict, shape, tiling_args, *, cellpose3d=False):
+    """Predict and reconcile external reads using the same YX and ZYX contract."""
+    records = _tile_records(image, predict, tiling_args["core_shape"], tiling_args["halo"],
+                            cellpose3d=cellpose3d)
+    return _stitch_tile_instances(
+        shape, records, overlap_threshold=tiling_args["overlap_threshold"],
+        min_intersection=tiling_args["min_intersection"], ambiguity_margin=tiling_args["ambiguity_margin"],
+    )
+
+
 def cell_segmentation3D_from2D(
     stack, segmentation_args, segmentation_method_args, *, reference, channel_selection,
-    preprocessing_args, time_index=None, spatial_shape=None, min_size=0,
+    preprocessing_args, time_index=None, spatial_shape=None, min_size=0, tiling_args=None,
 ):
     """Return aligned per-plane outlines and masks for 2D segmentation."""
     Outlines = []
@@ -362,33 +409,18 @@ def cell_segmentation3D_from2D(
         if spatial_shape is not None:
             plane = resample_image(plane, spatial_shape)
         img = plane[0] if method == "stardist2D" and plane.shape[0] == 1 else plane
-        if method in ("custom2D", "instanseg2D", "microsam2D", "omnipose2D", "cytonucs2D"):
-            if np.shares_memory(img, stack) or np.shares_memory(img, reference):
-                img = img.copy()
-            if method == "instanseg2D":
-                raster = _instanseg_masks(img, segmentation_args["model"], **segmentation_method_args)
-            elif method == "omnipose2D":
-                raster = _omnipose_masks(img, segmentation_args["model"], **segmentation_method_args)
-            elif method == "cytonucs2D":
-                raster = _cytonucs_masks(img, segmentation_args["model"], **segmentation_method_args)
-            elif method == "microsam2D":
-                raster = _microsam_masks(img, segmentation_args["model"], **segmentation_method_args)
-            else:
-                raster = segmentation_args["model"](img, **segmentation_method_args)
-        elif method == "sobel2D":
-            raster = sobel2D(img, **segmentation_method_args)
-        elif method == "watershed2D":
-            raster = watershed2D(img, **segmentation_method_args)
-        elif method == "cellpose2D":
-            raster = cell_segmentation2D_cellpose(
-                img, segmentation_args, segmentation_method_args, reference=reference[z]
-            )
-        elif method == "stardist2D":
-            raster = cell_segmentation2D_stardist(
-                img, segmentation_args, segmentation_method_args, reference=reference[z]
+        if tiling_args is None:
+            raster = _predict_2D_plane(
+                img, segmentation_args, segmentation_method_args, stack, reference, z,
             )
         else:
-            raise ValueError(f"Unhandled 2D segmentation method: {method!r}.")
+            predict = partial(
+                _predict_2D_plane, segmentation_args=segmentation_args,
+                segmentation_method_args=segmentation_method_args,
+                stack=stack, reference=reference, z=z,
+            )
+            raster = _predict_stitched(img, predict, img.shape[-2:], tiling_args)
+            del predict
         del img, plane
         raster = np.asarray(raster)
         if raster.shape != (native_shape if spatial_shape is None else spatial_shape):
@@ -398,6 +430,9 @@ def cell_segmentation3D_from2D(
         if spatial_shape is not None:
             raster, plane_lost = restore_native_labels(raster, native_shape, min_size=min_size)
             lost += plane_lost
+        elif min_size > 0:
+            labels, counts = np.unique(raster, return_counts=True)
+            _filter_small_labels(raster, labels, counts, min_size)
 
         masks, _ = extract_plane_masks(raster)
         Masks.append(masks)
@@ -650,11 +685,8 @@ def _panseg_masks(image, model, patch=None, patch_halo=None, device="cpu", amp="
     return raster
 
 
-def cell_segmentation3D_from3D(
-    stack, segmentation_args, segmentation_method_args, *, reference=None, native_shape=None,
-    min_size=0, time_index=None,
-):
-    """Return aligned per-plane outlines, masks, and native 3D cell labels."""
+def _predict_3D_volume(stack, segmentation_args, segmentation_method_args, *, reference=None):
+    """Call the existing adapter for one prepared volume or private tile."""
     method = segmentation_args["method"]
     if method == "watershed3D":
         raster = watershed3D(stack, **segmentation_method_args)
@@ -668,24 +700,45 @@ def cell_segmentation3D_from3D(
     elif method == "cytonucs3D":
         raster = np.asarray(_cytonucs_masks(stack, segmentation_args["model"], **segmentation_method_args))
     elif method == "custom3D":
-        raster = np.asarray(segmentation_args["model"](stack, **segmentation_method_args))
+        raster = segmentation_args["model"](stack, **segmentation_method_args)
     elif method == "cellpose3D":
-        raster = np.asarray(cell_segmentation3D_cellpose(
+        raster = cell_segmentation3D_cellpose(
             stack, segmentation_args, segmentation_method_args, reference=reference,
-        ))
+        )
     elif method == "stardist3D":
         raster = np.asarray(cell_segmentation3D_stardist(
             stack, segmentation_args, segmentation_method_args, reference=reference,
         ))
     else:
         raise ValueError(f"Unhandled 3D segmentation method: {method!r}.")
-    if raster.shape != (stack.shape[0], *stack.shape[-2:]):
+    return raster
+
+
+def cell_segmentation3D_from3D(
+    stack, segmentation_args, segmentation_method_args, *, reference=None, native_shape=None,
+    min_size=0, time_index=None, tiling_args=None,
+):
+    """Return aligned per-plane outlines, masks, and native 3D cell labels."""
+    method = segmentation_args["method"]
+    shape = (stack.shape[0], *stack.shape[-2:])
+    if tiling_args is None:
+        raster = _predict_3D_volume(stack, segmentation_args, segmentation_method_args, reference=reference)
+        if method in ("custom3D", "cellpose3D"):
+            raster = np.asarray(raster)
+    else:
+        predict = partial(_predict_3D_volume, segmentation_args=segmentation_args,
+                          segmentation_method_args=segmentation_method_args, reference=reference)
+        raster = _predict_stitched(stack, predict, shape, tiling_args, cellpose3d=method == "cellpose3D")
+    if raster.shape != shape:
         raise ValueError("3D segmentation must return a matching ZYX label raster.")
     if method in ("custom3D", "microsam3D", "cellseg3D", "cytonucs3D") and raster.dtype.kind not in "iu":
         raise ValueError(f"{method} must return an integer ZYX label raster.")
     if native_shape is not None:
         raster, lost = restore_native_labels(raster, native_shape, min_size=min_size)
         warn_spatial_loss(lost, time_index, "3D")
+    elif min_size > 0:
+        labels, counts = np.unique(raster, return_counts=True)
+        _filter_small_labels(raster, labels, counts, min_size)
 
     Outlines = []
     Masks = []
@@ -701,7 +754,7 @@ def cell_segmentation3D_from3D(
 
 def cell_segmentation3D(
     stack, segmentation_args, segmentation_method_args, *, reference=None, analysis_channel=0, channel_selection=None,
-    preprocessing_args=(), time_index=None, voxel_size=(None, None, None),
+    preprocessing_args=(), time_index=None, voxel_size=(None, None, None), tiling_args=None,
 ):
     """Segment selected ZCYX channels and return native-grid geometry.
 
@@ -715,6 +768,7 @@ def cell_segmentation3D(
     volume = check3Dmethod(method)
     spatial_shape = None
     native_shape = (stack.shape[0], *stack.shape[-2:]) if volume else stack.shape[-2:]
+    tiling_args = _active_tiling_args(tiling_args, native_shape, preprocessing_args)
     if preprocessing_args and preprocessing_args[-1]["method"] in SPATIAL_METHODS:
         spatial = preprocessing_args[-1]
         preprocessing_args = preprocessing_args[:-1]
@@ -759,13 +813,13 @@ def cell_segmentation3D(
         segmentation_method_args = _cellpose_args(model, channel_count, segmentation_method_args)
 
     min_size = 0
-    if spatial_shape is not None and "cellpose" in method:
+    if (spatial_shape is not None or tiling_args is not None) and "cellpose" in method:
         if "min_size" in segmentation_method_args:
             min_size = segmentation_method_args["min_size"]
         else:
             min_size = get_default_args(model.eval).get("min_size", 0)
         if min_size > 0:
-            # Cellpose would otherwise apply this input-grid cutoff before reconstruction.
+            # Count complete native instances after stitching or reconstruction.
             segmentation_method_args = dict(segmentation_method_args, min_size=-1)
     if volume:
         if spatial_shape is not None:
@@ -799,19 +853,20 @@ def cell_segmentation3D(
                 segmentation_method_args["pixel_pitch"] = spacing
             else:
                 segmentation_method_args = dict(segmentation_method_args, spacing=spacing)
-        if method in ("custom3D", "microsam3D", "cellseg3D", "panseg3D", "cytonucs3D") and (
+        if tiling_args is None and method in ("custom3D", "microsam3D", "cellseg3D", "panseg3D", "cytonucs3D") and (
             np.shares_memory(stack, source) or np.shares_memory(stack, reference)
         ):
             stack = stack.copy()
         return cell_segmentation3D_from3D(
             stack, segmentation_args, segmentation_method_args, reference=reference,
             native_shape=native_shape if spatial_shape is not None else None,
-            min_size=min_size, time_index=time_index,
+            min_size=min_size, time_index=time_index, tiling_args=tiling_args,
         )
     return cell_segmentation3D_from2D(
         stack, segmentation_args, segmentation_method_args,
         reference=reference, channel_selection=channel_selection,
-        preprocessing_args=preprocessing_args, time_index=time_index, spatial_shape=spatial_shape, min_size=min_size,
+        preprocessing_args=preprocessing_args, time_index=time_index, spatial_shape=spatial_shape,
+        min_size=min_size, tiling_args=tiling_args,
     )
 
 
