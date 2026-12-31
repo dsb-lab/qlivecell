@@ -6,7 +6,7 @@ import tifffile
 
 from qlivecell import cellSegTrack
 from qlivecell.celltrack import celltrack
-from qlivecell.celltrack.core.tracking import tracking
+from qlivecell.celltrack.core.tracking import hungarian, tracking
 
 
 def test_hungarian_physical_defaults_and_cost_weights():
@@ -68,8 +68,8 @@ def assign(centers, calibration, config, masks=None):
         masks = [[point], [point] * len(centers[1])]
     args = tracking.fill_tracking_args(dict(config, method="hungarian"))
     scale, _, z, z_scale = tracking.tracking_distances(calibration, args, 4)
-    with patch.object(tracking.Munkres, "compute", autospec=True,
-                      side_effect=tracking.Munkres.compute) as solve:
+    with patch.object(hungarian.Munkres, "compute", autospec=True,
+                      side_effect=hungarian.Munkres.compute) as solve:
         final, changes = tracking.hungarian_tracking(
             labels, centers, masks, masks, scale, z, args, z_scale=z_scale,
         )
@@ -84,7 +84,7 @@ def assign(centers, calibration, config, masks=None):
 def test_inactive_distance_skips_displacement_and_calibration(attributes, weights, expected):
     options = {"cost_attributes": attributes, "cost_ratios": weights, "z_th": None}
     masks = [[np.array([[0, 0]])], [np.array([[2, 0], [3, 0]])]]
-    with patch.object(tracking, "hypot", side_effect=AssertionError("inactive displacement")):
+    with patch.object(hungarian, "hypot", side_effect=AssertionError("inactive displacement")):
         costs, final, changes = assign([[[0, 0, 0]], [[3, 2, 0]]], (None, None, None), options, masks)
     np.testing.assert_allclose(costs, [[expected]])
     assert final == [[10], [10]]

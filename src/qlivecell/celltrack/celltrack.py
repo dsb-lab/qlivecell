@@ -120,11 +120,13 @@ from .core.tools.tools import (check_and_fill_error_correction_args, check_chann
                                compute_distance_xyz_jit, compute_dists_jit,
                                compute_distance_xy_jit)
 
-from .core.tracking.assignment import assignment_correspondence, assignment_distances
-from .core.tracking.tracking import (_TRACKING_CENTER_KEYS, _hungarian_cost_weights,
-                                     _tracking_center_options, check_tracking_args,
-                                     fill_tracking_args, greedy_tracking,
-                                     hungarian_tracking, tracking_distances)
+from .core.tracking.greedy import greedy_tracking
+from .core.tracking.hungarian import _hungarian_cost_weights, hungarian_tracking
+from .core.tracking.lap import assignment_correspondence, assignment_distances
+from .core.tracking.tracking import (
+    _TRACKING_CENTER_KEYS, _tracking_center_options, check_tracking_args,
+    fill_tracking_args, tracking_distances,
+)
 from .core.tracking.tracking_tools import (
     _extract_unique_labels_and_max_label_batch,
     _extract_unique_labels_per_time, _init_cell, _init_CT_cell_attributes,

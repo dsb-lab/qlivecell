@@ -14,7 +14,7 @@ from qlivecell import cellSegTrack, separate_times_hyperstack, tif_reader_5D
 from qlivecell.celltrack.core.plot import PA, napari_tools
 from qlivecell.celltrack.core.tools import input_tools
 from qlivecell.celltrack.core.tools.save_tools import save_metadata
-from qlivecell.celltrack.core.tracking import tracking
+from qlivecell.celltrack.core.tracking import hungarian, tracking
 from qlivecell.celltrack.core.training.trainining import generate_set
 
 
@@ -106,7 +106,7 @@ def test_tracking_distances_associate_each_coordinate_with_its_axis():
     centers = [[[0, 0, 0]], [[0, 4, 0], [0, 0, 4], [1, 4, 0], [2, 4, 0]]]
     outline = np.array([[0, 0], [1, 0], [0, 1]])
     shapes = [[outline], [outline] * 4]
-    with patch.object(tracking.Munkres, "compute", return_value=[(0, 0)]) as compute:
+    with patch.object(hungarian.Munkres, "compute", return_value=[(0, 0)]) as compute:
         tracking.hungarian_tracking(labels, centers, shapes, shapes, lateral_scale, z_th, args, z_scale=z_scale)
     np.testing.assert_allclose(compute.call_args.args[0], [[.8, 1.2, .8, 100.]])
     _, correspondence = tracking.greedy_tracking(

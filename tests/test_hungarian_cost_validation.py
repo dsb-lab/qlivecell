@@ -8,7 +8,7 @@ import pytest
 import tifffile
 
 from qlivecell import cellSegTrack
-from qlivecell.celltrack.core.tracking import tracking
+from qlivecell.celltrack.core.tracking import hungarian, tracking
 
 
 @pytest.mark.parametrize("kwargs,message", [
@@ -71,7 +71,7 @@ def test_late_vector_edits_are_revalidated_before_calibration_or_matching():
     args["cost_ratios"].clear()
     with pytest.raises(ValueError, match="same length"):
         tracking.tracking_distances((1., 1., 1.), args, 4)
-    with patch.object(tracking.Munkres, "compute", side_effect=AssertionError("solver entered")):
+    with patch.object(hungarian.Munkres, "compute", side_effect=AssertionError("solver entered")):
         with pytest.raises(ValueError, match="same length"):
             tracking.hungarian_tracking([[5], [8]], None, None, None, (1., 1.), 0., args)
 
