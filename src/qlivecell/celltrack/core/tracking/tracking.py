@@ -1,3 +1,4 @@
+from collections.abc import Iterable, Mapping, Set, Sized
 from math import hypot
 from numbers import Real
 
@@ -8,6 +9,56 @@ from scipy.spatial.distance import directed_hausdorff
 from ..dataclasses import MAX_CELL_LABEL, _check_cell_label
 from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import printfancy
+
+
+def _hungarian_cost_weights(track_args):
+    attributes = track_args["cost_attributes"]
+    ratios = track_args["cost_ratios"]
+    for field, values in (("cost_attributes", attributes), ("cost_ratios", ratios)):
+        if (not isinstance(values, Iterable) or not isinstance(values, Sized)
+                or isinstance(values, (str, bytes, bytearray, Mapping, Set))):
+            raise TypeError(f"{field} must be an ordered vector.")
+        if isinstance(values, np.ndarray) and values.ndim != 1:
+            raise ValueError(f"{field} must be one-dimensional.")
+    if len(attributes) != len(ratios):
+        raise ValueError("cost_attributes and cost_ratios must have the same length.")
+
+    weights = {}
+    for attribute, ratio in zip(attributes, ratios):
+        if not isinstance(attribute, str) or attribute not in ("distance", "volume", "shape"):
+            raise ValueError(f"Unknown Hungarian cost attribute {attribute!r}.")
+        if (not isinstance(ratio, Real) or isinstance(ratio, (bool, np.bool_, np.timedelta64))
+                or not -np.inf < ratio < np.inf):
+            raise ValueError(f"cost_ratios for {attribute!r} must contain finite real numbers.")
+        # Preserve the last supplied weight for repeated cost names.
+        weights[attribute] = ratio
+    return weights
+
+
+_TRACKING_CENTER_KEYS = ("center_method", "center_scope", "plane_selection")
+_LEGACY_TRACKING_CENTER = ("weighted", "representative_plane", "maximum_fluorescence")
+
+
+def _tracking_center_options(track_args):
+    if not any(key in track_args for key in _TRACKING_CENTER_KEYS):
+        return _LEGACY_TRACKING_CENTER
+
+    center_method = track_args.get("center_method", "weighted")
+    center_scope = track_args.get("center_scope", "representative_plane")
+    if not isinstance(center_method, str) or center_method not in ("weighted", "geometric"):
+        raise ValueError('center_method must be "weighted" or "geometric".')
+    if not isinstance(center_scope, str) or center_scope not in ("representative_plane", "volume"):
+        raise ValueError('center_scope must be "representative_plane" or "volume".')
+    if center_scope == "volume":
+        if "plane_selection" in track_args:
+            raise ValueError('plane_selection requires center_scope="representative_plane".')
+        return center_method, center_scope, None
+    plane_selection = track_args.get("plane_selection", "maximum_area")
+    if not isinstance(plane_selection, str) or plane_selection not in (
+        "maximum_fluorescence", "maximum_area", "geometric_center",
+    ):
+        raise ValueError('plane_selection must be "maximum_fluorescence", "maximum_area" or "geometric_center".')
+    return center_method, center_scope, plane_selection
 
 
 def tracking_distances(voxel_size, track_args, slices):
@@ -25,11 +76,8 @@ def tracking_distances(voxel_size, track_args, slices):
             raise ValueError("distance_th must be finite and positive.")
         distance_th = _physical_value(threshold, 1., "distance_th")
     else:
-        attributes = track_args["cost_attributes"]
-        if "distance" not in attributes:
-            return (1., 1.), None, 0., 1.
-        weights = dict(zip(attributes, track_args["cost_ratios"]))
-        if weights["distance"] == 0:
+        weights = _hungarian_cost_weights(track_args)
+        if weights.get("distance", 0.) == 0:
             return (1., 1.), None, 0., 1.
 
     lateral_scale = (1., 1.)
@@ -94,8 +142,8 @@ def greedy_tracking(
         FinalCenters.append([])
         matched = set()
         if len(FinalLabels[t - 1]) and len(labs):
-            # pre-allocate distance matrix of shape [labs at t-1, labs at t]
-            Dists = np.ones((len(FinalLabels[t - 1]), len(TLabels[t])))
+            # Axially excluded pairs cannot win against an eligible finite distance.
+            Dists = np.full((len(FinalLabels[t - 1]), len(labs)), np.inf)
 
             # for each label at t-1
             for i in range(len(FinalLabels[t - 1])):
@@ -103,11 +151,10 @@ def greedy_tracking(
                 for j in range(len(TLabels[t])):
                     z2, x2, y2 = TCenters[t][j]
                     if abs(z1 - z2) * z_scale > z_th:
-                        Dists[i, j] = 100.0
-                    else:
-                        dx = (x1 - x2) * x_size
-                        dy = (y1 - y2) * y_size
-                        Dists[i, j] = hypot(dx, dy)
+                        continue
+                    dx = (x1 - x2) * x_size
+                    dy = (y1 - y2) * y_size
+                    Dists[i, j] = hypot(dx, dy)
 
             # for each future cell, which is their closest past one
             a = np.argmin(Dists, axis=0)  # max prob for each future cell to be a past cell
@@ -161,11 +208,12 @@ def hungarian_tracking(
     labmax = int(lab_max)
     y_size, x_size = lateral_scale
 
-    cost_attributes = track_args["cost_attributes"]
-    cost_ratios = track_args["cost_ratios"]
-
-    cost_dict = dict(zip(cost_attributes, cost_ratios))
-    distance_weight = cost_dict["distance"] if "distance" in cost_attributes else 0.
+    cost_dict = _hungarian_cost_weights(track_args)
+    distance_weight = cost_dict.get("distance", 0.)
+    volume_weight = cost_dict.get("volume")
+    shape_weight = cost_dict.get("shape")
+    use_volume = volume_weight is not None and volume_weight != 0
+    use_shape = shape_weight is not None and shape_weight != 0
 
     FinalLabels = []
     label_correspondance = []
@@ -186,14 +234,12 @@ def hungarian_tracking(
         for lab in labs2:
             _check_cell_label(lab)
 
-        pos1 = TCenters[t - 1]
-        pos2 = TCenters[t]
-
-        masks1 = TMasks[t - 1]
-        masks2 = TMasks[t]
-
-        outs1 = TOutlines[t - 1]
-        outs2 = TOutlines[t]
+        if distance_weight != 0:
+            pos1, pos2 = TCenters[t - 1], TCenters[t]
+        if use_volume:
+            masks1, masks2 = TMasks[t - 1], TMasks[t]
+        if use_shape:
+            outs1, outs2 = TOutlines[t - 1], TOutlines[t]
 
         cost_matrix = []
         for i in range(len(labs1)):
@@ -209,16 +255,13 @@ def hungarian_tracking(
                         distance = hypot(dx, dy)
                     cost += distance * distance_weight
 
-                vol1 = len(masks1[i])
-                vol2 = len(masks2[j])
-                volume_diff = abs(vol1 - vol2)
-                shape_diff = directed_hausdorff(outs1[i], outs2[j])[
-                    0
-                ]  # Hausdorff distance
-                if "volume" in cost_attributes:
-                    cost += volume_diff * cost_dict["volume"]
-                if "shape" in cost_attributes:
-                    cost += shape_diff * cost_dict["shape"]
+                # Keep the original addition order and numeric types for explicit zero weights.
+                if volume_weight is not None:
+                    volume_diff = abs(len(masks1[i]) - len(masks2[j])) if use_volume else 0
+                    cost += volume_diff * volume_weight
+                if shape_weight is not None:
+                    shape_diff = directed_hausdorff(outs1[i], outs2[j])[0] if use_shape else 0.
+                    cost += shape_diff * shape_weight
                 row.append(cost)
 
             cost_matrix.append(row)
@@ -303,10 +346,15 @@ def fill_tracking_args(tracking_arguments):
             "z_th_units": "um",
         }
     for key in tracking_arguments:
-        if key not in new_tracking_arguments:
+        if key not in new_tracking_arguments and key not in _TRACKING_CENTER_KEYS:
             raise ValueError(f"Unknown {tracking_method} tracking argument {key!r}.")
 
     new_tracking_arguments.update(tracking_arguments)
+    _tracking_center_options(new_tracking_arguments)
+    if tracking_method == "hungarian":
+        weights = _hungarian_cost_weights(new_tracking_arguments)
+        if weights.get("distance", 0.) == 0 and any(key in tracking_arguments for key in _TRACKING_CENTER_KEYS):
+            raise ValueError("Tracking center options require an active Hungarian distance cost.")
 
     return new_tracking_arguments
 

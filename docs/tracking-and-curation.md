@@ -24,9 +24,10 @@ Physical axial comparison uses Z spacing. Single-plane images need no
 axial calibration. With the Hungarian distance term omitted or zero-weighted,
 the distance calculation and its calibration requirements are inactive.
 
-In both trackers an axial displacement above the threshold substitutes a
-finite distance of 100. It can still pass a larger Greedy lateral cutoff
-or be selected in Hungarian assignment. The Hungarian `"volume"` term
+Greedy excludes pairs whose axial displacement exceeds `z_th` before
+comparing lateral distances. When the distance term is active, Hungarian
+uses a finite distance cost of 100 for these pairs, so they can still be
+selected. The Hungarian `"volume"` term
 compares pixel counts on representative planes. The `"shape"` term uses
 directed Hausdorff distance between native outlines. Mixing distance,
 outline geometry and pixel counts combines different numerical scales.
@@ -36,6 +37,44 @@ the ranking by displacement alone is unchanged.
 Set acquisition timestamps in `calibration`, with `time_interval_s` or
 `elapsed_times_s`. Timing is used in saved calibration and display;
 association still uses adjacent observation positions. [Calibration reference](images-and-results.md#experiment-calibration)
+
+## Choose tracking centers
+
+Add `center_method="geometric"` and `center_scope="volume"` to
+`tracking_args` to measure the center of all native foreground voxels.
+`center_method="weighted"` weights the coordinate mean by native
+analysis-channel fluorescence. The alternative `center_scope="representative_plane"`
+measures only one occupied XY section. Set `plane_selection` independently
+in that scope:
+
+| Plane selection | Rule |
+| --- | --- |
+| `"maximum_fluorescence"` | Greatest summed native analysis-channel fluorescence. |
+| `"maximum_area"` | Largest number of foreground pixels. |
+| `"geometric_center"` | Occupied Z index nearest the volumetric geometric centroid. |
+
+For equal choices the lowest native Z index wins. Volumetric centers may
+have fractional Z. The existing `"um"` and native distance units determine
+whether calibration is needed when comparing centers. Specifying
+`plane_selection` together with `center_scope="volume"` raises an error.
+Hungarian center settings require an active distance cost. For active
+`"volume"` or `"shape"` costs, Hungarian still uses the original
+fluorescence-selected section for representative pixel counts and outlines.
+
+Omitting all three center keys keeps historical fluorescence-weighted
+tracking on the brightest occupied section, including historical image and
+intensity preparation. An explicit representative-plane configuration
+uses `"maximum_area"` when `plane_selection` is omitted, for example
+`tracking_args={"method": "greedy", "center_scope": "representative_plane", "center_method": "geometric"}`.
+Explicit weighted centers use finite, nonnegative native foreground
+intensities, with a geometric fallback for all-zero weights. Geometric
+tracking centers can be used without reading fluorescence for center
+preparation when selection also uses geometry.
+
+The segmentation setting `compute_center_method` still controls the
+centers used for saved cell structures and visualization. See the
+[tracking centers notebook](../examples/tracking/tracking_centers.ipynb)
+for synthetic and native microscopy views and a public `track()` example.
 
 ## Inspect and correct
 

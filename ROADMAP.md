@@ -2,7 +2,7 @@
 
 This roadmap records the status of `modernization` for 0.1.0 as of 31 December 2026. **Integrated** means present in the production working tree. An **isolated candidate** is an implementation submitted for review. **Investigation complete** means evidence is available for a decision. Author approval and integration are recorded separately.
 
-**Working tree and HEAD.** Committed HEAD `26dcc7a` contains ANALYSIS-10B and POST-02A/B. POST-02C is integrated in the production working tree. **Reported integration baseline.** The working tree passed 4,361 core, 130 standalone analysis and 212 postprocessing tests, for 4,703 total tests and 291 passing subtests, with zero failures or skips.
+**Working tree and HEAD.** Committed HEAD `33571f0` contains POST-02C. TRACK-04 and TRACK-05 are integrated in the working tree. **Reported integration baseline.** The working tree passed 4,837 tests and 291 subtests, with zero failures or skips.
 
 Each entry gives the delivered scope or existing evidence and the next step or acceptance criteria. Original milestone identifiers are retained. The public guides describe how to use the current code. [Documentation index](docs/README.md) · [Development conventions](AGENTS.md)
 
@@ -15,6 +15,8 @@ Each entry gives the delivered scope or existing evidence and the next step or a
 | M3.1, M3.2a–e, M3.4/M3.4a and SEG-05/SEG-06 | Audit segmentation and define model channels, segmentation-only preprocessing, native mask ownership and calibrated reconstruction. Integrate 34 preprocessing operations, fixed intensity and percentile controls, Custom2D/3D, Watershed2D/3D and Sobel2D. | Maintain reference image and native geometry parity. Training and backend compatibility remain separate. [Preprocessing catalogue](examples/preprocessing/README.md) |
 | Native segmentation expansion | Extend the catalogue to 17 methods, eight direct volumetric. Integrations cover InstanSeg, Omnipose, 2D and 3D micro-SAM (including volumetric APG), CellSeg3D with WNet3D output selection, PanSeg and CytoNucs, alongside the original Cellpose and StarDist families. Cellpose-DINO is documented under the existing Cellpose methods. | Keep model-specific input, native reconstruction and model-free reopen checks. Publish only verified backend installation profiles and document inference limitations. [Segmentation backends](docs/segmentation.md) |
 | TRACK-01, TRACK-02, TRACK-03 and API-01 | Fix empty observations for Greedy and Hungarian, run tracking from two observations, and expose `segment()` and `track()`. `run()` orchestrates both. | Preserve fresh IDs after empties, saved geometry, calibration and model-free reopen. Further tracking science belongs to M4. [Tracking and curation](docs/tracking-and-curation.md) |
+| TRACK-04A, TRACK-04B and TRACK-04C | Exclude axial-ineligible Greedy pairs, validate Hungarian cost vectors and avoid inactive Hungarian pairwise features. | Preserve eligible Greedy ties, valid Hungarian costs and assignments, and saved results. Finite signed weights and repeated names retain their legacy behavior. |
+| TRACK-05 · Tracking centers | Select geometric or fluorescence-weighted centers in an occupied XY section or full native volume. Explicit representative-plane configurations default to maximum area. | Historical settings and Hungarian size and shape definitions retain their original behavior. Verified native calibration, geometry and saved result parity. [Tracking centers](docs/tracking-and-curation.md#choose-tracking-centers) |
 | IMPORT-01–IMPORT-06 | Import native arrays, ordered iterables, NPY/TIFF and acquisition-indexed directories. Support plane, stack and track identity scopes, explicit axes, configurable background and compact mappings. Ship an import guide and executable examples. | Preserve masks and external identities as requested, reject overflow and incomplete sources, stage new results safely, and support model-free tracking and reopen. [Import guide](examples/import_segmentation/README.md) |
 | FIX-01 (ARCH-01 A1), FIX-02 scope (A4), A2 and A3 | Check saved raster shape before use and writes in the covered paths. The subsequent checkout validates batch sizes and overlaps, restores the stored center convention and uses axis-specific display transforms. The `CT_info` terminology migration also shipped with legacy metadata reading. | Preserve valid schedules, exact saved geometry and old results. Shape validation alone cannot establish registration. Broader navigation, write and dimension conventions remain open. |
 | COMB-01, COMB-02, COMB-03A and COMB-03B | Provide exact instance overlaps, complementary combination, reference-based consensus and symmetric consensus. | Keep native ownership and each method's threshold, matching, source provenance and conflict semantics. Review persistence of reports separately. [Combined segmentation](examples/segmentation/COMPLEMENTARY.md) |
@@ -56,13 +58,29 @@ These studies remain evidence for independent decisions. A production option tha
 | ZASSOC-00, ZASSOC-03A–03A.6, ZASSOC-03B.2A, ZASSOC-03B.5/5A and ZASSOC-04.0 | Benchmarked cross-Z association, correction passes, barrier policies and the standalone interface. Approved variants shipped under the production IDs above. | Keep alternative orthogonal reconstruction, missing-plane linkage and the partitioned restoration prototype as research. Any new method needs native-geometry, merger/fragmentation and annotated validation. |
 | TILE-00, TILE-04/05 prototypes, TILE-06, TILE-07 and TILE-08 | Compared tiling architectures, identity and ownership policies, frontier release and adaptive layouts. Fixed-grid execution and progressive release shipped. | Fixed owner cores remain the reference. Whole-cell or halo recovery and adaptive layouts need measurable benefits without added mergers, contamination or excess memory. |
 
+## Approved development order
+
+1. TRACK tracking modernization.
+2. DATA data management, results, persistence and recovery.
+3. NAPARI read-only image, segmentation and trajectory visualization.
+4. Shared editing architecture.
+5. Shared qlivecell undo and redo.
+6. NAPARI interactive editing and shared history integration.
+7. HIERARCHY independent populations and relationships.
+8. QUANTIFICATION.
+9. RELEASE preparation.
+
+Matplotlib and Napari will call the same scientific correction and history mechanisms. The shared undo and redo mechanism belongs to qlivecell and is independent of either frontend.
+
 ## Pending milestones for version 0.1.0
 
 This is the planning queue. Confirm which larger families are required for 0.1.0 and which can ship later before treating them as release blockers. Each change needs individual approval. Existing code and saved results are the compatibility baseline.
 
 | Milestone | Starting point and next work | Acceptance criteria |
 | --- | --- | --- |
-| TRACK / M4 | Start from TRACK-00. Separate strict eligibility and unmatched options from cost changes. Review representative-plane versus volumetric centers and area/volume terminology. Keep backend adapters, motion, gaps and lineage as independent proposals. | Preserve legacy modes. Use 2D and 3D annotated acquisitions with link, identity, fragmentation and division metrics. Require explicit review of gap and lineage policy. |
+| TRACK-06–08 / M4 | Review native gated assignment with explicit nonmatches, native association costs, then optional LapTrack. | Fixed detections, independent numerical references, label ownership, false-link and fragmentation measurements, and no new mandatory dependency. |
+| TRACK-09–12 | Review elapsed-time motion, opt-in gap closing, conservative division proposals and standalone lineage confirmation, in that order. | Separate motion, gap hypotheses, and curated events. Preserve native masks and use verified acquisition times. Defer experiment storage decisions to DATA. |
+| TRACK-13A–C and TRACK-14 | Evaluate Trackastra, Trackpy and btrack in order, then feasibility of Ultrack joint segmentation and tracking. | Demonstrate a useful regime, verified runtime compatibility and licensing before proposing an optional adapter. Keep joint mask hypotheses separate from fixed-detection comparisons. |
 | DATA-01–DATA-04 / M5, M7, M9, M10 | Clarify dimensions and legacy metadata read behavior. Propose selective reads, explicit read-only inspection, result versions, provenance and optional named prediction reuse (COMB-06D). Review overlap-only terminal batches separately. | Reopen old experiments, validate source association, calibration, raw-data immutability and pending edits. Verify publication and recovery, avoid default duplication and retain model-free replay across backend environments. |
 | UNDO-01–UNDO-03 | Design bounded undo/redo for native edits, then cross-batch actions and checkpoints. Reuse DATA result versioning. | Restore exact saved and in-memory state, including events, allocation and pending label changes. Verify cancellation, history eviction, redo branching and interrupted writes. |
 | NAPARI-01–NAPARI-03 and UNDO-04 / M6, M8, M11 | Start with an optional native read-only viewer. Review shared corrections, then tracking tools and existing history. | Keep qlivecell usable headlessly. Verify calibrated images, labels and tracks, exact edit parity with Matplotlib, and safe batch navigation. |

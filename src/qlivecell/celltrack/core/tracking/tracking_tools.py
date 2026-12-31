@@ -3,6 +3,7 @@ from numba import jit, njit, prange, typeof
 from numba.typed import List
 from numba.types import ListType
 
+from ....analysis._labels import _central_plane_index, label_sites
 from ..dataclasses import (LABEL_DTYPE, CTattributes, _check_cell_label_value,
                            construct_jitCell_from_Cell, jitCell)
 from ..segmentation.segmentation_tools import (extract_cell_centers,
@@ -486,6 +487,71 @@ def get_labels_centers(stacks, Labels, Outlines, Masks):
         TCenters.append(centers)
 
     return TLabels, TOutlines, TMasks, TCenters
+
+
+def _tracking_observation_features(labels, image, legacy_image, center_options, *, use_volume=False, use_shape=False):
+    """Measure tracking features from one validated native ZYX raster.
+
+    Internal centers use ZXY order. Section masks and outlines use XY order.
+    legacy_image is needed only for the historical Hungarian size or shape feature.
+    """
+    center_method, center_scope, plane_selection = center_options
+    representative = center_scope == "representative_plane"
+    rows = []
+    for label, sites in label_sites(labels):
+        z, y, x = np.unravel_index(sites, labels.shape)
+        if representative or use_volume or use_shape:
+            planes, starts = np.unique(z, return_index=True)
+            stops = np.r_[starts[1:], len(z)]
+            sections = [slice(start, stop) for start, stop in zip(starts, stops)]
+        if representative:
+            counts = stops - starts
+            if plane_selection == "maximum_area":
+                index = counts.argmax()
+            elif plane_selection == "geometric_center":
+                index = _central_plane_index(planes, counts, len(z))
+            else:
+                intensities = image[z, y, x]
+                with np.errstate(over="ignore", invalid="ignore"):
+                    totals = [np.sum(intensities[section], dtype=np.float64) for section in sections]
+                if not np.all(np.isfinite(totals)):
+                    raise ValueError(f"Fluorescence plane selection requires finite section totals for stored label {label}.")
+                index = np.argmax(totals)
+            selected = sections[index]
+        else:
+            selected = slice(None)
+
+        coordinates = (z[selected], x[selected], y[selected])
+        weights = None
+        if center_method == "weighted":
+            weights = image[z[selected], y[selected], x[selected]].astype(np.float64, copy=False)
+            if not np.all(np.isfinite(weights)) or np.any(weights < 0):
+                raise ValueError(f"Weighted tracking centers require finite nonnegative intensities for stored label {label}.")
+            largest = weights.max()
+            # Rescale positive weights to avoid overflow without changing their relative values.
+            weights = weights / largest if largest else None
+        center = [float(np.average(axis, weights=weights)) for axis in coordinates]
+        if coordinates[0][0] == coordinates[0][-1]:
+            center[0] = float(coordinates[0][0])
+
+        mask = outline = None
+        if use_volume or use_shape:
+            # Keep the original np.sum dtype and strict replacement rule, including ties.
+            first = sections[0]
+            best_total = np.sum(legacy_image[z[first], y[first], x[first]])
+            for section in sections[1:]:
+                total = np.sum(legacy_image[z[section], y[section], x[section]])
+                if total > best_total:
+                    first, best_total = section, total
+            mask = np.column_stack((x[first], y[first]))
+            if use_shape:
+                outline = mask[np.asarray(quickhull_2d(mask))]
+        rows.append((int(z[0]), label - 1, outline, mask if use_volume else None, center))
+
+    # The matcher sees the historical first occupied plane and ascending label order.
+    rows.sort(key=lambda row: (row[0], row[1]))
+    return ([row[1] for row in rows], [row[2] for row in rows],
+            [row[3] for row in rows], [row[4] for row in rows])
 
 
 from numba.np.extensions import cross2d

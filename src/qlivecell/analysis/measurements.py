@@ -6,7 +6,8 @@ from scipy import ndimage as ndi
 from scipy.spatial import ConvexHull, QhullError
 from scipy.spatial.distance import cdist
 
-from ._labels import bounding_box, distances, label_sites, labels_array, validate_connectivity
+from ._labels import (_central_plane_index, bounding_box, distances, label_sites,
+                      labels_array, validate_connectivity)
 
 
 def _maximum_diameter(coords, spacing):
@@ -145,10 +146,7 @@ def measure_instances(labels, *, properties=None, spacing=None, connectivity=1,
                     index = np.searchsorted(planes, central_plane)
                     seen_planes.add(label)
                 else:
-                    # Choose an occupied section, with the smaller Z winning a tie.
-                    # Work in bbox-local coordinates to keep the arithmetic compact.
-                    z_sum = sum(int(z) * int(n) for z, n in zip(planes, plane_counts))
-                    index = min(range(len(planes)), key=lambda i: abs(int(planes[i]) * count - z_sum))
+                    index = _central_plane_index(planes, plane_counts, count)
                 pixel_area = spacing[1] * spacing[2]
                 result.update(central_plane=int(planes[index]), central_plane_area=int(plane_counts[index]) * pixel_area,
                               maximum_cross_sectional_area=int(plane_counts.max()) * pixel_area,

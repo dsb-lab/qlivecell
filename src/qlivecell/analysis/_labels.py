@@ -88,6 +88,12 @@ def label_sites(labels):
         yield int(label), sites[starts[i]:stop]
 
 
+def _central_plane_index(planes, plane_counts, count):
+    """Find the occupied plane nearest the geometric Z centroid, lowest Z on ties."""
+    z_sum = sum(int(z) * int(n) for z, n in zip(planes, plane_counts))
+    return min(range(len(planes)), key=lambda i: abs(int(planes[i]) * count - z_sum))
+
+
 def bounding_box(coords):
     return tuple(slice(int(axis.min()), int(axis.max()) + 1) for axis in coords)
 

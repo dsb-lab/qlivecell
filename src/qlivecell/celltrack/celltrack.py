@@ -120,14 +120,15 @@ from .core.tools.tools import (check_and_fill_error_correction_args, check_chann
                                compute_distance_xyz_jit, compute_dists_jit,
                                compute_distance_xy_jit)
 
-from .core.tracking.tracking import (check_tracking_args, fill_tracking_args,
-                                     greedy_tracking, hungarian_tracking,
-                                     tracking_distances)
+from .core.tracking.tracking import (_TRACKING_CENTER_KEYS, _hungarian_cost_weights,
+                                     _tracking_center_options, check_tracking_args,
+                                     fill_tracking_args, greedy_tracking,
+                                     hungarian_tracking, tracking_distances)
 from .core.tracking.tracking_tools import (
     _extract_unique_labels_and_max_label_batch,
     _extract_unique_labels_per_time, _init_cell, _init_CT_cell_attributes,
     _order_labels_t, _reinit_update_CT_cell_attributes,
-    _update_CT_cell_attributes, get_labels_centers,
+    _tracking_observation_features, _update_CT_cell_attributes, get_labels_centers,
     prepare_labels_stack_for_tracking, replace_labels_t,
     replace_labels_t)
 
@@ -1651,6 +1652,51 @@ class cellSegTrack(object):
     def _resolve_tracking_distances(self):
         return tracking_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
 
+    def _get_tracking_features(self, labels, times):
+        axes = self._batch_args["axes"]
+        dtype = self._batch_args["dtype"]
+        intensity_range = self._batch_args["intensity_range"]
+        if not any(key in self._track_args for key in _TRACKING_CENTER_KEYS):
+            images = read_split_times(
+                self.path_to_data, times, axes=axes, dtype=dtype,
+                intensity_range=intensity_range, image_files=self.image_files,
+            )
+            Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)
+            return get_labels_centers(images[:, :, self.analysis_channel, :, :], Labels, Outlines, Masks)
+
+        center_options = _tracking_center_options(self._track_args)
+        use_volume = use_shape = False
+        if self._track_args["method"] == "hungarian":
+            weights = _hungarian_cost_weights(self._track_args)
+            use_volume = weights.get("volume", 0.) != 0
+            use_shape = weights.get("shape", 0.) != 0
+        center_method, _, plane_selection = center_options
+        images = None
+        if center_method == "weighted" or plane_selection == "maximum_fluorescence":
+            images = read_split_times(
+                self.path_to_data, times, channels=[self.analysis_channel],
+                axes=axes, image_files=self.image_files,
+            )[:, :, 0]
+        legacy_images = images
+        if (use_volume or use_shape) and (legacy_images is None or dtype is not None):
+            legacy_images = read_split_times(
+                self.path_to_data, times, channels=[self.analysis_channel], axes=axes,
+                dtype=dtype, intensity_range=intensity_range, image_files=self.image_files,
+            )[:, :, 0]
+
+        TLabels, TOutlines, TMasks, TCenters = [], [], [], []
+        for t, raster in enumerate(labels):
+            image = None if images is None else images[t]
+            legacy_image = None if legacy_images is None else legacy_images[t]
+            ids, outlines, masks, centers = _tracking_observation_features(
+                raster, image, legacy_image, center_options, use_volume=use_volume, use_shape=use_shape,
+            )
+            TLabels.append(ids)
+            TOutlines.append(outlines)
+            TMasks.append(masks)
+            TCenters.append(centers)
+        return TLabels, TOutlines, TMasks, TCenters
+
     def _track_sequence(self, lateral_scale, dist_th, z_th, z_scale):
         printfancy("computing tracking...")
         expected_shape = (self.slices, *self.stack_dims)
@@ -1692,19 +1738,7 @@ class cellSegTrack(object):
                     expected_shape=expected_shape,
                 )[0]
 
-            IMGS = read_split_times(
-                self.path_to_data,
-                times,
-                axes=self._batch_args["axes"],
-                dtype=self._batch_args["dtype"],
-                intensity_range=self._batch_args["intensity_range"],
-                image_files=self.image_files,
-            )
-
-            Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)
-            TLabels, TOutlines, TMasks, TCenters = get_labels_centers(
-                IMGS[:, :, self.analysis_channel, :, :], Labels, Outlines, Masks
-            )
+            TLabels, TOutlines, TMasks, TCenters = self._get_tracking_features(labels, times)
 
             if self._track_args["method"] == "greedy":
                 FinalLabels, _label_correspondance = greedy_tracking(

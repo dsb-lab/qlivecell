@@ -133,10 +133,11 @@ def test_greedy_selects_mutual_nearest_in_the_selected_units(spacing, selected):
     assert centers == [[[0, 0, 0]], [[0, 4, 0], [0, 0, 3]]]
 
 
-def test_finite_axial_penalty_can_still_be_selected():
-    final, _ = greedy_tracking([[10], [50]], [[[0, 0, 0]], [[2, 0, 0]]],
-                               (1., 1.), 101., 2., z_scale=1.5)
-    assert final == [[10], [10]]
+def test_axial_exclusion_cannot_be_selected_above_old_penalty():
+    final, changes = greedy_tracking([[10], [50]], [[[0, 0, 0]], [[2, 0, 0]]],
+                                     (1., 1.), 101., 2., z_scale=1.5)
+    assert final == [[10], [11]]
+    assert changes == [[[10, 10]], [[50, 11]]]
 
 
 def test_greedy_resolves_once_and_preserves_saved_geometry(tmp_path):
