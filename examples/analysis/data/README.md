@@ -1,0 +1,11 @@
+# Public microscopy excerpts
+
+Each compressed array file contains `image`, aligned integer `labels`, physical `spacing` in µm and the acquired ZYX `origin` of the excerpt. Indices start at zero and the upper bounds of ranges are exclusive.
+
+| File | Source and selection |
+| --- | --- |
+| `nis3d_zebrafish_cells.npz` | Zheng et al., **NIS3D**, `Zebrafish_2`, embryo 3 at its first time point, derived from Attardi et al. (IDR0051). Acquired Z `92:110`, Y `135:173`, X `107:215`. Native 1 µm isotropic sampling. Fluorescence and reference label values are unchanged. The notebook examines complete label IDs 1803 and 2814. [NIS3D](https://doi.org/10.5281/zenodo.11456029) · [Raw acquisition](https://doi.org/10.17867/10000117) |
+| `nis3d_mouse_nuclei.npz` | Zheng et al., **NIS3D**, `MusMusculus_1`, embryo 4 at time 200, derived from McDole et al. (IDR0044). Acquired Z `34`, Y `992:1312`, X `736:1056`. Native 1 µm lateral sampling. The labels are frozen StarDist predictions on the same crop. The debris, rings and exploratory cleanup figures use this same field. [NIS3D](https://doi.org/10.5281/zenodo.11456029) · [Raw acquisition](https://doi.org/10.17867/10000116) |
+| `cardamine_ovule_cell.npz` | Mosca et al., **Cardamine wild type ovule atlas**, BioStudies S-BIAD957, acquisition 1690. Paired source files `1690_cellboundary.tif` and `1690_segmentation.tif`, acquired Z `44`, Y `424:490`, X `393:484`. Native lateral sampling is 0.12559212 µm. Fluorescence and all curated label values are unchanged and displayed without spatial resampling. The notebook uses the complete XY section of ID 855. [BioStudies deposit](https://www.ebi.ac.uk/biostudies/studies/S-BIAD957) · [Cardamine study](https://doi.org/10.1242/dev.202590) |
+
+The NIS3D deposit and the two underlying IDR acquisitions permit redistribution with attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Cardamine deposit uses [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The included adaptations are spatial excerpting, packaging selected arrays, and supplying a derived StarDist prediction for the mouse example. Figures display the excerpts with contrast scaling and optional annotations or mask edits. [NIS3D paper](https://papers.nips.cc/paper_files/paper/2023/hash/0f2cd3d09a132757555b602e2dd43784-Abstract-Datasets_and_Benchmarks.html)

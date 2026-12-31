@@ -1,0 +1,7 @@
+# Allow only the public teaching excerpts and their provenance.
+!/data/
+/data/*
+!/data/README.md
+!/data/cardamine_ovule_cell.npz
+!/data/nis3d_mouse_nuclei.npz
+!/data/nis3d_zebrafish_cells.npz
