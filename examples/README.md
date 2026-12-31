@@ -18,6 +18,7 @@ particular checkpoints and optional environments.
 | Run multiple named models and combine sequentially | [Named sources](segmentation/SEGMENTATION_SOURCES.md) · [Sequential operations](segmentation/sequential_segmentation.py) |
 | Compare aligned label rasters | [Exact overlap example](segmentation/instance_overlaps.py) · [Overlap reference](segmentation/README.md#exact-instance-overlaps) |
 | Combine or refine existing masks | [Complementary](segmentation/COMPLEMENTARY.md) · [Reference consensus](segmentation/REFERENCE_CONSENSUS.md) · [Symmetric consensus](segmentation/SYMMETRIC_CONSENSUS.md) · [Reference refinement](segmentation/REFERENCE_REFINEMENT.md) |
+| Filter and edit masks during single-source segmentation | [Postprocessing notebook](analysis/workflow_postprocessing.ipynb) · [Workflow settings](../docs/segmentation.md#single-source-postprocessing) |
 | Measure, filter or edit a native label raster | [Standalone analysis notebooks](analysis/README.md#run-the-examples) · [API reference](analysis/API_REFERENCE.md) |
 | Analyze local thickness or protrusions | [Thickness calculation](segmentation/README.md#exact-local-thickness) · [Protrusion detection](segmentation/README.md#protrusion-candidates-from-exact-thickness) · [Protrusion recovery](segmentation/README.md#reconnect-protrusion-candidates) |
 

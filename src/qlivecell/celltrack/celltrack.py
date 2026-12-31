@@ -2,11 +2,13 @@ import os
 import time
 import warnings
 from collections import deque
+from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime
 from inspect import signature
 from numbers import Integral, Real
-from tempfile import TemporaryDirectory
+from shutil import copy2, rmtree
+from tempfile import TemporaryDirectory, mkdtemp
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -44,6 +46,9 @@ from .core.plot.plotting import (check_and_fill_plot_args,
                                  check_stacks_for_plotting, norm_stack_per_z, pixel_index)
 from .core.segmentation.combination import combine_segmentations
 from .core.segmentation.external_tiling import _active_tiling_args, _check_tiling_args
+from .core.segmentation.postprocessing import (
+    _STACK_MEASUREMENTS, check_postprocessing_args, postprocess_labels,
+)
 from .core.segmentation.preprocessing import check_preprocessing_args
 from .core.segmentation.refinement import (_volume_contraction_parameters,
                                           refine_segmentation_to_reference)
@@ -85,6 +90,7 @@ from .core.tools.batch_tools import (_future_label_changes, _init_hints,
 from .core.tools.cell_tools import (_native_source_raster, _predefine_jitcell_inputs,
                                     compute_movement_cell, create_cell,
                                     extract_jitcells_from_label_stack,
+                                    extract_plane_masks,
                                     find_t_discontinuities_jit,
                                     find_z_discontinuities_jit,
                                     outline_from_mask_nb, update_cell,
@@ -216,6 +222,7 @@ class cellSegTrack(object):
         preprocessing_args=None,
         combined_segmentation_args=None,
         tiling_args=None,
+        postprocessing_args=None,
     ):
         if isinstance(combined_segmentation_args, dict):
             combined_segmentation_args = [combined_segmentation_args]
@@ -239,6 +246,12 @@ class cellSegTrack(object):
                 source_names.add(name)
 
             if combined_segmentation_args:
+                postprocessing_settings = [postprocessing_args]
+                postprocessing_settings.extend(source.get("postprocessing_args") for source in segmentation_args)
+                if any(value is not None and not (isinstance(value, list) and not value)
+                       for value in postprocessing_settings):
+                    raise ValueError("postprocessing_args currently requires a single segmentation source "
+                                     "without combination operations.")
                 plan, uses = _resolve_combination_operations(source_names, combined_segmentation_args)
                 centers = [source.get("compute_center_method", "weighted_centroid") for source in segmentation_args]
                 if any(not isinstance(value, str) or value not in ("centroid", "weighted_centroid")
@@ -261,6 +274,10 @@ class cellSegTrack(object):
             raise ValueError("combined_segmentation_args requires a list of named segmentation sources.")
 
         segmentation_args = segmentation_args or {}
+        source_postprocessing = None
+        if isinstance(segmentation_args, dict) and "postprocessing_args" in segmentation_args:
+            segmentation_args = segmentation_args.copy()
+            source_postprocessing = segmentation_args.pop("postprocessing_args")
         concatenation3D_args = concatenation3D_args or {}
         tracking_args = tracking_args or {}
         error_correction_args = error_correction_args or {}
@@ -302,6 +319,9 @@ class cellSegTrack(object):
             analysis_channel,
             preprocessing_args,
             tiling_args=tiling_args,
+        )
+        self._postprocessing_steps = self._check_single_source_postprocessing(
+            source_postprocessing, postprocessing_args,
         )
         if combined_sources is not None:
             self._combined_operations = []
@@ -936,6 +956,7 @@ class cellSegTrack(object):
             pipeline = args.pop("preprocessing_args", None)
             concatenation = args.pop("concatenation3D_args", None)
             tiling = args.pop("tiling_args", None)
+            args.pop("postprocessing_args", None)
             check_segmentation_args(args)
             seg_args, method_args = fill_segmentation_args(args)
             method = seg_args["method"]
@@ -1195,6 +1216,110 @@ class cellSegTrack(object):
 
         return outlines, masks, labels
 
+    def _check_single_source_postprocessing(self, source_args, final_args):
+        native_shape = (self.slices, *self.stack_dims)
+        spacing = self.calibration["voxel_size_um"]
+        steps = []
+        for settings in (source_args, final_args):
+            if self.slices != 1 or not isinstance(settings, list):
+                operations = check_postprocessing_args(
+                    settings, spatial_shape=native_shape, voxel_size_um=spacing,
+                )
+                if operations:
+                    steps.append((False, operations))
+                continue
+
+            for config in settings:
+                use_plane = True
+                if isinstance(config, dict):
+                    criteria = config.get("criteria")
+                    border_axes = config.get("border_axes")
+                    explicit_stack_measurement = isinstance(criteria, Mapping) and bool(
+                        criteria.keys() & _STACK_MEASUREMENTS
+                    )
+                    selects_z_border = isinstance(border_axes, str) and "z" in border_axes
+                    volume_scope = config.get("scope")
+                    use_plane = not (explicit_stack_measurement or selects_z_border
+                                     or (isinstance(volume_scope, str) and volume_scope == "volume"))
+                shape = self.stack_dims if use_plane else native_shape
+                operations = check_postprocessing_args(
+                    [config], spatial_shape=shape, voxel_size_um=spacing,
+                )
+                steps.append((use_plane, operations))
+        return steps
+
+    def _postprocess_observation(self, masks, labels):
+        raster = _native_source_raster((self.slices, *self.stack_dims), masks, labels)
+        for use_plane, operations in self._postprocessing_steps:
+            if use_plane:
+                raster = postprocess_labels(raster[0], operations)[None]
+            else:
+                raster = postprocess_labels(raster, operations)
+
+        outlines, masks, labels = [], [], []
+        for plane in raster:
+            plane_masks, stored_labels = extract_plane_masks(plane, persistent=True)
+            masks.append(plane_masks)
+            outlines.append([outline_from_mask_nb(mask) for mask in plane_masks])
+            labels.append([label - 1 for label in stored_labels])
+        return outlines, masks, labels
+
+    def _publish_postprocessed_segmentation(self, staging):
+        # Keep links to existing results until all final rasters and metadata are installed.
+        active_metadata = _resolve_metadata_path(self.path_to_save)
+        names = [f"{index}.npy" for index in self.source_indices]
+        names.append(METADATA_FILENAME)
+        backup = mkdtemp(dir=os.path.abspath(self.path_to_save), prefix=".postprocessing-recovery-")
+        keep_backup = False
+        try:
+            previous = set()
+            for name in names:
+                destination = os.path.join(self.path_to_save, name)
+                if os.path.lexists(destination):
+                    original = os.path.join(backup, name)
+                    try:
+                        os.link(destination, original, follow_symlinks=False)
+                    except OSError:
+                        copy2(destination, original, follow_symlinks=False)
+                    previous.add(name)
+            if active_metadata is not None:
+                copy2(active_metadata, os.path.join(staging, os.path.basename(active_metadata)))
+            save_metadata(self.metadata, staging)
+
+            published = []
+            try:
+                for name in names:
+                    destination = os.path.join(self.path_to_save, name)
+                    os.replace(os.path.join(staging, name), destination)
+                    published.append(name)
+                if active_metadata is not None and os.path.basename(active_metadata) != METADATA_FILENAME:
+                    os.unlink(active_metadata)
+            except BaseException:
+                failures = []
+                for name in reversed(published):
+                    destination = os.path.join(self.path_to_save, name)
+                    try:
+                        if name in previous:
+                            # Restore from a copy so the originals remain available if another restore fails.
+                            restored = os.path.join(staging, f"restore-{name}")
+                            copy2(os.path.join(backup, name), restored, follow_symlinks=False)
+                            os.replace(restored, destination)
+                        else:
+                            os.unlink(destination)
+                    except BaseException as error:
+                        failures.append(f"{name}: {error}")
+                if failures:
+                    keep_backup = True
+                    details = "; ".join(failures)
+                    raise RuntimeError(
+                        f"Segmentation publication and rollback failed. Recovery directory: {backup}. "
+                        f"Results may be inconsistent. Restoration failures: {details}"
+                    )
+                raise
+        finally:
+            if not keep_backup:
+                rmtree(backup)
+
     def segment(self):
         if hasattr(self, "_combined_sources"):
             self._segment_combined()
@@ -1224,6 +1349,17 @@ class cellSegTrack(object):
         print("###############          BEGIN SEGMENTATIONS          ################")
         printfancy("")
         printfancy("")
+        if self._postprocessing_steps:
+            with TemporaryDirectory(dir=self.path_to_save, prefix=".postprocessing-") as staging:
+                self._segment_single_observations(staging, operations, concat_distance)
+                self._publish_postprocessed_segmentation(staging)
+        else:
+            self._segment_single_observations(self.path_to_save, operations, concat_distance)
+            save_metadata(self.metadata, self.path_to_save)
+        print("###############      ALL SEGMENTATIONS COMPLEATED     ################")
+        printfancy("")
+
+    def _segment_single_observations(self, path, operations, concat_distance):
         for t in range(self.total_times):
             printfancy(
                 "######   CURRENT TIME = %d/%d   ######" % (t + 1, self.total_times)
@@ -1250,6 +1386,8 @@ class cellSegTrack(object):
                 self.hyperstack[0], t, self._seg_args, self._seg_method_args, operations,
                 self.segment3D, self._conc3D_args, concat_distance, self._tiling_args,
             )
+            if self._postprocessing_steps:
+                outlines, masks, labels = self._postprocess_observation(masks, labels)
 
             Outlines.append(outlines)
             Masks.append(masks)
@@ -1284,7 +1422,7 @@ class cellSegTrack(object):
                 self.jitcells,
                 self.metadata,
                 [source_index],
-                path=self.path_to_save,
+                path=path,
                 filename=source_index,
                 split_times=False,
                 write_metadata=False,
@@ -1296,10 +1434,6 @@ class cellSegTrack(object):
 
         if not self.segment3D:
             printclear(n=1)
-        
-        save_metadata(self.metadata, self.path_to_save)
-        print("###############      ALL SEGMENTATIONS COMPLEATED     ################")
-        printfancy("")
 
     def import_segmentation(self, segmentations, label_scope="stack", axes=None,
                             background_label=0, *, name_format=None):

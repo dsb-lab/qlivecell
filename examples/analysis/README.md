@@ -25,3 +25,11 @@ Figures are displayed inline. Set `QLIVECELL_ANALYSIS_FIGURES` to save a second 
 5. [Fragment removal and hole filling](05_fragments_and_holes.ipynb)
 6. [Rings, shells and cytoplasmic proxy regions](06_rings_and_shells.ipynb)
 7. [Exploratory segmentation cleanup](07_exploratory_cleanup.ipynb)
+
+## Postprocessing within segmentation
+
+[Single-source workflow postprocessing](workflow_postprocessing.ipynb) shows 2D and 3D filtering and morphology on the final native grid using `cellSegTrack.segment()`. See the [workflow settings](../../docs/segmentation.md#single-source-postprocessing).
+
+## Explore thresholds on saved results
+
+[Threshold exploration](threshold_exploration.ipynb) reads saved 2D and 3D results. Configure the original microscopy and result paths, measure and pool selected observations, then preview manual bounds on aligned fluorescence. The notebook can import the filtered masks into a separate experiment for model-free opening, tracking and curation. The included demos use synthetic input or the [existing microscopy excerpts](data/README.md).

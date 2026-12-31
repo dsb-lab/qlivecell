@@ -637,6 +637,64 @@ still take place inside a tile prediction. Tile-local normalization and
 missing or merged tile predictions can change the scientific result.
 [External and native tiling examples](../examples/tiling/README.md)
 
+## Single-source postprocessing
+
+Use `postprocessing_args` to apply ordered operations to the final result of a
+single segmentation source. Put source-only operations inside
+`segmentation_args["postprocessing_args"]`. Source operations run first.
+Both accept a list of operation dictionaries. `None` and `[]` disable a list.
+
+```python
+experiment = cellSegTrack(
+    image_path,
+    results_path,
+    segmentation_args={
+        "method": "custom2D",
+        "model": predict_plane,
+        "postprocessing_args": [
+            {"method": "filter_instances", "criteria": {"area": (30, None)}, "units": "um"},
+        ],
+    },
+    postprocessing_args=[
+        {"method": "closing", "radius": 0.5, "radius_units": "um"},
+    ],
+    calibration={"voxel_size_um": (None, 0.5, 0.5)},
+)
+experiment.segment()
+```
+
+The example keeps complete objects with an area of at least 30 µm² and applies
+closing with a radius of 0.5 µm to the remaining masks. A filter bound of
+`None` leaves that side unrestricted. Measurements and morphology use the
+native grid after tile stitching, spatial reconstruction and any cross-Z
+association. The saved labels, sparse masks, outlines and centers describe the
+final geometry. A filter such as `central_plane_area` measures one representative
+section of a 3D instance and keeps or removes the whole identity.
+
+A single acquired plane uses YX by default, including TIFF inputs stored with a
+singleton Z axis. Use `scope="volume"` for explicit ZYX morphology. Stack-only
+measurements such as `volume` and `z_extent`, and border measurements explicitly
+including Z, also use ZYX. For a multi-plane acquisition, select `scope="plane"`
+or `"volume"` for each morphology operation. The choice controls whether the
+operation acts independently on each XY section or jointly in ZYX.
+
+Physical thresholds require calibration for the axes used by that measurement or
+operation. Supply missing native steps with `calibration["voxel_size_um"]` in
+ZYX order. Use `units="px"` for thresholds in native sample units, or
+`radius_units="px"` for a morphology radius in native sample units. Passing
+postprocessing settings to a combined-source workflow raises an error when the
+settings are active.
+
+Postprocessing runs during `segment()` and through `run()`. `load()` and
+`track()` use the saved final masks. Keep the operation lists in your analysis
+script to reproduce the run. [Executable 2D and 3D example](../examples/analysis/workflow_postprocessing.ipynb) · [Standalone measurements and morphology](../examples/analysis/API_REFERENCE.md)
+
+After a failed segmentation, the in-memory object may be inconsistent with
+the saved results. If publication rollback also fails, qlivecell reports the
+recovery directory containing the previous files and identifies the restoration
+failures. Restore the affected results first, then construct a new
+`cellSegTrack` object and reopen the saved results before continuing.
+
 ## External masks and named sources
 
 To ingest finished native rasters, use
