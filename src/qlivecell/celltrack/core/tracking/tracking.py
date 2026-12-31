@@ -306,7 +306,7 @@ def hungarian_tracking(
 """
 checks necessary arguments.
 """
-def check_tracking_args(tracking_arguments, available_tracking=["greedy", "hungarian", "assignment"]):
+def check_tracking_args(tracking_arguments, available_tracking=("greedy", "hungarian", "lap")):
     if "method" not in tracking_arguments.keys():
         printfancy("No tracking method provided. Using greedy algorithm (if needed)")
         printfancy()
@@ -315,8 +315,11 @@ def check_tracking_args(tracking_arguments, available_tracking=["greedy", "hunga
     if "time_step" in tracking_arguments:
         raise ValueError("Set acquisition timing in calibration using time_interval_s or elapsed_times_s.")
 
-    if tracking_arguments["method"] not in available_tracking:
-        raise Exception("invalid segmentation method")
+    method = tracking_arguments["method"]
+    if method == "assignment":
+        method = "lap"
+    if method not in available_tracking:
+        raise ValueError(f"Unknown tracking method {method!r}. Choose from {tuple(available_tracking)}.")
     return
 
 
@@ -327,7 +330,7 @@ fills rest of arguments
 
 def fill_tracking_args(tracking_arguments):
     tracking_method = tracking_arguments["method"]
-    if tracking_method == "assignment":
+    if tracking_method in ("lap", "assignment"):
         result = assignment_arguments(tracking_arguments)
         if not any(key in result for key in _TRACKING_CENTER_KEYS):
             result.update(center_scope="volume", center_method="geometric")

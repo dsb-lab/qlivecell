@@ -373,7 +373,7 @@ class cellSegTrack(object):
         )
         tiling_args = _check_tiling_args(tiling_args, self._seg_args["method"])
         # check and fill tracking arguments
-        check_tracking_args(tracking_args, available_tracking=["greedy", "hungarian", "assignment"])
+        check_tracking_args(tracking_args)
         self._track_args = fill_tracking_args(tracking_args)
 
         # check and fill error correction arguments
@@ -1651,7 +1651,7 @@ class cellSegTrack(object):
         self._track_sequence(*self._resolve_tracking_distances())
 
     def _resolve_tracking_distances(self):
-        if self._track_args["method"] == "assignment":
+        if self._track_args["method"] == "lap":
             return assignment_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
         return tracking_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
 
@@ -1709,9 +1709,10 @@ class cellSegTrack(object):
     def _track_sequence(self, lateral_scale, dist_th, z_th, z_scale):
         printfancy("computing tracking...")
         expected_shape = (self.slices, *self.stack_dims)
-        if self._track_args["method"] == "assignment":
+        if self._track_args["method"] == "lap":
             distances = (lateral_scale, dist_th, z_th, z_scale)
-            changes = assignment_correspondence(self._assignment_observations(expected_shape), self._track_args, distances)
+            changes = assignment_correspondence(self._assignment_observations(expected_shape), self._track_args,
+                                                distances, slices=self.slices)
             substitute_labels(0, len(changes), self.path_to_save, [_as_label_changes(change) for change in changes],
                               self.source_indices, expected_shape=expected_shape)
             return

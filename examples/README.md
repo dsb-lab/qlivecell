@@ -13,7 +13,10 @@ particular checkpoints and optional environments.
 | Track 3D identities from independently segmented planes | [Generate synthetic stacks](artifitial_data/generate_3D_agent_based_data.py) · [Run and curate](artifitial_data/segmentation_tracking_3D.py) |
 | Import arrays or native labels from NPY, TIFF and directories | [Five import notebooks](import_segmentation/README.md) |
 | Transform intensity, channels or sampling | [Preprocessing notebook index](preprocessing/README.md#notebook-index) |
-| Run native assignment with explicit nonmatches | [Native assignment](tracking/native_assignment.ipynb) |
+| Run native LAP tracking with explicit nonmatches | [Native LAP](tracking/native_assignment.ipynb) |
+| Compare native LAP cost terms | [Notebook](tracking/assignment_costs.ipynb) |
+| Compare calibrated LAP distance metrics | [Notebook](tracking/assignment_distance_metrics.ipynb) |
+| Compare dense and connected-component LAP solvers | [Notebook](tracking/assignment_components.ipynb) |
 | Choose centers for temporal tracking | [Tracking centers notebook](tracking/tracking_centers.ipynb) |
 | Choose an association or correction method across Z | [Cross-Z notebooks](concatenation3D/README.md) |
 | Segment a field or volume with tiles | [Native and external tiling](tiling/README.md) |

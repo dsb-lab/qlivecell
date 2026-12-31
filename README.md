@@ -1,6 +1,6 @@
 # qlivecell
 
-qlivecell is open-source Python software for segmenting, tracking and curating individual cells and other biological structures in multichannel microscopy. It works with 2D images, 3D stacks and time-lapse acquisitions. Start with your images or import labels computed with another tool.
+qlivecell is open-source Python software for segmenting, tracking and curating individual cells and other biological structures in multichannel microscopy. It works with 2D images, 3D stacks and time-lapse acquisitions. Start with your images or import labels computed with another tool. The [tracking guide](docs/tracking-and-curation.md) covers Greedy, historical Hungarian and native Linear Assignment Problem (LAP) tracking.
 
 ![Original and reconstructed identities in a five-cell synthetic tissue](docs/figures/native-volume-reconstruction.png)
 

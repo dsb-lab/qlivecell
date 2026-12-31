@@ -10,6 +10,10 @@ The trackers do not bridge empty observations or infer divisions or biological
 death from missing detections. Manual links and events are recorded during
 curation.
 
+For calibrated hard gates and explicit unmatched costs, choose
+[native LAP](#native-linear-assignment-lap). The table gives the historical
+Greedy and Hungarian settings.
+
 | Setting | Greedy | Hungarian |
 | --- | --- | --- |
 | `method` | `"greedy"` (default when omitted) | `"hungarian"` |
@@ -109,17 +113,111 @@ in the current interface. The old plotting arguments `plot_stack_dims`,
 `plot_layout` and `plot_overlap` are rejected on current API calls. Their
 appearance in older metadata is separate from the current plotting API.
 
-## Native assignment candidate
+## Native linear assignment (LAP)
 
-Choose `method="assignment"` and supply `max_lateral_displacement`,
+Choose `method="lap"` and supply `max_lateral_displacement`,
 `max_axial_displacement` and `unmatched_cost`. The default center for this
 method is volumetric geometric. Explicit TRACK-05 settings can select a
 different center. The displacement limits are inclusive. Lateral units
 are `distance_units="um"` or `"px"`, and axial units are `z_th_units="um"`
 or `"planes"`. An optional `max_displacement` adds a Euclidean limit and
-requires compatible axial and lateral units in stacks. A valid link costs
-lateral distance divided by `max_lateral_displacement`. Leaving either
-endpoint unmatched costs `unmatched_cost`. A link must strictly improve on
+requires compatible axial and lateral units in stacks. This opt-in method
+combines explicit hard gates with the ability to leave either endpoint
+unmatched. The historical Hungarian path retains its existing cost terms,
+axial distance penalty and assignment behavior.
+
+Leaving either endpoint unmatched costs `unmatched_cost`. A link must strictly improve on
 leaving both endpoints unmatched. Unmatched detections in the current
 observation receive fresh IDs. Tied optima follow SciPy's solver order on the
 stable detection ordering. Equal scores can reflect ambiguous biology.
+
+Native LAP accepts `cost_weights={"distance": 1., "overlap": 1.}`.
+The normalized weights multiply dimensionless components. Overlap cost is one minus
+native IoU, or one minus intersection divided by the smaller instance for
+`overlap_metric="relative"`. Size cost is one minus smaller over larger
+whole-instance area or volume. Uniform voxel dimensions cancel in these
+ratios. Masks stay in acquired coordinates. This makes overlap sensitive
+to translation, even when shape is unchanged.
+
+Resolved tracking settings include defaults `distance_metric="lateral"`
+and `distance_cost="linear"` when distance has a positive weight, and
+`overlap_metric="iou"` when overlap has a positive weight. With a missing or zero weight, the corresponding option is
+omitted. Supplying an option for a disabled term raises an error, even if its
+value is the usual default for that term. A resolved dictionary can be passed
+back as `tracking_args` without editing it.
+
+Saved records expose these settings in `metadata.args["track_args"]`. Open a
+saved experiment with `load()` to inspect its current labels and metadata.
+To reuse its tracking settings for another run, pass that dictionary to the
+new `cellSegTrack(..., tracking_args=...)` object. Reopening does not rerun
+tracking. Older configurations with `method="assignment"` are accepted as an
+alias. Newly written tracking configurations use `"lap"`. Opening an
+existing experiment preserves its saved metadata. Distance-only linear
+costs retain the TRACK-06 assignment behavior.
+
+qlivecell solves the rectangular assignment with SciPy using its own gates,
+endpoint penalties, and native mask measurements. The framewise LAP
+methodology is described by [Jaqaman et al. (2008)](https://www.nature.com/articles/nmeth.1237).
+See [SciPy's linear assignment reference](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linear_sum_assignment.html)
+for the solver implementation.
+
+
+### Choose a distance metric
+
+Let $L$ be the calibrated lateral displacement, $Z$ the absolute axial
+displacement, and $R_{XY}$ and $R_Z$ the lateral and axial eligibility limits.
+The eligibility limits remain in effect with any distance metric. After
+normalization, `distance_cost="squared"` squares the complete fraction.
+
+| `distance_metric` | Linear distance cost |
+| --- | --- |
+| `"lateral"` | $L/R_{XY}$ |
+| `"euclidean"` | $\sqrt{L^2+Z^2}/R_{XY}$ |
+| `"anisotropic"` | $\sqrt{((L/R_{XY})^2+(Z/R_Z)^2)/2}$ |
+
+Euclidean cost can exceed one because its denominator is the lateral limit.
+It uses compatible physical units or native per-axis sample steps across
+axes when Z contributes. Separately normalized anisotropic fractions can
+combine physical displacement on one axis with sample steps on the other.
+For a singleton-Z acquisition or zero axial tolerance, the anisotropic
+metric uses the lateral fraction on eligible pairs. Calibrated lateral
+distances use independent X and Y pixel sizes.
+
+For equal lateral and axial bounds, the 3D anisotropic fraction equals the
+Euclidean fraction divided by $\sqrt{2}$. With fixed unmatched penalties
+this difference can change the accepted links. Neither distance definition
+changes the tracking-center selection, the hard gates, or how shifted masks
+are compared by overlap. Use a distance definition and thresholds that match
+the expected biological displacement and sampling for the acquisition.
+
+[Distance metrics notebook](../examples/tracking/assignment_distance_metrics.ipynb)
+
+### Dense and connected-component solvers
+
+The default `solver="dense"` retains the ordinary rectangular solve. Set
+`solver="connected_components"` to enumerate possible XY neighbors with a KD-tree and
+recheck the exact calibrated lateral, axial and optional Euclidean gates.
+The solver computes active costs only for eligible pairs. Native overlap
+and instance sizes are computed once for a pair of observations when the
+corresponding features are active. The solver drops associations that do
+not improve on leaving both endpoints unmatched, then assigns each
+independent connected group using the ordinary dense solver. A cost matrix
+is allocated within each group. Large, densely connected groups can still
+need substantial time and memory.
+
+The component solver minimizes the same objective. Equal-cost solutions can
+return different identities when switching solvers. Deterministic results
+for a chosen solver and fixed input do not establish which biological cell
+continued. The dense solver remains the compatibility reference. Extreme
+coordinates or lateral radii can use the dense reference when the spatial
+search cannot reproduce its numerical boundary behavior.
+
+The implementation uses [SciPy's KD-tree](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.cKDTree.html)
+and [connected-components routine](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csgraph.connected_components.html).
+[TrackMate](https://doi.org/10.1016/j.ymeth.2016.09.016) and
+[LapTrack](https://doi.org/10.1093/bioinformatics/btac799) were external
+comparators in the archived tracking investigation. qlivecell's standalone
+experiments with their alternative-cost strategies are separate from this
+implementation.
+
+[Component assignment notebook](../examples/tracking/assignment_components.ipynb)
