@@ -681,9 +681,7 @@ operation acts independently on each XY section or jointly in ZYX.
 Physical thresholds require calibration for the axes used by that measurement or
 operation. Supply missing native steps with `calibration["voxel_size_um"]` in
 ZYX order. Use `units="px"` for thresholds in native sample units, or
-`radius_units="px"` for a morphology radius in native sample units. Passing
-postprocessing settings to a combined-source workflow raises an error when the
-settings are active.
+`radius_units="px"` for a morphology radius in native sample units.
 
 Postprocessing runs during `segment()` and through `run()`. `load()` and
 `track()` use the saved final masks. Keep the operation lists in your analysis
@@ -695,6 +693,67 @@ recovery directory containing the previous files and identifies the restoration
 failures. Restore the affected results first, then construct a new
 `cellSegTrack` object and reopen the saved results before continuing.
 
+## Multi-source and final-output postprocessing
+
+Each named source can define its own `postprocessing_args`. These operations
+consume that source's native-grid prediction after tile stitching, spatial
+reconstruction and any cross-Z association. The combination or refinement
+sequence then sees the edited sources. The top-level `postprocessing_args`
+acts only on the final output of the sequence.
+
+```python
+experiment = cellSegTrack(
+    image_path,
+    results_path,
+    analysis_channel=0,
+    segmentation_args=[
+        {
+            "name": "cellpose",
+            "method": "cellpose2D",
+            "model": cellpose_model,
+            "input_channels": [0],
+            "postprocessing_args": [
+                {"method": "filter_instances", "criteria": {"area": (30, None)}},
+            ],
+        },
+        {
+            "name": "stardist",
+            "method": "stardist2D",
+            "model": stardist_model,
+            "input_channels": [0],
+        },
+    ],
+    combined_segmentation_args=[
+        {
+            "method": "complementary",
+            "inputs": ["cellpose", "stardist"],
+            "output": "combined",
+            "overlap_threshold": 0.5,
+        },
+    ],
+    postprocessing_args=[{"method": "closing", "radius": 0.5}],
+    calibration={"voxel_size_um": (None, 0.5, 0.5)},
+)
+experiment.segment()
+```
+
+The example uses a single acquired plane with a Cellpose source prioritized
+over a StarDist source. The Cellpose source filter keeps complete detections
+of at least 30 µm² before overlap decisions. Removing a small false detection
+at this stage can allow a lower-priority detection it would have suppressed.
+If the rule runs only after combination, the suppressed prediction is already
+absent. Likewise, a source filter can remove evidence a consensus or refinement
+would have used. Choose source rules with those consequences in mind.
+
+The radius of 0.5 µm is applied to the combined result. None of the intermediate
+combination rasters are processed by that top-level operation. The same
+dimensional scope and calibration rules as for single-source postprocessing
+apply to each source and the final result. Saved rasters reflect the final
+geometry. Opening the combined results extracts their sparse masks, outlines
+and centers.
+
+[Workflow notebook](../examples/analysis/workflow_postprocessing.ipynb) · [Threshold exploration](../examples/analysis/threshold_exploration.ipynb)
+
 ## External masks and named sources
 
 To ingest finished native rasters, use
@@ -703,8 +762,8 @@ plane-local external IDs before import, use
 [`associate_z_sections()`](cross-z-association.md#standalone-association).
 
 Use a list of named `segmentation_args` dictionaries for multiple sources.
-Each source owns its `input_channels`, preprocessing, `tiling_args` and
-cross-Z settings. Keep the analysis channel, calibration, tracking and
+Each source owns its `input_channels`, preprocessing, `tiling_args`,
+cross-Z settings and source postprocessing. Keep the analysis channel, calibration, tracking and
 display at experiment level. Give `combined_segmentation_args` as one
 operation dictionary or an ordered list. Operations reference earlier named
 sources or results. The final prediction is saved on the native grid.

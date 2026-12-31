@@ -320,14 +320,14 @@ def test_invalid_config_fails_before_backend(tmp_path, operations, error, messag
 
 
 @pytest.mark.parametrize("local", [False, True])
-def test_combined_workflows_reject_active_postprocessing_before_inference(tmp_path, local):
+def test_combined_workflows_reject_invalid_postprocessing_before_inference(tmp_path, local):
     source, _ = write_source(tmp_path, np.zeros((12, 15), np.uint16), "YX")
-    config = [area_filter(2, units="px")]
+    config = [dict(method="dilation", radius=1)]
     shared = dict(method="custom2D", model=lambda image: pytest.fail("ran inference"))
     named = [dict(shared, name="a"), dict(shared, name="b", postprocessing_args=config if local else [])]
     combined = [dict(method="complementary", inputs=["a", "b"], output="final", overlap_threshold=.5)]
     destination = tmp_path / "result"
-    with pytest.raises(ValueError, match="requires a single segmentation source"):
+    with pytest.raises(ValueError, match="requires physical calibration for Y, X"):
         cellSegTrack(source, str(destination), segmentation_args=named, combined_segmentation_args=combined,
                      postprocessing_args=None if local else config)
     assert not destination.exists()

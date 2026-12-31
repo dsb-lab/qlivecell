@@ -28,7 +28,7 @@ Figures are displayed inline. Set `QLIVECELL_ANALYSIS_FIGURES` to save a second 
 
 ## Postprocessing within segmentation
 
-[Single-source workflow postprocessing](workflow_postprocessing.ipynb) shows 2D and 3D filtering and morphology on the final native grid using `cellSegTrack.segment()`. See the [workflow settings](../../docs/segmentation.md#single-source-postprocessing).
+[Workflow postprocessing](workflow_postprocessing.ipynb) shows 2D and 3D native-grid filtering and morphology, including how source filters change multi-source combination. See [single-source settings](../../docs/segmentation.md#single-source-postprocessing) and [multi-source settings](../../docs/segmentation.md#multi-source-and-final-output-postprocessing).
 
 ## Explore thresholds on saved results
 

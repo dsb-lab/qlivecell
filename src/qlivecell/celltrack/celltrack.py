@@ -246,12 +246,6 @@ class cellSegTrack(object):
                 source_names.add(name)
 
             if combined_segmentation_args:
-                postprocessing_settings = [postprocessing_args]
-                postprocessing_settings.extend(source.get("postprocessing_args") for source in segmentation_args)
-                if any(value is not None and not (isinstance(value, list) and not value)
-                       for value in postprocessing_settings):
-                    raise ValueError("postprocessing_args currently requires a single segmentation source "
-                                     "without combination operations.")
                 plan, uses = _resolve_combination_operations(source_names, combined_segmentation_args)
                 centers = [source.get("compute_center_method", "weighted_centroid") for source in segmentation_args]
                 if any(not isinstance(value, str) or value not in ("centroid", "weighted_centroid")
@@ -320,7 +314,7 @@ class cellSegTrack(object):
             preprocessing_args,
             tiling_args=tiling_args,
         )
-        self._postprocessing_steps = self._check_single_source_postprocessing(
+        self._postprocessing_steps = self._check_postprocessing_steps(
             source_postprocessing, postprocessing_args,
         )
         if combined_sources is not None:
@@ -956,7 +950,7 @@ class cellSegTrack(object):
             pipeline = args.pop("preprocessing_args", None)
             concatenation = args.pop("concatenation3D_args", None)
             tiling = args.pop("tiling_args", None)
-            args.pop("postprocessing_args", None)
+            postprocessing_steps = self._check_postprocessing_steps(args.pop("postprocessing_args", None))
             check_segmentation_args(args)
             seg_args, method_args = fill_segmentation_args(args)
             method = seg_args["method"]
@@ -993,7 +987,7 @@ class cellSegTrack(object):
                     concat_distance = resolve_concatenation_distance(concat_args, voxel_size, self.slices)
             resolved[name] = dict(seg_args=seg_args, method_args=method_args, operations=operations,
                                   segment3D=segment3D, concat_args=concat_args, concat_distance=concat_distance,
-                                  tiling_args=tiling)
+                                  tiling_args=tiling, postprocessing_steps=postprocessing_steps)
         return resolved
 
     def _check_combined_source_input(self, seg_args, method_args, operations, shape, voxel_size, volume):
@@ -1092,7 +1086,9 @@ class cellSegTrack(object):
         offset = 0
         for name, config in self._combined_sources.items():
             stop = offset + len(config["operations"])
-            sources[name] = dict(config, operations=operations[offset:stop])
+            source_config = dict(config, operations=operations[offset:stop])
+            source_steps = source_config.pop("postprocessing_steps")
+            sources[name] = source_config, source_steps
             offset = stop
 
         with TemporaryDirectory(dir=self.path_to_save, prefix=".combined-") as staging:
@@ -1104,13 +1100,15 @@ class cellSegTrack(object):
                     image_files=self.image_files,
                 )[0]
                 rasters = {}
-                for name, config in sources.items():
+                for name, (config, source_steps) in sources.items():
                     try:
                         outlines, masks, labels = self._segment_observation(reference, t, **config)
                     except Exception as exc:
                         raise RuntimeError(f"Segmentation source {name!r} failed at observation {source_index}.") from exc
                     rasters[name] = _native_source_raster(shape, masks, labels)
                     del masks, labels, outlines
+                    if source_steps:
+                        rasters[name] = self._apply_postprocessing(rasters[name], source_steps)
                 del reference
                 uses = self._combined_uses.copy()
                 for method, inputs, output, arguments in self._combined_operations:
@@ -1136,6 +1134,8 @@ class cellSegTrack(object):
                 if (not isinstance(combined, np.ndarray) or np.ma.isMaskedArray(combined)
                         or combined.shape != shape or combined.dtype.kind not in "iu"):
                     raise ValueError("Combined segmentation must be an integer raster on the native ZYX grid.")
+                if self._postprocessing_steps:
+                    combined = self._apply_postprocessing(combined, self._postprocessing_steps)
                 # The existing writer checks capacity before narrowing the combined IDs.
                 save_labels_stack(combined[None], staging, [source_index], split_times=True)
                 del combined
@@ -1216,11 +1216,11 @@ class cellSegTrack(object):
 
         return outlines, masks, labels
 
-    def _check_single_source_postprocessing(self, source_args, final_args):
+    def _check_postprocessing_steps(self, *settings_lists):
         native_shape = (self.slices, *self.stack_dims)
         spacing = self.calibration["voxel_size_um"]
         steps = []
-        for settings in (source_args, final_args):
+        for settings in settings_lists:
             if self.slices != 1 or not isinstance(settings, list):
                 operations = check_postprocessing_args(
                     settings, spatial_shape=native_shape, voxel_size_um=spacing,
@@ -1248,13 +1248,17 @@ class cellSegTrack(object):
                 steps.append((use_plane, operations))
         return steps
 
-    def _postprocess_observation(self, masks, labels):
-        raster = _native_source_raster((self.slices, *self.stack_dims), masks, labels)
-        for use_plane, operations in self._postprocessing_steps:
+    def _apply_postprocessing(self, raster, steps):
+        for use_plane, operations in steps:
             if use_plane:
                 raster = postprocess_labels(raster[0], operations)[None]
             else:
                 raster = postprocess_labels(raster, operations)
+        return raster
+
+    def _postprocess_observation(self, masks, labels):
+        raster = _native_source_raster((self.slices, *self.stack_dims), masks, labels)
+        raster = self._apply_postprocessing(raster, self._postprocessing_steps)
 
         outlines, masks, labels = [], [], []
         for plane in raster:

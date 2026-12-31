@@ -2,7 +2,7 @@
 
 This roadmap records the status of `modernization` for 0.1.0 as of 31 December 2026. **Integrated** means present in the production working tree. An **isolated candidate** is an implementation submitted for review. **Investigation complete** means evidence is available for a decision. Author approval and integration are recorded separately.
 
-**Working tree and HEAD.** Committed HEAD `b0aedf8` (`Added analysis toolbox`) contains ANALYSIS-00 through ANALYSIS-09. The production working tree also contains the approved DOC-01 through DOC-11 documentation. The analysis integration was originally verified as working-tree additions over `5e9fd70d` (TILE-07B). **Reported integration baseline.** The integration passed 4,361 core tests and 130 analysis tests, for 4,491 total tests and 291 passing subtests, with zero failures or skips.
+**Working tree and HEAD.** Committed HEAD `26dcc7a` contains ANALYSIS-10B and POST-02A/B. POST-02C is integrated in the production working tree. **Reported integration baseline.** The working tree passed 4,361 core, 130 standalone analysis and 212 postprocessing tests, for 4,703 total tests and 291 passing subtests, with zero failures or skips.
 
 Each entry gives the delivered scope or existing evidence and the next step or acceptance criteria. Original milestone identifiers are retained. The public guides describe how to use the current code. [Documentation index](docs/README.md) · [Development conventions](AGENTS.md)
 
@@ -29,7 +29,8 @@ Each entry gives the delivered scope or existing evidence and the next step or a
 | ANALYSIS-10 / ANALYSIS-10B | Explore and preview instance-size thresholds on saved 2D and 3D results. Import filtered labels into a new experiment for independent tracking and model-free reopening. | Verified native geometry and observation correspondence, partial calibration, and original-data preservation. [Threshold notebook](examples/analysis/threshold_exploration.ipynb) |
 | DOC-01–DOC-11 / M12 | Integrate the researcher-facing README, developer instructions, roadmap, guides and example indexes. Document the integrated analysis toolbox. | Links, public APIs and the checkpoint-free quick start were verified. |
 | POST-02A · Postprocessing configuration and dispatch | Validate and run ordered native-label filters and morphology on YX and ZYX arrays. Resolve only the calibration axes used by each operation. | Exact standalone parity verified. Workflow integration is tracked separately in POST-02B and POST-02C. |
-| POST-02B · Single-source postprocessing | Apply source operations before final-result operations after native reconstruction and cross-Z association. Use YX by default for one plane and preserve explicit ZYX operations. | Verified standalone parity, final geometry, model-free reopening and recovery-directory retention when publication rollback fails. Multi-source integration is POST-02C. [Workflow guide](docs/segmentation.md#single-source-postprocessing) |
+| POST-02B · Single-source postprocessing | Apply source operations before final-result operations after native reconstruction and cross-Z association. Use YX by default for one plane and preserve explicit ZYX operations. | Verified standalone parity, final geometry, model-free reopening and recovery-directory retention when publication rollback fails. [Workflow guide](docs/segmentation.md#single-source-postprocessing) |
+| POST-02C · Multi-source postprocessing | Complete workflow-level postprocessing with named source operations before combination and general operations on the final native raster. | Verified standalone stage parity, exact native geometry, parity with postprocessing disabled, safe publication and model-free reopening. Pre-association and saved-result use remain separate milestones. [Workflow guide](docs/segmentation.md#multi-source-and-final-output-postprocessing) |
 
 ## Current implementation candidates
 
@@ -61,7 +62,6 @@ This is the planning queue. Confirm which larger families are required for 0.1.0
 
 | Milestone | Starting point and next work | Acceptance criteria |
 | --- | --- | --- |
-| POST-02C · Multi-source postprocessing | Apply source-local operations before combination and general operations after the final combination. | Verify explicit ordering for named sources and final outputs, standalone parity, identity ownership, safe publication and exact results when disabled. |
 | TRACK / M4 | Start from TRACK-00. Separate strict eligibility and unmatched options from cost changes. Review representative-plane versus volumetric centers and area/volume terminology. Keep backend adapters, motion, gaps and lineage as independent proposals. | Preserve legacy modes. Use 2D and 3D annotated acquisitions with link, identity, fragmentation and division metrics. Require explicit review of gap and lineage policy. |
 | DATA-01–DATA-04 / M5, M7, M9, M10 | Clarify dimensions and legacy metadata read behavior. Propose selective reads, explicit read-only inspection, result versions, provenance and optional named prediction reuse (COMB-06D). Review overlap-only terminal batches separately. | Reopen old experiments, validate source association, calibration, raw-data immutability and pending edits. Verify publication and recovery, avoid default duplication and retain model-free replay across backend environments. |
 | UNDO-01–UNDO-03 | Design bounded undo/redo for native edits, then cross-batch actions and checkpoints. Reuse DATA result versioning. | Restore exact saved and in-memory state, including events, allocation and pending label changes. Verify cancellation, history eviction, redo branching and interrupted writes. |
@@ -111,4 +111,7 @@ The current evidence includes a local review wheel, verified public signatures, 
 - [ ] Build and verify the final wheel and source distribution in clean environments. Run complete regressions, representative backend/device checks and round trips for legacy saved experiments.
 - [ ] Recheck public signatures, examples, datasets and checkpoints. Update the relevant guides for the integrated TRACK, DATA, UNDO, NAPARI, HIERARCHY, analysis, postprocessing and quantification scope.
 - [ ] Improve the main README figure and check its rendered caption before release.
-- [ ] Review rendered package-index links and figures, citation and licensing, release notes, and known limitations. Obtain explicit approval before publication or tagging.
+- [ ] Retain the MIT software license. Review third-party software, checkpoint and dataset licenses before distributing release artifacts.
+- [ ] Add `CITATION.cff` with verified authorship and a prominent scientific citation policy in the README.
+- [ ] Archive version 0.1.0 on Zenodo with a version-specific DOI after release approval.
+- [ ] Review rendered package-index links and figures, release notes and known limitations. Obtain explicit approval before publication or tagging.
