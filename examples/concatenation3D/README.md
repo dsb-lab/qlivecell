@@ -1,6 +1,6 @@
 # Visual cross-Z association and correction
 
-Open any notebook in a Python Jupyter kernel with qlivecell and Matplotlib available. Run all cells from a fresh kernel. The examples generate and reconstruct small native 3D tissues in memory without model checkpoints or a separate visualization dependency.
+Open any notebook in a Python Jupyter kernel with qlivecell and Matplotlib available. Start from a fresh kernel. The examples generate and reconstruct small native 3D tissues in memory. The weighted-centroid microscopy panel has an additional local data requirement described below.
 
 | User-facing method | Notebook | What to inspect |
 | --- | --- | --- |
@@ -20,8 +20,15 @@ The plotted planes locate the relevant cells in the original 3D tissue. The geom
 
 ## Microscopy fixture
 
-[Data file](data/zebrafish_sections.npz) contains `image`, `sections`, and `spacing`. The image is a native fluorescence crop from NIS3D v1, Zebrafish_2. The section labels were derived from the annotations and are local to each plane. The crop uses original half-open indices Z 96:106, Y 142:190, X 142:190 at 1 µm ZYX spacing. The inputs were cropped and section IDs organized plane by plane. The notebook uses the native images and prepared sections directly. The crop and labels are provided for descriptive teaching. Source and licence credit to Wei Zheng and the NIS3D authors. [NIS3D v1, Zenodo](https://zenodo.org/records/11456029) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-
-## Adding a method
-
-Include one visual notebook per user-facing cross-Z association or correction method under `association/` or `correction/`. Explain its internal steps together. Use the production implementation for numerical results, show relevant calibration and intermediate decisions, and retain representative controls, final native identities and fresh-kernel outputs with the candidate.
+The weighted-centroid notebook's final microscopy panel expects a local
+`data/zebrafish_sections.npz` beside this guide. A fresh source checkout
+contains the synthetic notebooks and the stored microscopy figure. To
+rerun that final cell, provide the local teaching fixture with fields
+`image`, `sections` and `spacing`. For the original panel these are the
+native NIS3D v1 Zebrafish_2 fluorescence and a plane-local label raster
+derived from the annotations. Use original half-open indices Z 96:106,
+Y 142:190 and X 142:190, and spacing (1, 1, 1) µm in ZYX order. Keep zero
+as background and interpret positive labels independently per section.
+The preceding synthetic cells and the other notebooks run without the
+microscopy fixture. [NIS3D v1, Zenodo](https://zenodo.org/records/11456029) ·
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

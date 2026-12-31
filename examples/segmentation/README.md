@@ -1,8 +1,8 @@
-# Cellpose dependency profiles
+# Segmentation model profiles and mask tools
 
 See the [native tiling guide](../tiling/native/README.md) for backend controls and executable StarDist and Cellpose-SAM examples.
 
-The [segmentation guide](../../README.md#cellpose-segmentation) explains qlivecell’s Cellpose methods. The [DINO tracking example](cellposeDINO.ipynb) and [four-checkpoint comparison](cellpose_comparison.ipynb) use Cellpose 4. Keep Cellpose 3 and Cellpose 4 in separate Python environments because they use the same `cellpose` distribution. The qlivecell extras are `cellpose3` and `cellpose`, respectively. Install DINOv3 separately for the DINO checkpoints.
+The [segmentation guide](../../docs/segmentation.md#cellpose-segmentation) explains qlivecell’s Cellpose methods. The [DINO tracking example](cellposeDINO.ipynb) and [four-checkpoint comparison](cellpose_comparison.ipynb) use Cellpose 4. Keep Cellpose 3 and Cellpose 4 in separate Python environments because they use the same `cellpose` distribution. The qlivecell extras are `cellpose3` and `cellpose`, respectively. Install DINOv3 separately for the DINO checkpoints.
 
 ## Tested configurations
 
@@ -36,7 +36,7 @@ The [volumetric AIS example](microsam3D.ipynb) uses the same profile to track sy
 
 The [volumetric APG example](microsam3D_APG.ipynb) uses the same validated
 micro-SAM 2.0.2 profile with bioimage-py 0.2.2 and bioimage-cpp 0.10.0. It runs
-the upstream APG video predictor through [`microsam3D`](../../README.md#micro-sam-3d-segmentation),
+the upstream APG video predictor through [`microsam3D`](../../docs/segmentation.md#micro-sam-3d-segmentation),
 compares preprocessing and internal tiling, and reopens native masks without the
 model. In the documented lateral-resampling case, direct upstream CPU inference
 returned an extra mask covering about 86% of the native volume. It fell entirely
@@ -68,7 +68,7 @@ existing public AIS settings.
 | --- | --- | --- | --- | --- |
 | `foreground_threshold` | Real in [0, 1], or omitted | Upstream APG `hvit_t_cells` 0.8 | Decoder foreground score | `foreground_threshold`. The strict `foreground > threshold` comparison selects voxels for flow integration and thus for generating candidate points. AIS also uses its foreground threshold to constrain segmentation. APG's propagated masks can extend outside the thresholded map. |
 | `min_size` | Nonnegative integer, or omitted | Upstream APG `hvit_t_cells` 25 | Working-grid voxels | `min_size`. Tests the original candidate size and remaining unclaimed area at the final merge. In tiled APG the check operates per haloed block before stitching. Anchor candidates use the model's separate 2D size default, 25 pixels for the tested model. |
-| `sigma` | Finite nonnegative real or upstream ZYX sequence of three such values, or omitted | Upstream APG `hvit_t_cells` 1.0 | Working-grid voxel units or μm | `sigma`. Smoothing of flow convergence density precedes component thresholding. It can change peak count, location and separation. The upstream flow backend also accepts a per-axis width and divides it by achieved spacing when supplied. This proposal tests scalar sigma. Zero requests no Gaussian smoothing. This parameter does not smooth the intensity input or the output labels. |
+| `sigma` | Finite nonnegative real or upstream ZYX sequence of three such values, or omitted | Upstream APG `hvit_t_cells` 1.0 | Working-grid voxel units or μm | `sigma`. Smoothing of flow convergence density precedes component thresholding. It can change peak count, location and separation. The upstream flow backend also accepts a per-axis width and divides it by achieved spacing when supplied. The cited validation uses scalar sigma. Zero requests no Gaussian smoothing. This parameter does not smooth the intensity input or the output labels. |
 | `sigma_units` | String `"px"` or `"um"` | qlivecell `"px"` | Unit selector | No upstream argument of this name. `"um"` supplies finite positive achieved working `spacing=(z, y, x)` in μm to the upstream density smoother. `"px"` omits `spacing`. Neither alters video slice indices or the stopping distance. |
 | `tile_shape` | Positive integer `(Z, Y, X)` core shape, omitted, or all-zero tuple to disable explicit/automatic XY tiling | qlivecell omits this value. Upstream auto-tiles when Y or X exceeds 768. Upstream default XY core `(512, 512)` and Z core `min(4, Z)` | Working-grid voxels | Frontend `tile_shape`. The 2.0.2 implementation also accepts a YX pair and infers Z, although its volumetric API docs prescribe ZYX. An all-zero tuple with a nonzero halo gives an upstream error. Z chunking of the dense decoder can still occur during a full-volume APG call. |
 | `halo` | Nonnegative integer `(Z, Y, X)` context per side, or omitted | qlivecell omits this value. Upstream uses XY halo `(128, 128)` when tiling. For inferred/default Z chunking the Z halo is 2 when chunks are needed. An explicit Z core with no Z halo is resolved as zero. | Working-grid voxels per side | Frontend `halo`. Supplies neighboring context for inference, anchor generation and propagation. Reconstructed masks in the halo supply seam-overlap evidence. Final writes use the tile core. A zero halo supplies no overlap on that axis. Upstream derives context geometry at borders. |
@@ -210,7 +210,7 @@ under their registered names before importing Omnipose.
 ### Omnipose parameter reference
 
 These options belong to `segmentation_args` unless noted. They extend
-the [main channel, reconstruction and checkpoint guide](../../README.md#omnipose-2d-segmentation).
+the [main channel, reconstruction and checkpoint guide](../../docs/segmentation.md#omnipose-2d-segmentation).
 
 | Setting | Type and default | Meaning and interactions |
 | --- | --- | --- |

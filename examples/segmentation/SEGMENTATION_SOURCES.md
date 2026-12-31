@@ -50,8 +50,8 @@ as separate constructor arguments.
 
 In list mode, give each source a unique nonblank string name. Names are matched
 exactly and are case-sensitive. Put `preprocessing_args` and
-`concatenation3D_args` in the named dictionary. Empty top-level settings can be
-omitted. A nonempty top-level setting conflicts with list mode, including when
+`concatenation3D_args` in the named dictionary. Put optional `tiling_args` inside the named source as well. Omit top-level
+tiling. Empty top-level preprocessing and cross-Z settings can be omitted. A nonempty top-level setting conflicts with list mode, including when
 its value agrees with the local setting. Direct 3D inference retains its
 ordinary handling of cross-Z settings. Loaded models and custom callables are
 used by reference. Existing dictionary-mode backend keywords remain available.

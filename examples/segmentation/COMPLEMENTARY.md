@@ -37,7 +37,7 @@ The overlap records locate the other mask by source index, original ID and outpu
 
 ## Run the example
 
-From a checkout containing the candidate, run:
+From the repository root with qlivecell installed, run:
 
 ```bash
 PYTHONPATH=src python examples/segmentation/complementary_segmentation.py --output /tmp/complementary.png

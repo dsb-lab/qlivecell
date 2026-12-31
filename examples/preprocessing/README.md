@@ -35,7 +35,7 @@ API or streaming guarantees yet.
 
 ## Classification of preprocessing operations
 
-The preprocessing milestone includes 34 available operations. Calibrated,
+qlivecell provides 34 preprocessing operations. Calibrated,
 paired-channel and temporal background subtraction share the same operation.
 The catalogue marks blocked and deferred methods in their descriptions.
 Categories reflect primary function, and some methods serve more than one purpose.
