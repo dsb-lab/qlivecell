@@ -9,6 +9,7 @@ from scipy.spatial.distance import directed_hausdorff
 from ..dataclasses import MAX_CELL_LABEL, _check_cell_label
 from ..tools.tiff_calibration import _physical_value
 from ..tools.tools import printfancy
+from .assignment import assignment_arguments
 
 
 def _hungarian_cost_weights(track_args):
@@ -305,7 +306,7 @@ def hungarian_tracking(
 """
 checks necessary arguments.
 """
-def check_tracking_args(tracking_arguments, available_tracking=["greedy", "hungarian"]):
+def check_tracking_args(tracking_arguments, available_tracking=["greedy", "hungarian", "assignment"]):
     if "method" not in tracking_arguments.keys():
         printfancy("No tracking method provided. Using greedy algorithm (if needed)")
         printfancy()
@@ -326,6 +327,12 @@ fills rest of arguments
 
 def fill_tracking_args(tracking_arguments):
     tracking_method = tracking_arguments["method"]
+    if tracking_method == "assignment":
+        result = assignment_arguments(tracking_arguments)
+        if not any(key in result for key in _TRACKING_CENTER_KEYS):
+            result.update(center_scope="volume", center_method="geometric")
+        _tracking_center_options(result)
+        return result
 
     if tracking_method == "hungarian":
         new_tracking_arguments = {

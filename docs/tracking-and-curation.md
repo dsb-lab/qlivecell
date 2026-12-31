@@ -108,3 +108,18 @@ process can update a `backup/` directory, but undo callbacks are disabled
 in the current interface. The old plotting arguments `plot_stack_dims`,
 `plot_layout` and `plot_overlap` are rejected on current API calls. Their
 appearance in older metadata is separate from the current plotting API.
+
+## Native assignment candidate
+
+Choose `method="assignment"` and supply `max_lateral_displacement`,
+`max_axial_displacement` and `unmatched_cost`. The default center for this
+method is volumetric geometric. Explicit TRACK-05 settings can select a
+different center. The displacement limits are inclusive. Lateral units
+are `distance_units="um"` or `"px"`, and axial units are `z_th_units="um"`
+or `"planes"`. An optional `max_displacement` adds a Euclidean limit and
+requires compatible axial and lateral units in stacks. A valid link costs
+lateral distance divided by `max_lateral_displacement`. Leaving either
+endpoint unmatched costs `unmatched_cost`. A link must strictly improve on
+leaving both endpoints unmatched. Unmatched detections in the current
+observation receive fresh IDs. Tied optima follow SciPy's solver order on the
+stable detection ordering. Equal scores can reflect ambiguous biology.

@@ -120,6 +120,7 @@ from .core.tools.tools import (check_and_fill_error_correction_args, check_chann
                                compute_distance_xyz_jit, compute_dists_jit,
                                compute_distance_xy_jit)
 
+from .core.tracking.assignment import assignment_correspondence, assignment_distances
 from .core.tracking.tracking import (_TRACKING_CENTER_KEYS, _hungarian_cost_weights,
                                      _tracking_center_options, check_tracking_args,
                                      fill_tracking_args, greedy_tracking,
@@ -372,7 +373,7 @@ class cellSegTrack(object):
         )
         tiling_args = _check_tiling_args(tiling_args, self._seg_args["method"])
         # check and fill tracking arguments
-        check_tracking_args(tracking_args, available_tracking=["greedy", "hungarian"])
+        check_tracking_args(tracking_args, available_tracking=["greedy", "hungarian", "assignment"])
         self._track_args = fill_tracking_args(tracking_args)
 
         # check and fill error correction arguments
@@ -1650,6 +1651,8 @@ class cellSegTrack(object):
         self._track_sequence(*self._resolve_tracking_distances())
 
     def _resolve_tracking_distances(self):
+        if self._track_args["method"] == "assignment":
+            return assignment_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
         return tracking_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
 
     def _get_tracking_features(self, labels, times):
@@ -1697,9 +1700,21 @@ class cellSegTrack(object):
             TCenters.append(centers)
         return TLabels, TOutlines, TMasks, TCenters
 
+    def _assignment_observations(self, expected_shape):
+        for t, source_index in enumerate(self.source_indices):
+            labels = read_split_times(self.path_to_save, [source_index], extension=".npy", expected_shape=expected_shape)
+            ids, _, _, centers = self._get_tracking_features(labels, range(t, t + 1))
+            yield ids[0], centers[0], labels[0], None
+
     def _track_sequence(self, lateral_scale, dist_th, z_th, z_scale):
         printfancy("computing tracking...")
         expected_shape = (self.slices, *self.stack_dims)
+        if self._track_args["method"] == "assignment":
+            distances = (lateral_scale, dist_th, z_th, z_scale)
+            changes = assignment_correspondence(self._assignment_observations(expected_shape), self._track_args, distances)
+            substitute_labels(0, len(changes), self.path_to_save, [_as_label_changes(change) for change in changes],
+                              self.source_indices, expected_shape=expected_shape)
+            return
         totalsize = self.total_times
         bsize = 2
         boverlap = 1

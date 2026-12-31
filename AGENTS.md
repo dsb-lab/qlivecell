@@ -17,6 +17,15 @@ Read the relevant source, tests and examples before editing. Follow the author's
 - Respect the actual experimental hierarchy and documented replicate or pairing structure. Treat model agreement and synthetic references as the evidence they are. Add biological conclusions only when requested and supported.
 - Prioritize correctness and maintainability over speculative optimization. Reuse numerical primitives with the required semantics. Inspect actual allocations and include realistic timing, memory and exact-result comparisons when optimizing.
 
+## Scientific attribution and licensing
+
+qlivecell builds on the contributions of the scientific and open-source bioimage-analysis communities.
+
+- Cite original algorithms and relevant software implementations. Distinguish direct external integrations, adapted algorithms, independent implementations of established methods, and original qlivecell contributions.
+- Explicitly acknowledge the source of borrowed scientific or computational strategies. Include method-specific references in source documentation, researcher-facing guides and notebooks.
+- Review licensing compatibility before incorporating external source code. Preserve applicable licenses, copyright notices and attribution requirements.
+- For linear assignment tracking, acknowledge established LAP methodology, including [Jaqaman et al. (2008)](https://doi.org/10.1038/nmeth.1237). Cite [TrackMate](https://doi.org/10.1016/j.ymeth.2016.09.016) when discussing or adapting its particular strategies. Describe independent TrackMate-inspired implementations separately from executions of the external software.
+
 ## Validation and examples
 
 - Validate normal public entry points as well as targeted numerical cases. Include controls for invalid inputs, calibration, boundaries, identity capacity and failure cleanup where relevant. Report actual tests, skips and discrepancies. Reuse locked evidence when source, data and runtime equivalence have been verified.
