@@ -123,6 +123,7 @@ from .core.tools.tools import (check_and_fill_error_correction_args, check_chann
 from .core.tracking.greedy import greedy_tracking, track_greedy
 from .core.tracking.hungarian import _hungarian_cost_weights, hungarian_tracking, track_hungarian
 from .core.tracking.lap import assignment_correspondence, assignment_distances, lap_distances, track_lap
+from .core.tracking.trackastra import plan_trackastra_graph, trackastra_solution_graph
 from .core.tracking.tracking import (
     _TRACKING_CENTER_KEYS, _tracking_center_options, check_tracking_args,
     fill_tracking_args, tracking_distances,
@@ -377,6 +378,9 @@ class cellSegTrack(object):
         # check and fill tracking arguments
         check_tracking_args(tracking_args)
         self._track_args = fill_tracking_args(tracking_args)
+        if self._track_args["method"] == "trackastra":
+            self._trackastra_model = tracking_args.get("model")
+            self.trackastra_division_proposals = ()
 
         # check and fill error correction arguments
         self._err_corr_args = check_and_fill_error_correction_args(
@@ -842,6 +846,10 @@ class cellSegTrack(object):
         self.jitcells_selected = self.jitcells
 
     def run(self):
+        if self.total_times > 1 and self._track_args["method"] == "trackastra":
+            saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
+            self._check_trackastra_ready(saved_metadata)
+
         self.segment()
 
         if self.total_times > 1:
@@ -1650,7 +1658,43 @@ class cellSegTrack(object):
         saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
         if saved_metadata is not None:
             self._check_saved_calibration(saved_metadata)
+        if self._track_args["method"] == "trackastra":
+            self._track_trackastra(saved_metadata)
+            return
         self._track_sequence(*self._resolve_tracking_distances())
+
+    def _check_trackastra_ready(self, saved_metadata):
+        if self._trackastra_model is None:
+            raise ValueError("Supply a model from load_trackastra_model to run Trackastra.")
+        if (self.mitotic_events or self.apoptotic_events or self.blocked_cells
+                or saved_metadata is not None and
+                (saved_metadata.mito_cells or saved_metadata.apo_cells or saved_metadata.blocked_cells)):
+            raise ValueError("Trackastra requires detections without saved or active curator annotations.")
+
+    def _track_trackastra(self, saved_metadata):
+        self._check_trackastra_ready(saved_metadata)
+        expected_shape = (self.slices, *self.stack_dims)
+        masks = read_split_times(self.path_to_save, self.source_indices, extension=".npy",
+                                 expected_shape=expected_shape)
+        images = read_split_times(
+            self.path_to_data, range(self.total_times), channels=[self.analysis_channel],
+            axes=self._batch_args["axes"], image_files=self.image_files,
+        )[:, :, 0]
+        if self.slices == 1:
+            images, masks = images[:, 0], masks[:, 0]
+        graph = trackastra_solution_graph(
+            images, masks, self._trackastra_model, mode=self._track_args["mode"],
+            batch_size=self._track_args["batch_size"], delta_t=self._track_args["delta_t"],
+        )
+        plan = plan_trackastra_graph(masks, graph)
+        changes = plan.logical_label_changes()
+        substitute_labels(0, len(changes), self.path_to_save, changes,
+                          self.source_indices, expected_shape=expected_shape)
+        metadata = self.init_metadata() if saved_metadata is None else saved_metadata
+        metadata.args["track_args"] = self._track_args.copy()
+        save_metadata(metadata, self.path_to_save)
+        self.metadata = metadata
+        self.trackastra_division_proposals = plan.division_proposals
 
     def _resolve_tracking_distances(self):
         if self._track_args["method"] == "lap":

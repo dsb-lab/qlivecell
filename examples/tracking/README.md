@@ -6,6 +6,8 @@ use separate temporary result directories. Begin with a method or compare
 the three on the same input. [Tracking API and settings](../../docs/tracking-and-curation.md) ·
 [Data provenance and optional real examples](fixtures/README.md)
 
+The optional Trackastra backend has its own [configuration and native mask guide](trackastra.md).
+
 | Notebook | What to explore |
 | --- | --- |
 | [Greedy](greedy.ipynb) | Mutual nearest neighbors, calibrated displacement limits, center choice and fresh identities. |

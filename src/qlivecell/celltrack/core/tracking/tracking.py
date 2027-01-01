@@ -8,6 +8,7 @@ from .greedy import greedy_tracking, track_greedy
 from .hungarian import (_HUNGARIAN_COST_NAMES, _hungarian_cost_weights,
                         hungarian_tracking, track_hungarian)
 from .lap import assignment_arguments, lap_arguments
+from .trackastra import trackastra_arguments
 
 
 _TRACKING_CENTER_KEYS = ("center_method", "center_scope", "plane_selection")
@@ -110,7 +111,7 @@ def tracking_distances(voxel_size, track_args, slices):
 """
 checks necessary arguments.
 """
-def check_tracking_args(tracking_arguments, available_tracking=("greedy", "hungarian", "lap")):
+def check_tracking_args(tracking_arguments, available_tracking=("greedy", "hungarian", "lap", "trackastra")):
     if "method" not in tracking_arguments.keys():
         printfancy("No tracking method provided. Using greedy algorithm (if needed)")
         printfancy()
@@ -134,6 +135,8 @@ fills rest of arguments
 
 def fill_tracking_args(tracking_arguments):
     tracking_method = tracking_arguments["method"]
+    if tracking_method == "trackastra":
+        return trackastra_arguments(tracking_arguments)
     if tracking_method in ("lap", "assignment"):
         result = lap_arguments(tracking_arguments)
         if not any(key in result for key in _TRACKING_CENTER_KEYS):
