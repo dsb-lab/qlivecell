@@ -1,0 +1,4 @@
+method,cells_per_observation,warm_track_seconds,peak_process_rss_mib
+greedy,24,0.002038699996774085,340.9765625
+hungarian,24,0.0032683989993529394,340.828125
+lap,24,0.0018886769976234064,310.25

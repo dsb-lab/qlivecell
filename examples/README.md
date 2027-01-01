@@ -13,6 +13,10 @@ particular checkpoints and optional environments.
 | Track 3D identities from independently segmented planes | [Generate synthetic stacks](artifitial_data/generate_3D_agent_based_data.py) · [Run and curate](artifitial_data/segmentation_tracking_3D.py) |
 | Import arrays or native labels from NPY, TIFF and directories | [Five import notebooks](import_segmentation/README.md) |
 | Transform intensity, channels or sampling | [Preprocessing notebook index](preprocessing/README.md#notebook-index) |
+| Learn temporal tracking | [Complete tracking notebook catalogue](tracking/README.md) |
+| Track with mutual nearest neighbors | [Greedy](tracking/greedy.ipynb) |
+| Inspect historical Hungarian cost matrices | [Historical Hungarian](tracking/hungarian.ipynb) |
+| Compare Greedy, Hungarian and LAP on fixed masks | [Tracking comparison](tracking/tracking_comparison.ipynb) |
 | Run native LAP tracking with explicit nonmatches | [Native LAP](tracking/native_assignment.ipynb) |
 | Compare native LAP cost terms | [Notebook](tracking/assignment_costs.ipynb) |
 | Compare calibrated LAP distance metrics | [Notebook](tracking/assignment_distance_metrics.ipynb) |

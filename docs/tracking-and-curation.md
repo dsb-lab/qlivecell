@@ -1,5 +1,10 @@
 # Tracking and curation
 
+The [tracking notebook catalogue](../examples/tracking/README.md) includes worked
+examples for [Greedy](../examples/tracking/greedy.ipynb),
+[historical Hungarian](../examples/tracking/hungarian.ipynb) and
+[comparison on identical masks](../examples/tracking/tracking_comparison.ipynb).
+
 ## Track saved observations
 
 `cellSegTrack(...).track()` links instances in saved native segmentations.

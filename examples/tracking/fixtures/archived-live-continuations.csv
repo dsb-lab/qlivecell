@@ -1,0 +1,11 @@
+scene,method,continuation_tp,continuation_false,continuation_missed,fragmented,continuation_expected,seconds,provenance
+JIM767_25_L5 early,assignment,969,25,36,18,1005,0.0027043650043196976,
+JIM767_25_L5 early,qlivecell_greedy_centroid,986,42,19,9,1005,,TRACK-00 exact same points
+JIM767_25_L5 early,qlivecell_hungarian_distance,1003,44,2,2,1005,,TRACK-00 exact same points
+JIM767_25_L5 middle,assignment,6374,208,52,45,6426,0.022049172956030816,
+JIM767_25_L5 middle,qlivecell_greedy_centroid,6112,202,314,158,6426,,TRACK-00 exact same points
+JIM767_25_L5 early dropout,assignment,929,25,56,31,985,0.003409356053452939,
+JIM767_25_L5 early dropout,qlivecell_greedy_centroid,946,42,39,24,985,,TRACK-00 exact same points
+JIM762_L4 XY,assignment,398,27,24,17,422,0.0015918579883873463,
+JIM762_L4 XY,qlivecell_greedy_centroid,398,28,24,17,422,,TRACK-00 exact same points
+JIM762_L4 XY,qlivecell_hungarian_distance,413,33,9,9,422,,TRACK-00 exact same points
