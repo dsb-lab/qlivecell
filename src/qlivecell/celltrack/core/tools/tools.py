@@ -102,6 +102,21 @@ def check_channel_indices(channels, channel_count, name):
     return [int(channel) for channel in channels]
 
 
+def _check_option_aliases(options, aliases):
+    """Keep the supplied spelling, preferring the canonical key when both agree."""
+    resolved = options.copy()
+    for canonical, historical in aliases.items():
+        if canonical in resolved and historical in resolved:
+            value = resolved[canonical]
+            previous = resolved[historical]
+            both_boolean = isinstance(value, (bool, np.bool_)) == isinstance(previous, (bool, np.bool_))
+            if value is not previous and not (both_boolean and np.isscalar(value)
+                                               and np.isscalar(previous) and value == previous):
+                raise ValueError(f"Conflicting values for {canonical!r} and its alias {historical!r}.")
+            del resolved[historical]
+    return resolved
+
+
 def check_and_fill_error_correction_args(error_correction_args):
     new_error_correction_args = {
         "backup_steps": 10,

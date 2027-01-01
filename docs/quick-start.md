@@ -30,7 +30,7 @@ experiment = cellSegTrack(
     "results",
     batch_args={"axes": "TYX"},
     segmentation_args={"method": "watershed2D", "threshold": 60},
-    tracking_args={"method": "greedy", "distance_th_units": "px"},
+    tracking_args={"method": "greedy", "lateral_distance_units": "px"},
 )
 experiment.run()
 ```

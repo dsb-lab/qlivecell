@@ -31,8 +31,8 @@ concatenation3D_args = {"do_3Dconcatenation": False}
 # The TIFFs lack physical pixel sizes, so track in native pixels.
 tracking_args = {
     "method": "greedy",
-    "distance_th": 50.0,
-    "distance_th_units": "px",
+    "max_lateral_displacement": 50.0,
+    "lateral_distance_units": "px",
 }
 
 # Display channel 0 with its mask overlay and center dots.

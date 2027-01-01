@@ -15,6 +15,8 @@ qlivecell is open-source Python software for segmenting, tracking and curating i
 
 Use `qlivecell.analysis` to measure and filter instances, explore size thresholds, edit masks and derive sampling regions on the native grid. [API reference](examples/analysis/API_REFERENCE.md) · [Educational notebooks](examples/analysis/README.md#run-the-examples)
 
+Use `qlivecell.registration` to estimate subpixel translations on equal native 2D and 3D grids, compose pull maps and register calibrated TIFF acquisitions. Optional estimators include VT, SimpleITK and experimental deformable methods. Transform bundles can be saved independently of resampled images. [Registration guide and notebooks](examples/registration/README.md)
+
 ## Install from a checkout
 
 Use Python 3.11 or later in a dedicated environment.
@@ -37,7 +39,7 @@ experiment = cellSegTrack(
     "results",
     batch_args={"axes": "TYX"},
     segmentation_args={"method": "watershed2D", "threshold": 60},
-    tracking_args={"method": "greedy", "distance_th_units": "px"},
+    tracking_args={"method": "greedy", "lateral_distance_units": "px"},
 )
 experiment.run()
 ```

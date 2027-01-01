@@ -4,43 +4,62 @@
 
 `cellSegTrack(...).track()` links instances in saved native segmentations.
 `run()` tracks automatically when an experiment has at least two observations.
-Each tracking method compares consecutive observations. An empty observation
-is a valid outcome. Objects after an empty observation receive new identities.
-The trackers do not bridge empty observations or infer divisions or biological
-death from missing detections. Manual links and events are recorded during
-curation.
+Tracking compares consecutive observations by default. An empty observation
+is valid. Native LAP can optionally reconnect an eligible identity across
+[missing observations](#reconnect-across-missing-observations). A missing
+detection carries no division or death annotation. Manual links and events
+are recorded during curation.
 
 For calibrated hard gates and explicit unmatched costs, choose
-[native LAP](#native-linear-assignment-lap). The table gives the historical
-Greedy and Hungarian settings.
+[native LAP](#native-linear-assignment-lap). The table gives the settings for
+Greedy and historical Hungarian.
 
 | Setting | Greedy | Hungarian |
 | --- | --- | --- |
 | `method` | `"greedy"` (default when omitted) | `"hungarian"` |
-| Lateral units | `distance_th_units="um"`, also `"px"` | `distance_units="um"`, also `"px"` |
-| Lateral cutoff | `distance_th=7.5`, finite positive and strict | Distance is a cost term with no lateral cutoff. |
-| Axial limit | `z_th=2.0`, `z_th_units="um"` | Same defaults when distance is active. |
-| Axial units | `"um"` or whole `"planes"`, with a finite nonnegative limit. Equality is allowed. | Same when distance is active. |
-| Costs | Mutual nearest neighbors | Munkres assignment with `cost_attributes=["distance", "volume", "shape"]` and `cost_ratios=[0.6, 0.2, 0.2]`. |
+| Lateral units | `lateral_distance_units="um"`, also `"px"` | `lateral_distance_units="um"`, also `"px"` |
+| Lateral cutoff | `max_lateral_displacement=7.5`, finite positive and strict | Distance is a cost term with no lateral cutoff. |
+| Axial threshold | `max_axial_displacement=2.0` is a hard limit. | `axial_penalty_threshold=2.0` activates a penalty when distance has a nonzero weight. |
+| Axial units | `axial_distance_units="um"` or `"planes"`. Displacement equal to the threshold is allowed. | Same units. The penalty applies above the threshold. |
+| Costs | Mutual nearest neighbors | Munkres assignment with `cost_weights={"distance": 0.6, "representative_plane_area": 0.2, "outline_distance": 0.2}`. |
 
 Physical lateral distances use the individual Y and X pixel sizes.
 Physical axial comparison uses Z spacing. Single-plane images need no
 axial calibration. With the Hungarian distance term omitted or zero-weighted,
 the distance calculation and its calibration requirements are inactive.
 
-Greedy excludes pairs whose axial displacement exceeds `z_th` before
+Greedy excludes pairs whose axial displacement exceeds `max_axial_displacement` before
 comparing lateral distances. When the distance term is active, Hungarian
 uses a finite distance cost of 100 for these pairs, so they can still be
-selected. The Hungarian `"volume"` term
-compares pixel counts on representative planes. The `"shape"` term uses
+selected. The Hungarian `"representative_plane_area"` term
+compares pixel counts on representative planes. The `"outline_distance"` term uses
 directed Hausdorff distance between native outlines. Mixing distance,
 outline geometry and pixel counts combines different numerical scales.
+Hungarian weights can be signed and enter the sum at their supplied scale.
 A change in physical calibration can change the best assignment even when
 the ranking by displacement alone is unchanged.
 
 Set acquisition timestamps in `calibration`, with `time_interval_s` or
-`elapsed_times_s`. Timing is used in saved calibration and display;
-association still uses adjacent observation positions. [Calibration reference](images-and-results.md#experiment-calibration)
+`elapsed_times_s`. Timing is used in saved calibration and display. Native LAP can also use it for [constant-velocity prediction](#optional-elapsed-time-motion). [Calibration reference](images-and-results.md#experiment-calibration)
+
+### Reuse historical configurations
+
+| Method | Historical name | Canonical name |
+| --- | --- | --- |
+| Greedy | `distance_th`, `z_th` | `max_lateral_displacement`, `max_axial_displacement` |
+| Greedy | `distance_th_units`, `z_th_units` | `lateral_distance_units`, `axial_distance_units` |
+| Hungarian | `z_th` | `axial_penalty_threshold` |
+| Hungarian and LAP | `distance_units`, `z_th_units` | `lateral_distance_units`, `axial_distance_units` |
+| Hungarian | `cost_attributes` with `cost_ratios` | `cost_weights` mapping |
+| Hungarian cost terms | `"volume"`, `"shape"` | `"representative_plane_area"`, `"outline_distance"` |
+| LAP | `method="assignment"` | `method="lap"` |
+
+Either spelling remains accepted where listed. When both parameter names
+are supplied, their values must agree. Equivalent Hungarian vector and
+mapping configurations may be supplied together. The original vectors
+take precedence in this case, retaining their numerical types and
+the last weight for repeated cost names. Resolved settings can be reused
+and reopening requires no metadata migration.
 
 ## Choose tracking centers
 
@@ -62,7 +81,7 @@ have fractional Z. The existing `"um"` and native distance units determine
 whether calibration is needed when comparing centers. Specifying
 `plane_selection` together with `center_scope="volume"` raises an error.
 Hungarian center settings require an active distance cost. For active
-`"volume"` or `"shape"` costs, Hungarian still uses the original
+`"representative_plane_area"` or `"outline_distance"` costs, Hungarian still uses the original
 fluorescence-selected section for representative pixel counts and outlines.
 
 Omitting all three center keys keeps historical fluorescence-weighted
@@ -119,7 +138,7 @@ Choose `method="lap"` and supply `max_lateral_displacement`,
 `max_axial_displacement` and `unmatched_cost`. The default center for this
 method is volumetric geometric. Explicit TRACK-05 settings can select a
 different center. The displacement limits are inclusive. Lateral units
-are `distance_units="um"` or `"px"`, and axial units are `z_th_units="um"`
+are `lateral_distance_units="um"` or `"px"`, and axial units are `axial_distance_units="um"`
 or `"planes"`. An optional `max_displacement` adds a Euclidean limit and
 requires compatible axial and lateral units in stacks. This opt-in method
 combines explicit hard gates with the ability to leave either endpoint
@@ -221,3 +240,36 @@ experiments with their alternative-cost strategies are separate from this
 implementation.
 
 [Component assignment notebook](../examples/tracking/assignment_components.ipynb)
+
+### Optional elapsed-time motion
+
+With `motion_model="constant_velocity"` and `method="lap"`, velocity is
+estimated from the last two observed centers and their elapsed times. A track
+with one detection uses its last observed position. The prediction supplies
+the position for displacement gates and distance costs. Acquired masks
+supply overlap and size. Both LAP solvers support this option.
+
+Constant velocity requires finite, strictly increasing acquisition times in
+seconds, including at observations with no detections. Supply acquisition
+timestamps or a calibrated regular interval. `motion_model="last"` is the
+default.
+
+Prediction still changes the spatial gate when the distance cost has zero weight.
+
+[Elapsed-time motion notebook](../examples/tracking/elapsed_time_motion.ipynb)
+
+### Reconnect across missing observations
+
+Set `max_missing_observations` to a positive count to enable gap reconnection.
+Current adjacent LAP links have priority. Unassigned detections and lost
+identities can reconnect only when each has exactly one eligible partner.
+No detection is inserted for a missing observation. An optional
+`max_gap_seconds` caps the time between the two real observations.
+
+The position-based gap score uses the selected LAP distance metric and power
+plus an explicit, finite, nonnegative `gap_cost_penalty`. Gap closing is disabled
+when `max_missing_observations` is omitted or zero. If the ordinary LAP distance
+weight is zero, explicitly select both `gap_distance_metric` and `gap_distance_cost`
+as strings using the same options as ordinary LAP distance scoring.
+The original spatial limits also apply to gap candidates.
+For details and an editable example see the [gap notebook](../examples/tracking/gap_reconnection.ipynb).

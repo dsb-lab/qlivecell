@@ -120,9 +120,9 @@ from .core.tools.tools import (check_and_fill_error_correction_args, check_chann
                                compute_distance_xyz_jit, compute_dists_jit,
                                compute_distance_xy_jit)
 
-from .core.tracking.greedy import greedy_tracking
-from .core.tracking.hungarian import _hungarian_cost_weights, hungarian_tracking
-from .core.tracking.lap import assignment_correspondence, assignment_distances
+from .core.tracking.greedy import greedy_tracking, track_greedy
+from .core.tracking.hungarian import _hungarian_cost_weights, hungarian_tracking, track_hungarian
+from .core.tracking.lap import assignment_correspondence, assignment_distances, lap_distances, track_lap
 from .core.tracking.tracking import (
     _TRACKING_CENTER_KEYS, _tracking_center_options, check_tracking_args,
     fill_tracking_args, tracking_distances,
@@ -1654,16 +1654,17 @@ class cellSegTrack(object):
 
     def _resolve_tracking_distances(self):
         if self._track_args["method"] == "lap":
-            return assignment_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
+            return lap_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
         return tracking_distances(self.calibration["voxel_size_um"], self._track_args, self.slices)
 
     def _get_tracking_features(self, labels, times):
+        observation_indices = times
         axes = self._batch_args["axes"]
         dtype = self._batch_args["dtype"]
         intensity_range = self._batch_args["intensity_range"]
         if not any(key in self._track_args for key in _TRACKING_CENTER_KEYS):
             images = read_split_times(
-                self.path_to_data, times, axes=axes, dtype=dtype,
+                self.path_to_data, observation_indices, axes=axes, dtype=dtype,
                 intensity_range=intensity_range, image_files=self.image_files,
             )
             Labels, Outlines, Masks = prepare_labels_stack_for_tracking(labels)
@@ -1679,121 +1680,138 @@ class cellSegTrack(object):
         images = None
         if center_method == "weighted" or plane_selection == "maximum_fluorescence":
             images = read_split_times(
-                self.path_to_data, times, channels=[self.analysis_channel],
+                self.path_to_data, observation_indices, channels=[self.analysis_channel],
                 axes=axes, image_files=self.image_files,
             )[:, :, 0]
         legacy_images = images
         if (use_volume or use_shape) and (legacy_images is None or dtype is not None):
             legacy_images = read_split_times(
-                self.path_to_data, times, channels=[self.analysis_channel], axes=axes,
+                self.path_to_data, observation_indices, channels=[self.analysis_channel], axes=axes,
                 dtype=dtype, intensity_range=intensity_range, image_files=self.image_files,
             )[:, :, 0]
 
-        TLabels, TOutlines, TMasks, TCenters = [], [], [], []
+        labels_by_observation, outlines_by_observation, masks_by_observation, centers_by_observation = [], [], [], []
         for t, raster in enumerate(labels):
             image = None if images is None else images[t]
             legacy_image = None if legacy_images is None else legacy_images[t]
             ids, outlines, masks, centers = _tracking_observation_features(
                 raster, image, legacy_image, center_options, use_volume=use_volume, use_shape=use_shape,
             )
-            TLabels.append(ids)
-            TOutlines.append(outlines)
-            TMasks.append(masks)
-            TCenters.append(centers)
-        return TLabels, TOutlines, TMasks, TCenters
+            labels_by_observation.append(ids)
+            outlines_by_observation.append(outlines)
+            masks_by_observation.append(masks)
+            centers_by_observation.append(centers)
+        return labels_by_observation, outlines_by_observation, masks_by_observation, centers_by_observation
 
-    def _assignment_observations(self, expected_shape):
-        for t, source_index in enumerate(self.source_indices):
+    def _lap_observations(self, expected_shape):
+        elapsed_times_s = self.calibration.get("elapsed_times_s")
+        time_interval_s = self.calibration.get("time_interval_s")
+        for observation_index, source_index in enumerate(self.source_indices):
             labels = read_split_times(self.path_to_save, [source_index], extension=".npy", expected_shape=expected_shape)
-            ids, _, _, centers = self._get_tracking_features(labels, range(t, t + 1))
-            yield ids[0], centers[0], labels[0], None
+            ids, _, _, centers = self._get_tracking_features(labels, range(observation_index, observation_index + 1))
+            if elapsed_times_s is not None:
+                elapsed_time_s = elapsed_times_s[observation_index]
+            elif time_interval_s is not None:
+                elapsed_time_s = observation_index * time_interval_s
+            else:
+                elapsed_time_s = None
+            yield ids[0], centers[0], labels[0], elapsed_time_s
+
+    _assignment_observations = _lap_observations
 
     def _track_sequence(self, lateral_scale, dist_th, z_th, z_scale):
         printfancy("computing tracking...")
         expected_shape = (self.slices, *self.stack_dims)
         if self._track_args["method"] == "lap":
-            distances = (lateral_scale, dist_th, z_th, z_scale)
-            changes = assignment_correspondence(self._assignment_observations(expected_shape), self._track_args,
-                                                distances, slices=self.slices)
-            substitute_labels(0, len(changes), self.path_to_save, [_as_label_changes(change) for change in changes],
-                              self.source_indices, expected_shape=expected_shape)
+            distance_calibration = (lateral_scale, dist_th, z_th, z_scale)
+            label_changes = track_lap(
+                self._lap_observations(expected_shape), self._track_args,
+                distance_calibration, n_z_planes=self.slices,
+            )
+            substitute_labels(
+                0, len(label_changes), self.path_to_save,
+                [_as_label_changes(change) for change in label_changes],
+                self.source_indices, expected_shape=expected_shape,
+            )
             return
-        totalsize = self.total_times
-        bsize = 2
-        boverlap = 1
-        rounds = np.int32(np.ceil((totalsize) / (bsize - boverlap)))
-        maxlab = 0
-        label_correspondance_T = []
+        total_observations = self.total_times
+        window_size = 2
+        window_overlap = 1
+        windows = np.int32(np.ceil((total_observations) / (window_size - window_overlap)))
+        max_label = 0
+        label_changes_by_observation = []
         printfancy("")
-        for bnumber in range(rounds):
-            first = (bsize * bnumber) - (boverlap * bnumber)
-            last = first + bsize
-            last = min(last, totalsize)
+        for window_index in range(windows):
+            first = (window_size * window_index) - (window_overlap * window_index)
+            last = first + window_size
+            last = min(last, total_observations)
 
             printfancy(
                 "######   CURRENT TIME = (%d - %d)/%d   ######"
                 % (first + 1, last, self.total_times)
             )
-            times = range(first, last)
-            if len(times) <= boverlap:
+            observation_indices = range(first, last)
+            if len(observation_indices) <= window_overlap:
                 continue
 
-            if bnumber == 0:
+            if window_index == 0:
                 labels = read_split_times(
                     self.path_to_save,
-                    (self.source_indices[t] for t in times),
+                    (self.source_indices[index] for index in observation_indices),
                     extension=".npy",
                     expected_shape=expected_shape,
                 )
-                label_correspondance_T.append(_as_label_changes([]))
+                label_changes_by_observation.append(_as_label_changes([]))
             else:
                 # Carry the tracked overlap forward while leaving the saved rasters intact.
                 labels[0] = labels[1]
                 labels[1] = read_split_times(
                     self.path_to_save,
-                    [self.source_indices[times[-1]]],
+                    [self.source_indices[observation_indices[-1]]],
                     extension=".npy",
                     expected_shape=expected_shape,
                 )[0]
 
-            TLabels, TOutlines, TMasks, TCenters = self._get_tracking_features(labels, times)
+            (
+                labels_by_observation, outlines_by_observation, masks_by_observation, centers_by_observation,
+            ) = self._get_tracking_features(labels, observation_indices)
 
             if self._track_args["method"] == "greedy":
-                FinalLabels, _label_correspondance = greedy_tracking(
-                    TLabels,
-                    TCenters,
+                tracked_labels, label_correspondence = track_greedy(
+                    labels_by_observation,
+                    centers_by_observation,
                     lateral_scale,
                     dist_th,
                     z_th,
-                    lab_max=maxlab,
-                    z_scale=z_scale,
+                    max_label=max_label,
+                    axial_scale=z_scale,
                 )
             elif self._track_args["method"] == "hungarian":
-                FinalLabels, _label_correspondance = hungarian_tracking(
-                    TLabels,
-                    TCenters,
-                    TOutlines,
-                    TMasks,
+                tracked_labels, label_correspondence = track_hungarian(
+                    labels_by_observation,
+                    centers_by_observation,
+                    outlines_by_observation,
+                    masks_by_observation,
                     lateral_scale,
                     z_th,
                     self._track_args,
-                    lab_max=maxlab,
-                    z_scale=z_scale,
+                    max_label=max_label,
+                    axial_scale=z_scale,
                 )
 
             label_changes = _as_label_changes([
-                [source, target] for source, target in _label_correspondance[1]
+                [source, target] for source, target in label_correspondence[1]
                 if source != target
             ])
             if len(label_changes):
                 labels[1] = replace_labels_t(labels[1], label_changes)
-            label_correspondance_T.append(label_changes)
-            for labels_t in FinalLabels:
-                maxlab = max(maxlab, max(labels_t, default=0))
+            label_changes_by_observation.append(label_changes)
+            for observation_labels in tracked_labels:
+                max_label = max(max_label, max(observation_labels, default=0))
             printclear(1)
 
         substitute_labels(
-            0, len(label_correspondance_T), self.path_to_save, label_correspondance_T,
+            0, len(label_changes_by_observation), self.path_to_save, label_changes_by_observation,
             self.source_indices, expected_shape=expected_shape,
         )
 

@@ -17,6 +17,9 @@ particular checkpoints and optional environments.
 | Compare native LAP cost terms | [Notebook](tracking/assignment_costs.ipynb) |
 | Compare calibrated LAP distance metrics | [Notebook](tracking/assignment_distance_metrics.ipynb) |
 | Compare dense and connected-component LAP solvers | [Notebook](tracking/assignment_components.ipynb) |
+| Predict native LAP positions with calibrated acquisition times | [Elapsed-time motion](tracking/elapsed_time_motion.ipynb) |
+| Inspect conservative native LAP gap reconnection | [Notebook](tracking/gap_reconnection.ipynb) |
+| Register native 2D images, 3D stacks or calibrated TIFF acquisitions | [Standalone registration guide and notebooks](registration/README.md) |
 | Choose centers for temporal tracking | [Tracking centers notebook](tracking/tracking_centers.ipynb) |
 | Choose an association or correction method across Z | [Cross-Z notebooks](concatenation3D/README.md) |
 | Segment a field or volume with tiles | [Native and external tiling](tiling/README.md) |

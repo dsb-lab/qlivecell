@@ -38,14 +38,13 @@ concatenation3D_args = {
 }
 
 # Use the OME pixel sizes. The distance cost penalizes moves beyond one Z step.
-# The "volume" cost uses representative-plane mask area.
+# The representative-plane area cost uses representative-plane mask area.
 tracking_args = {
     "method": "hungarian",
-    "distance_units": "um",
-    "z_th": 8.0,
-    "z_th_units": "um",
-    "cost_attributes": ["distance", "volume"],
-    "cost_ratios": [0.7, 0.3],
+    "lateral_distance_units": "um",
+    "axial_penalty_threshold": 8.0,
+    "axial_distance_units": "um",
+    "cost_weights": {"distance": 0.7, "representative_plane_area": 0.3},
 }
 
 # Show channel 0 with masks and center dots. Scroll to move through Z.

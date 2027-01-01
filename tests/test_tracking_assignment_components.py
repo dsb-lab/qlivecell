@@ -98,14 +98,14 @@ def test_extreme_geometry_uses_dense_fallback(radius, scale):
 
 def test_pruning_equality_disconnects_independent_groups(monkeypatch):
     sizes = []
-    actual = assignment._assignment_components
+    actual = assignment._lap_components
 
     def inspect(n, m, row, col):
         groups = actual(n, m, row, col)
         sizes.extend(map(len, groups))
         return groups
 
-    monkeypatch.setattr(assignment, '_assignment_components', inspect)
+    monkeypatch.setattr(assignment, '_lap_components', inspect)
     row, col = np.array([0, 0, 1]), np.array([0, 1, 1])
     costs = np.array([.125, .5, .25])
     assert assignment._component_assignment_pairs(2, 2, row, col, costs, .25) == [(0, 0), (1, 1)]
