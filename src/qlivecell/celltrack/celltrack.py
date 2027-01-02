@@ -123,7 +123,11 @@ from .core.tools.tools import (check_and_fill_error_correction_args, check_chann
 from .core.tracking.greedy import greedy_tracking, track_greedy
 from .core.tracking.hungarian import _hungarian_cost_weights, hungarian_tracking, track_hungarian
 from .core.tracking.lap import assignment_correspondence, assignment_distances, lap_distances, track_lap
-from .core.tracking.trackastra import plan_trackastra_graph, trackastra_solution_graph
+from .core.tracking.trackastra import (
+    _check_trackastra_dimensions,
+    plan_trackastra_graph,
+    trackastra_solution_graph,
+)
 from .core.tracking.tracking import (
     _TRACKING_CENTER_KEYS, _tracking_center_options, check_tracking_args,
     fill_tracking_args, tracking_distances,
@@ -1689,6 +1693,8 @@ class cellSegTrack(object):
                 or saved_metadata is not None and
                 (saved_metadata.mito_cells or saved_metadata.apo_cells or saved_metadata.blocked_cells)):
             raise ValueError("Trackastra requires detections without saved or active curator annotations.")
+        spatial_shape = self.stack_dims if self.slices == 1 else (self.slices, *self.stack_dims)
+        _check_trackastra_dimensions(self._trackastra_model, spatial_shape)
 
     def _track_trackastra(self, saved_metadata):
         self._check_trackastra_ready(saved_metadata)

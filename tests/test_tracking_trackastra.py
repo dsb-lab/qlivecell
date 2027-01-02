@@ -154,9 +154,9 @@ class Backend:
         return self.graph, np.zeros_like(masks)
 
 
-def runtime_model(backend):
+def runtime_model(backend, *, checkpoint="ctc"):
     return TrackastraModel(
-        backend, "ctc", "a" * 64, "0.5.6", "cpu",
+        backend, checkpoint, "a" * 64, "0.5.6", "cpu",
         model_config_sha256="b" * 64, train_config_sha256="c" * 64,
     )
 
@@ -213,6 +213,56 @@ def test_trackastra_preflight_leaves_result_bytes_unchanged(tmp_path, run_movie,
     assert segmented == backend.calls == []
 
 
+@pytest.fixture
+def volumetric_movie(tmp_path, run_movie):
+    _, labels, _, _ = run_movie
+    labels = np.repeat(labels, 2, axis=1)
+    images = np.where(labels > 0, 1000, 10).astype(np.uint16)
+    source = tmp_path / "volume.ome.tif"
+    tifffile.imwrite(source, images, ome=True, photometric="minisblack", metadata={"axes": "TZYX"})
+    return source, labels
+
+
+@pytest.mark.parametrize("entry_point", ["run", "track"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_trackastra_dimension_preflight(tmp_path, volumetric_movie, monkeypatch, entry_point, existing):
+    source, labels = volumetric_movie
+    results = tmp_path / "results"
+    if existing:
+        cellSegTrack(source, str(results)).import_segmentation(labels, axes="TZYX", label_scope="stack")
+    backend = Backend(2, Graph())
+    model = runtime_model(backend, checkpoint="general_2d")
+    experiment = cellSegTrack(source, str(results), tracking_args=dict(method="trackastra", model=model))
+    assert experiment.slices == 2
+    source_bytes = source.read_bytes()
+    before = {path.relative_to(results): (path.read_bytes(), path.stat().st_mtime_ns)
+              for path in results.rglob("*") if path.is_file()}
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("The dimensionality check must precede segmentation, full input reads and tracking.")
+
+    monkeypatch.setattr(experiment, "segment", unexpected_call)
+    monkeypatch.setattr("qlivecell.celltrack.celltrack.read_split_times", unexpected_call)
+    monkeypatch.setattr(backend, "track", unexpected_call)
+    with pytest.raises(ValueError, match=r"2D Trackastra checkpoint 'general_2d'.*Z plane count is 2"):
+        getattr(experiment, entry_point)()
+
+    after = {path.relative_to(results): (path.read_bytes(), path.stat().st_mtime_ns)
+             for path in results.rglob("*") if path.is_file()}
+    assert after == before
+    assert source.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize("slices", [1, 2])
+def test_trackastra_array_adapter_rejects_zyx_for_2d_checkpoint(slices):
+    masks = np.ones((2, slices, 3, 4), dtype=np.uint16)
+    backend = Backend(2, Graph())
+    model = runtime_model(backend, checkpoint="general_2d")
+    with pytest.raises(ValueError, match=rf"2D Trackastra checkpoint 'general_2d'.*Z plane count is {slices}"):
+        trackastra_solution_graph(masks, masks, model)
+    assert not backend.calls
+
+
 def test_trackastra_run_completes_on_a_fresh_destination_and_reopens(tmp_path, run_movie):
     source, labels, segmentation, segmented = run_movie
     original = source.read_bytes()
@@ -243,6 +293,25 @@ def test_trackastra_run_completes_on_a_fresh_destination_and_reopens(tmp_path, r
     np.testing.assert_array_equal(
         np.stack([np.load(results / f"{index}.npy") for index in range(len(labels))]), actual,
     )
+
+
+def test_single_observation_run_skips_trackastra_dimension_check(tmp_path, volumetric_movie):
+    movie, labels = volumetric_movie
+    source = tmp_path / "single-volume.ome.tif"
+    tifffile.imwrite(source, tifffile.imread(movie)[0], ome=True, photometric="minisblack",
+                     metadata={"axes": "ZYX"})
+    backend = Backend(2, Graph())
+    model = runtime_model(backend, checkpoint="general_2d")
+    results = tmp_path / "single-volume-results"
+    experiment = cellSegTrack(
+        source, str(results),
+        segmentation_args=dict(method="custom3D", model=lambda volume: labels[0]),
+        tracking_args=dict(method="trackastra", model=model),
+    )
+    assert experiment.total_times == 1 and experiment.slices == 2
+    experiment.run()
+    assert not backend.calls
+    np.testing.assert_array_equal(np.load(results / "0.npy") > 0, labels[0] > 0)
 
 
 def test_single_observation_trackastra_run_does_not_require_a_model(tmp_path, run_movie):

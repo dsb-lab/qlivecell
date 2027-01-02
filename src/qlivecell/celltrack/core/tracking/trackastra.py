@@ -222,6 +222,17 @@ def apply_trackastra_graph(native_masks, graph):
     return tracked, plan
 
 
+def _check_trackastra_dimensions(model, spatial_shape):
+    """Check a native YX or ZYX input against the loaded checkpoint."""
+    dimensions = model.backend.transformer.config["coord_dim"]
+    if dimensions == 2 and len(spatial_shape) == 3:
+        raise ValueError(
+            f"The 2D Trackastra checkpoint {model.checkpoint!r} requires a native 2D acquisition. "
+            f"The acquisition's Z plane count is {spatial_shape[0]}."
+        )
+    return dimensions
+
+
 def trackastra_solution_graph(images, native_masks, model, *, mode="greedy", batch_size=1, delta_t=1):
     """Call the supported upstream model API and return its association graph."""
     masks = _native_acquisition(native_masks)
@@ -234,9 +245,7 @@ def trackastra_solution_graph(images, native_masks, model, *, mode="greedy", bat
     settings = trackastra_arguments(dict(model=model, mode=mode, batch_size=batch_size, delta_t=delta_t))
     if model is None:
         raise ValueError("Supply a model from load_trackastra_model to run Trackastra.")
-    dimensions = model.backend.transformer.config["coord_dim"]
-    if dimensions == 2 and masks.ndim == 4:
-        raise ValueError("This Trackastra checkpoint requires a native 2D acquisition.")
+    dimensions = _check_trackastra_dimensions(model, masks.shape[1:])
     if dimensions == 3 and masks.ndim == 3:
         images, masks = images[:, None], masks[:, None]
     if sum(bool(np.any(frame)) for frame in masks) < 2:
