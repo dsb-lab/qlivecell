@@ -45,8 +45,8 @@ def test_hungarian_rejects_invalid_units(field, units):
 @pytest.mark.parametrize("units", ["um", "planes"])
 @pytest.mark.parametrize("value", [np.nan, np.inf, -1, True, "2", None])
 def test_hungarian_rejects_invalid_active_threshold(units, value):
-    args = tracking.fill_tracking_args({"method": "hungarian", "z_th": value, "z_th_units": units})
-    with pytest.raises(ValueError, match="z_th must be finite and nonnegative"):
+    with pytest.raises(ValueError, match="z_th must be (finite|representable as JSON)"):
+        args = tracking.fill_tracking_args({"method": "hungarian", "z_th": value, "z_th_units": units})
         tracking.tracking_distances((1.5, .30, .20), args, 4)
 
 

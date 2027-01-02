@@ -289,6 +289,8 @@ class cellSegTrack(object):
         # Basic arguments
 
         self.save_cells = True
+        self._editable_batch_loaded = False
+        self._tracking_from_run = False
         self.path_to_data = os.path.abspath(pthtodata)
 
         # Directory in which to save results. If folder does not exist, it will be created on pthtosave
@@ -844,6 +846,7 @@ class cellSegTrack(object):
             self._seg_args["compute_center_method"],
         )
         self.jitcells_selected = self.jitcells
+        self._editable_batch_loaded = True
 
     def run(self):
         if self.total_times > 1 and self._track_args["method"] == "trackastra":
@@ -853,7 +856,12 @@ class cellSegTrack(object):
         self.segment()
 
         if self.total_times > 1:
-            self.track()
+            # run() tracks the segmentation it just wrote before reopening it.
+            self._tracking_from_run = True
+            try:
+                self.track()
+            finally:
+                self._tracking_from_run = False
             printclear(3)
             print("###############           TRACKING FINISHED           ################")
             printfancy()
@@ -1655,6 +1663,13 @@ class cellSegTrack(object):
         return mapping
 
     def track(self):
+        if self._editable_batch_loaded and not self._tracking_from_run:
+            raise ValueError(
+                "This object has a loaded editable batch. To retrack, use a fresh "
+                "cellSegTrack object and a separate results folder containing a copy "
+                "of the uncurated segmentation."
+            )
+
         saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
         if saved_metadata is not None:
             self._check_saved_calibration(saved_metadata)
@@ -1662,6 +1677,10 @@ class cellSegTrack(object):
             self._track_trackastra(saved_metadata)
             return
         self._track_sequence(*self._resolve_tracking_distances())
+        if saved_metadata is not None and not self._tracking_from_run:
+            saved_metadata.args["track_args"] = self._track_args.copy()
+            save_metadata(saved_metadata, self.path_to_save)
+            self.metadata = saved_metadata
 
     def _check_trackastra_ready(self, saved_metadata):
         if self._trackastra_model is None:

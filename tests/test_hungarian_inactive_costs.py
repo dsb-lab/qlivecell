@@ -10,7 +10,8 @@ from qlivecell.celltrack.core.tracking import hungarian, tracking
 
 def solve(centers, outlines, masks, attributes, weights, *, labels=None, scale=(1., 1.), z_scale=1.):
     labels = [[5], [8, 9]] if labels is None else labels
-    args = tracking.fill_tracking_args(dict(method="hungarian", cost_attributes=attributes, cost_ratios=weights))
+    # Exercise the historical solver's cost arithmetic directly.
+    args = dict(method="hungarian", cost_attributes=attributes, cost_ratios=weights)
     with patch.object(hungarian.Munkres, "compute", autospec=True,
                       side_effect=hungarian.Munkres.compute) as assignment:
         final, changes = tracking.hungarian_tracking(

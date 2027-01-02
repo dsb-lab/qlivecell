@@ -66,8 +66,8 @@ def test_greedy_rejects_invalid_units(field, units):
 ])
 @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -1, True, "2", None])
 def test_greedy_rejects_invalid_selected_thresholds(field, units, invalid):
-    args = fill_tracking_args({"method": "greedy", field: invalid, field + "_units": units})
-    with pytest.raises(ValueError, match=field + " must be finite"):
+    with pytest.raises(ValueError, match=field + " must be (finite|representable as JSON)"):
+        args = fill_tracking_args({"method": "greedy", field: invalid, field + "_units": units})
         tracking_distances((1.5, .30, .20), args, 4)
 
 

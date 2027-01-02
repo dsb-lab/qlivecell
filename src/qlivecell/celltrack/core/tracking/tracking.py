@@ -1,5 +1,6 @@
 """Tracking configuration and compatibility imports for the tracking methods."""
 
+import json
 from numbers import Real
 
 from ..tools.tiff_calibration import _physical_value
@@ -128,12 +129,17 @@ def check_tracking_args(tracking_arguments, available_tracking=("greedy", "hunga
     return
 
 
-"""
-fills rest of arguments
-"""
+def _check_json_tracking_args(settings):
+    for option, value in settings.items():
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(f"{option} must be representable as JSON.") from error
+    return settings
 
 
 def fill_tracking_args(tracking_arguments):
+    """Resolve native tracking settings before they can be used or saved."""
     tracking_method = tracking_arguments["method"]
     if tracking_method == "trackastra":
         return trackastra_arguments(tracking_arguments)
@@ -142,7 +148,7 @@ def fill_tracking_args(tracking_arguments):
         if not any(key in result for key in _TRACKING_CENTER_KEYS):
             result.update(center_scope="volume", center_method="geometric")
         _tracking_center_options(result)
-        return result
+        return _check_json_tracking_args(result)
 
     if tracking_method == "hungarian":
         new_tracking_arguments = {
@@ -192,6 +198,9 @@ def fill_tracking_args(tracking_arguments):
             }
         if weights.get("distance", 0.) == 0 and any(key in tracking_arguments for key in _TRACKING_CENTER_KEYS):
             raise ValueError("Tracking center options require an active Hungarian distance cost.")
+        if "cost_ratios" in new_tracking_arguments:
+            for key in ("cost_attributes", "cost_ratios"):
+                new_tracking_arguments[key] = list(new_tracking_arguments[key])
 
-    return new_tracking_arguments
+    return _check_json_tracking_args(new_tracking_arguments)
 

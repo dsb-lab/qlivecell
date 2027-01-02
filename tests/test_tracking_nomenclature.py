@@ -87,10 +87,12 @@ def test_hungarian_weight_conflicts_and_hard_gate_are_rejected():
 
 
 def test_hungarian_equal_weight_forms_keep_legacy_numeric_inputs():
-    ratios = [np.float32(.5), np.float32(-.25)]
+    ratios = [.5, -.25]
     args = fill_tracking_args(dict(method='hungarian', cost_attributes=['distance', 'shape'], cost_ratios=ratios,
                                    cost_weights={'distance': .5, 'outline_distance': -.25}))
-    assert args['cost_ratios'] is ratios
+    assert args['cost_ratios'] == ratios
+    ratios[0] = 3.
+    assert args['cost_ratios'] == [.5, -.25]
     assert 'cost_weights' not in args
 
 

@@ -311,8 +311,9 @@ def test_public_workflow_ignores_filtered_masks_and_reopens_without_model(tmp_pa
     assert reopened.metadata.args["track_args"] == saved and len(backend.calls) == 1
     assert reopened.calibration["elapsed_times_s"] == [0., 1., 3., 7.]
     assert len(reopened.mitotic_events) == 0
+    fresh = cellSegTrack(source, str(target), analysis_channel=1, tracking_args=saved)
     with pytest.raises(ValueError, match="Supply a model"):
-        reopened.track()
+        fresh.track()
 
 
 def test_rejects_nonserializable_settings_and_does_not_import_optional_backend():

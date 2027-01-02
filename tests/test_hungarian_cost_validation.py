@@ -48,21 +48,27 @@ def test_rejects_nonreal_or_nonfinite_weights(weight):
 
 @pytest.mark.parametrize("attributes,ratios", [
     (["distance", "volume", "shape"], [.6, .2, .2]),
-    (("shape",), (Fraction(3, 4),)),
+    (("shape",), (.75,)),
     (np.array(["volume", "shape"]), np.array([2., 0.])),
     (["distance", "shape"], [-1., 3.]),
     ([], []),
     (["shape", "distance", "distance"], [.5, 1., 0.]),
 ])
-def test_valid_vectors_keep_supplied_containers_order_and_weights(attributes, ratios):
+def test_resolved_cost_vectors_preserve_order_and_weight_values(attributes, ratios):
     args = tracking.fill_tracking_args({"method": "hungarian",
                                         "cost_attributes": attributes, "cost_ratios": ratios})
-    assert args["cost_attributes"] is attributes
-    assert args["cost_ratios"] is ratios
+    assert args["cost_attributes"] == list(attributes)
+    assert args["cost_ratios"] == list(ratios)
     observed = tracking._hungarian_cost_weights(args)
     assert observed == dict(zip(attributes, ratios))
     if not isinstance(ratios, np.ndarray):
         assert all(observed[key] is value for key, value in dict(zip(attributes, ratios)).items())
+
+
+@pytest.mark.parametrize("value", [np.float32(.75), Fraction(3, 4)])
+def test_resolver_rejects_nonserializable_legacy_weights(value):
+    with pytest.raises(ValueError, match="cost_ratios must be representable as JSON"):
+        tracking.fill_tracking_args(dict(method="hungarian", cost_attributes=["shape"], cost_ratios=[value]))
 
 
 def test_late_vector_edits_are_revalidated_before_calibration_or_matching():
