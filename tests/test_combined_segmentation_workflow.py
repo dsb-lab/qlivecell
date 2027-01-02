@@ -172,11 +172,17 @@ def test_run_tracking_reopen_navigation_and_display(tmp_path, tracking):
     assert other._image_artist.get_array().shape[:2] == images.shape[-2:]
     plt.close("all")
     saved = result_bytes(destination)
-    with pytest.raises(FileExistsError, match="fresh"):
+    with pytest.raises(ValueError, match="Use a fresh cellSegTrack object for standalone segmentation"):
         tracker.segment()
-    with pytest.raises(FileExistsError, match="fresh"):
-        cellSegTrack(source, str(destination), **options, segmentation_args=sources,
-                     combined_segmentation_args=operation)
+    assert Path(tracker.path_to_save) == destination and result_bytes(destination) == saved
+
+    standalone = cellSegTrack(source, str(destination), **options, segmentation_args=sources,
+                              combined_segmentation_args=operation)
+    standalone.segment()
+    child = Path(standalone.path_to_save)
+    assert child != destination and child.parent == destination.parent
+    for t, ix in enumerate(indices):
+        np.testing.assert_array_equal(np.load(child / f"{ix}.npy") > 0, reference[t] > 0)
     assert result_bytes(destination) == saved
 
 
@@ -270,7 +276,7 @@ def test_failed_raster_or_publication_is_clean(tmp_path, invalid):
         return combined, report
 
     def replace(src, dst):
-        if invalid == "publication" and Path(dst) == destination/"metadata.json":
+        if invalid == "publication" and Path(dst) == Path(tracker.path_to_save) / "metadata.json":
             raise OSError("publication interrupted")
         return original_replace(src, dst)
 
@@ -341,15 +347,20 @@ def test_invalid_plan_does_not_run_an_earlier_source(tmp_path, issue, error, mes
     assert not called and not destination.exists()
 
 
-def test_nonempty_destination_is_preserved_before_opening_source(tmp_path):
+def test_standalone_combination_preserves_nonempty_destination(tmp_path):
+    source, _, _, _, options = fixture_settings(tmp_path)
     destination = tmp_path/"result"
     destination.mkdir()
     original = destination/"unrelated.txt"
     original.write_bytes(b"existing results")
     a = dict(name="a", method="custom2D", model=plane)
     b = dict(a, name="b")
-    with pytest.raises(FileExistsError, match="fresh"):
-        cellSegTrack(tmp_path/"unavailable.tif", str(destination), segmentation_args=[a, b],
-                     combined_segmentation_args=dict(method="complementary", inputs=["a", "b"],
-                                                     output="final", overlap_threshold=.5))
+    a["input_channels"] = b["input_channels"] = [0]
+    experiment = cellSegTrack(source, str(destination), **options, segmentation_args=[a, b],
+                              combined_segmentation_args=dict(method="complementary", inputs=["a", "b"],
+                                                              output="final", overlap_threshold=.5))
+    experiment.segment()
+    child = Path(experiment.path_to_save)
+    assert child != destination and child.parent == destination.parent
+    assert (child / "metadata.json").is_file()
     assert result_bytes(destination) == {"unrelated.txt": b"existing results"}

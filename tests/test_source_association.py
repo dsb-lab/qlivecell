@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import shutil
 from types import SimpleNamespace
@@ -69,6 +70,7 @@ def test_source_association_survives_relocation_and_rebatching(tmp_path, directo
     }
     assert metadata["source"] == expected_source
     tracker.track()
+    results = Path(tracker.path_to_save)
     tracker.load(restore_metadata=False)
     tracker.apoptotic_events.append(List([2, 4]))
     tracker.mitotic_events.append(List([List([0, 1]), List([1, 2]), List([2, 2])]))

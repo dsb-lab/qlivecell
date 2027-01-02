@@ -1,3 +1,4 @@
+from pathlib import Path
 import numpy as np
 import pytest
 from qlivecell.celltrack.core.tracking.assignment import assignment_correspondence
@@ -40,6 +41,7 @@ def test_public_elapsed_motion_gap_reopens_without_inference(tmp_path, solver):
     tracker = cellSegTrack(source,str(destination),tracking_args=args,calibration=acquisition)
     tracker.import_segmentation(labels,axes='TZYX')
     tracker.track()
+    destination = Path(tracker.path_to_save)
     tracked = np.stack([np.load(destination/f'{t}.npy') for t in range(4)])
     np.testing.assert_array_equal(labels > 0, tracked > 0)
     assert np.unique(tracked[tracked > 0]).size == 1

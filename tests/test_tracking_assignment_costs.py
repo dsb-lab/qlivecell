@@ -1,5 +1,6 @@
 from copy import deepcopy
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -112,6 +113,7 @@ def test_mixed_costs_reuse_saved_settings_and_preserve_correspondence(tmp_path, 
             if key in saved_args} == cost_options
 
     tracker.track()
+    destination = Path(tracker.path_to_save)
     tracked = np.stack([np.load(destination / f'{t}.npy') for t in range(3)])
     # Compare every original object mask and its tracked ID, including the
     # continued identities after two observations use exchanged local labels.
@@ -136,6 +138,7 @@ def test_mixed_costs_reuse_saved_settings_and_preserve_correspondence(tmp_path, 
     tracker = cellSegTrack(source, str(repeated), tracking_args=reopened.metadata.args['track_args'])
     assert tracker.import_segmentation(external, axes='TZYX') == mapping
     tracker.track()
+    repeated = Path(tracker.path_to_save)
     assert (repeated / 'metadata.json').read_bytes() == metadata_bytes
     for t in range(3):
         assert (repeated / f'{t}.npy').read_bytes() == (destination / f'{t}.npy').read_bytes()
@@ -166,6 +169,7 @@ def test_lap_alias_saved_metadata_and_reuse(tmp_path, solver):
         tracker = cellSegTrack(source, str(destination), tracking_args=args)
         tracker.import_segmentation(labels, axes='TZYX')
         tracker.track()
+        destination = Path(tracker.path_to_save)
         metadata_path = destination / 'metadata.json'
         metadata = json.loads(metadata_path.read_bytes())
         resolved = fill_tracking_args(args)

@@ -1,4 +1,5 @@
 """Public and persistence parity for a named singleton segmentation source."""
+from pathlib import Path
 
 import inspect
 import pickle
@@ -138,6 +139,7 @@ def test_singleton_matches_dictionary_end_to_end(tmp_path, capsys, layout, workf
         assert tracker.metadata.args["seg_args"]["compute_center_method"] == "centroid"
         assert tracker.metadata.args["seg_args"]["model"] is None
         tracker.track()
+        destination = Path(tracker.path_to_save)
         tracker.load()
         tracked = result_bytes(destination)
         assert tracker._seg_args["model"] is predictor

@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -94,6 +95,8 @@ def test_tracking_and_reopening_saved_observations(tmp_path, method, local_label
         tracker.track()
 
     changes = substitute.call_args.args[3]
+    results = Path(tracker.path_to_save)
+    paths = [results / path.name for path in paths]
     # The correspondence uses logical labels, one below the positive raster values.
     expected_changes = []
     for local, tracked in zip(local_labels, tracked_labels):
@@ -159,6 +162,7 @@ def test_tracking_label_capacity_after_empty_observation(tmp_path, method, exhau
         assert [path.read_bytes() for path in [*paths, results / "metadata.json"]] == before
     else:
         tracker.track()
+        paths = [Path(tracker.path_to_save) / path.name for path in paths]
         expected = segmented.copy()
         expected[1, 0, 2:5, 2:5] = MAX_CELL_LABEL
         expected[3, 0, 2:5, 2:5] = MAX_CELL_LABEL + 1

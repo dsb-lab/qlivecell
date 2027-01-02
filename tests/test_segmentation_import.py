@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -154,6 +155,7 @@ def test_track_imported_results_with_empty_observations(tmp_path, method, all_em
     mapping = tracker.import_segmentation(observations, axes="YX")
     assert mapping == ([{}, {70_000: 1}, {80_000: 2}, {}, {70_000: 3}, {}] if not all_empty else [{}]*6)
     tracker.track()
+    results = Path(tracker.path_to_save)
     rasters = [np.load(results / f"{t}.npy") for t in range(6)]
     np.testing.assert_array_equal(np.array(rasters) > 0, native > 0)
     if not all_empty:

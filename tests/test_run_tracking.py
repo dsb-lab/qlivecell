@@ -1,4 +1,3 @@
-import json
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -87,7 +86,7 @@ def test_run_tracks_adjacent_observations(tmp_path, capsys, units, method, local
 
 
 @pytest.mark.parametrize("method", ["greedy", "hungarian"])
-def test_run_preserves_segmentation_when_tracking_calibration_is_missing(tmp_path, capsys, method):
+def test_run_does_not_publish_when_tracking_calibration_is_missing(tmp_path, capsys, method):
     labels = np.zeros((2, 1, 8, 12), dtype=np.uint16)
     labels[0, 0, 2:5, 2:5] = 4
     labels[1, 0, 2:5, 3:6] = 7
@@ -108,10 +107,7 @@ def test_run_preserves_segmentation_when_tracking_calibration_is_missing(tmp_pat
             tracker.run()
         tracking.assert_not_called()
 
-    np.testing.assert_array_equal([np.load(results / f"{t}.npy") for t in range(2)], labels)
-    metadata = json.loads((results / "metadata.json").read_text())
-    assert metadata["times"] == 2 and metadata["source"]["files"] == [source.name]
-    assert metadata["calibration"]["voxel_size_um"] == [None, None, None]
-    assert metadata["args"]["seg_args"]["model"] is None
+    assert sorted(path.name for path in results.iterdir()) == ["backup"]
+    assert not list(tmp_path.glob(".qlivecell-result-*"))
     assert "TRACKING FINISHED" not in capsys.readouterr().out
     assert source.read_bytes() == original_bytes

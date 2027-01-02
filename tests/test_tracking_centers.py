@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -180,12 +181,13 @@ def test_pure_geometry_track_skips_image_reads_and_preserves_saved_data(tmp_path
           patch.object(workflow, 'prepare_labels_stack_for_tracking', side_effect=AssertionError('legacy outlines')),
           patch.object(tracking_tools, 'quickhull_2d', side_effect=AssertionError('unused outlines'))):
         tracker.track()
-    tracked = np.stack([np.load(destination / f'{t}.npy') for t in range(4)])
+    tracked_destination = Path(tracker.path_to_save)
+    tracked = np.stack([np.load(tracked_destination / f'{t}.npy') for t in range(4)])
     assert tracked[0, 0, 3, 2] == tracked[1, 0, 3, 2] != tracked[3, 0, 3, 2]
     assert tracked[0, 0, 8, 12] == tracked[1, 0, 8, 12] != tracked[3, 0, 8, 12]
     np.testing.assert_array_equal(tracked != 0, labels != 0)
     assert (destination / 'metadata.json').read_bytes() == metadata
-    reopened = cellSegTrack(source, str(destination))
+    reopened = cellSegTrack(source, str(tracked_destination))
     reopened.load()
     assert reopened._seg_args['model'] is None
     assert source.read_bytes() == original
@@ -204,6 +206,7 @@ def test_fractional_axial_centers_are_compared_without_rounding(tmp_path, units,
     tracker = cellSegTrack(source, str(destination), calibration={'voxel_size_um': [2., .7, .4]}, tracking_args=args)
     tracker.import_segmentation(labels, axes='TZYX')
     tracker.track()
+    destination = Path(tracker.path_to_save)
     physical_link = np.load(destination / '0.npy')[0, 3, 4] == np.load(destination / '1.npy')[0, 3, 4]
     assert bool(physical_link) is linked
 
@@ -331,6 +334,7 @@ def test_historical_and_explicit_defaults_track_different_sections(tmp_path, sel
     tracker = cellSegTrack(source, str(destination), tracking_args=args)
     tracker.import_segmentation(labels, axes='TZYX')
     tracker.track()
+    destination = Path(tracker.path_to_save)
     tracked = [np.load(destination / f'{t}.npy') for t in range(2)]
     np.testing.assert_array_equal(np.asarray(tracked) > 0, labels > 0)
     assert bool(tracked[0][0, 3, 4] == tracked[1][0, 3, 4]) is linked

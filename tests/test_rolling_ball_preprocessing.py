@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from weakref import ref
@@ -276,6 +277,7 @@ def test_rolling_ball_adapter_preserves_native_tracks(tmp_path, method, scope):
     assert len(calls) == seen and all(previous() is None for previous in calls)
     with patch("qlivecell.celltrack.celltrack.get_labels_centers", wraps=get_labels_centers) as measure:
         tracker.track()
+    results = Path(tracker.path_to_save)
     for t, call in enumerate(measure.call_args_list):
         np.testing.assert_array_equal(call.args[0], native[t:t + 2, :, 1])
     tracker.load()

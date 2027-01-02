@@ -1,5 +1,6 @@
 import json
 from fractions import Fraction
+from pathlib import Path
 from shutil import copytree
 from unittest.mock import patch
 
@@ -71,7 +72,7 @@ def assert_linked_masks(results, masks):
 
 @pytest.mark.parametrize("method", NATIVE_METHODS)
 @pytest.mark.parametrize("filename", ["metadata.json", "info.json"])
-def test_track_updates_only_existing_tracking_settings(saved_segmentation, method, filename):
+def test_track_records_child_settings_without_rewriting_parent_metadata(saved_segmentation, method, filename):
     source, results, masks = saved_segmentation
     metadata = save_tools.load_metadata(results)
     metadata.mito_cells = [[[0, 0], [1, 1], [2, 1]]]
@@ -83,17 +84,21 @@ def test_track_updates_only_existing_tracking_settings(saved_segmentation, metho
     if filename == "info.json":
         (results / "metadata.json").rename(metadata_file)
     expected = json.loads(metadata_file.read_text())
+    parent_bytes = metadata_file.read_bytes()
     assert expected["args"]["track_args"]["method"] == "greedy"
     experiment = cellSegTrack(source, str(results), tracking_args=tracking_args(method))
 
     experiment.track()
 
-    assert_linked_masks(results, masks)
+    child = Path(experiment.path_to_save)
+    assert_linked_masks(child, masks)
     assert experiment._track_args["method"] == method
     assert experiment.metadata.args["track_args"] == experiment._track_args
     expected["args"]["track_args"] = experiment._track_args
-    assert json.loads((results / "metadata.json").read_text()) == expected
-    assert not (results / "info.json").exists()
+    expected.update(mito_cells=[], apo_cells=[], blocked_cells=[], nactions=0)
+    assert json.loads((child / "metadata.json").read_text()) == expected
+    assert metadata_file.read_bytes() == parent_bytes
+    assert not (child / "info.json").exists()
 
 
 @pytest.mark.parametrize("method", NATIVE_METHODS)
@@ -105,7 +110,8 @@ def test_reopen_copied_greedy_result_with_resolved_settings(tmp_path, saved_segm
     experiment = cellSegTrack(source, str(results), tracking_args=tracking_args(method))
 
     experiment.track()
-    reopened = cellSegTrack(source, str(results))
+    child = Path(experiment.path_to_save)
+    reopened = cellSegTrack(source, str(child))
     reopened.load()
 
     assert reopened.metadata.args["track_args"] == experiment._track_args
@@ -114,7 +120,7 @@ def test_reopen_copied_greedy_result_with_resolved_settings(tmp_path, saved_segm
     assert list(cell.times) == [0, 1, 2]
     for t, frame in enumerate(masks):
         np.testing.assert_array_equal(cell.masks[t][0][:, ::-1], np.argwhere(frame[0] > 0))
-    assert_linked_masks(results, masks)
+    assert_linked_masks(child, masks)
     assert {p.name: p.read_bytes() for p in base.iterdir() if p.is_file()} == original
 
 
@@ -123,9 +129,12 @@ def test_track_with_no_metadata_keeps_working(saved_segmentation, method):
     source, results, masks = saved_segmentation
     (results / "metadata.json").unlink()
 
-    cellSegTrack(source, str(results), tracking_args=tracking_args(method)).track()
+    experiment = cellSegTrack(source, str(results), tracking_args=tracking_args(method))
+    experiment.track()
 
-    assert_linked_masks(results, masks)
+    child = Path(experiment.path_to_save)
+    assert_linked_masks(child, masks)
+    assert save_tools.load_metadata(child).args["track_args"] == experiment._track_args
     assert not (results / "metadata.json").exists()
     assert not (results / "info.json").exists()
 
@@ -147,7 +156,7 @@ def test_partial_raster_write_failure_keeps_previous_metadata(saved_segmentation
         with pytest.raises(OSError, match="injected raster write failure"):
             experiment.track()
 
-    assert [int(np.load(results / f"{t}.npy").max()) for t in range(3)] == [1, 1, 3]
+    assert [int(np.load(results / f"{t}.npy").max()) for t in range(3)] == [1, 2, 3]
     assert metadata_file.read_bytes() == previous
 
 
@@ -165,7 +174,8 @@ def test_metadata_replace_failure_keeps_previous_metadata(saved_segmentation, fi
         with pytest.raises(OSError, match="injected metadata replace failure"):
             experiment.track()
 
-    assert_linked_masks(results, masks)
+    for t, mask in enumerate(masks):
+        np.testing.assert_array_equal(np.load(results / f"{t}.npy"), (mask > 0) * (t + 1))
     assert metadata_file.read_bytes() == previous
     assert experiment.metadata is initial_metadata
     assert not list(results.glob(".metadata-*"))
@@ -228,6 +238,7 @@ def test_fractional_limit_records_the_value_used_by_tracking(tmp_path, saved_seg
 
     with patch.object(experiment, "_track_sequence", wraps=experiment._track_sequence) as associate:
         experiment.track()
+    results = Path(experiment.path_to_save)
 
     effective_limit = associate.call_args.args[1]
     assert type(effective_limit) is float

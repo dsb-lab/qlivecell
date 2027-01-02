@@ -1,3 +1,4 @@
+from pathlib import Path
 import numpy as np
 import pytest
 from qlivecell.celltrack.core.tracking.assignment import assignment_correspondence
@@ -51,6 +52,7 @@ def test_public_motion_uses_configured_metric_and_solver(tmp_path, metric, solve
     tracker = cellSegTrack(source, str(destination), tracking_args=settings, calibration=calibration)
     tracker.import_segmentation(labels, axes='TZYX')
     tracker.track()
+    destination = Path(tracker.path_to_save)
     output = np.stack([np.load(destination / f'{t}.npy') for t in range(3)])
     np.testing.assert_array_equal(output > 0, labels > 0)
     # The first observed axial step is 2 um. Euclidean can
@@ -184,6 +186,7 @@ def test_public_timing_metadata_and_failure_before_relabel(tmp_path, timing):
         assert [path.read_bytes() for path in sorted(output.glob('*.npy'))] == original
     else:
         tracker.track()
+        output = Path(tracker.path_to_save)
         results = np.stack([np.load(output / f'{index}.npy') for index in range(len(labels))])
         np.testing.assert_array_equal(results[:, 0] > 0, labels > 0)
         assert [int(raster.max()) for raster in results] == [1, 1, 1]

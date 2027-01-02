@@ -111,6 +111,7 @@ class TestTrackingCapacity(unittest.TestCase):
                 tracker, paths, raw = self.make_saved_movie(Path(directory), method, exhaust=False)
                 before = paths[0].read_bytes()
                 tracker.track()
+                paths = [Path(tracker.path_to_save) / path.name for path in paths]
                 expected = raw.copy()
                 expected[raw == 2] = MAX_CELL_LABEL
                 expected[raw == 3] = MAX_CELL_LABEL + 1

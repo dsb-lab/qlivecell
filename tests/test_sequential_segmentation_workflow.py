@@ -278,7 +278,9 @@ def test_late_failure_preserves_active_state_and_cleans_stage(tmp_path, failure)
         calls.append(True)
         result, report = combine_segmentations(rasters, **kwargs)
         if len(calls) == 2:
-            assert len(list(output.glob(".combined-*/*.npy"))) == 1
+            draft = Path(ct.path_to_save)
+            assert draft != output
+            assert len(list(draft.glob(".combined-*/*.npy"))) == 1
             assert not list(output.glob("*.npy"))
             if failure == "operation":
                 raise RuntimeError("late operation failure")
@@ -297,6 +299,7 @@ def test_late_failure_preserves_active_state_and_cleans_stage(tmp_path, failure)
         ct.segment()
     assert len(calls) == (3 if failure == "publication" else 2)
     assert list(output.iterdir()) == [output/"backup"]
+    assert Path(ct.path_to_save) == output and not list(tmp_path.glob(".qlivecell-result-*"))
     assert ct.metadata is metadata and ct.hyperstack is active and image.read_bytes() == original_bytes
 
 

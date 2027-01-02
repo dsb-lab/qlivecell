@@ -1,4 +1,5 @@
 """Directed Greedy eligibility, tie and saved-raster regressions."""
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -95,6 +96,7 @@ def test_public_tracking_preserves_geometry_and_chooses_allowed_long_link(tmp_pa
                            calibration={"voxel_size_um": (.75, .5, .9)} if physical else None)
     mapping = tracker.import_segmentation(labels, label_scope="stack", axes="TZYX")
     tracker.track()
+    path = Path(tracker.path_to_save)
     saved = np.stack([np.load(path / f"{index}.npy") for index in range(2)])
     np.testing.assert_array_equal(saved > 0, labels > 0)
     assert np.unique(saved[labels == 90]).tolist() == [mapping[0][9]]

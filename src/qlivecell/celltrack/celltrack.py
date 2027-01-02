@@ -3,11 +3,14 @@ import time
 import warnings
 from collections import deque
 from collections.abc import Mapping
+from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone
+from errno import EEXIST, ENOTEMPTY
 from inspect import signature
 from numbers import Integral, Real
 from shutil import copy2, rmtree
+from stat import S_IMODE, S_IWUSR
 from tempfile import TemporaryDirectory, mkdtemp
 
 import matplotlib.pyplot as plt
@@ -213,11 +216,40 @@ def _resolve_combination_operations(source_names, operations):
     return plan, uses
 
 
+def _timestamped_result_directory(base):
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stem = f"{base}-{timestamp}"
+    suffix = 1
+    while True:
+        path = stem if suffix == 1 else f"{stem}-{suffix}"
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            suffix += 1
+        else:
+            return path
+
+
+def _result_directory_is_empty(path, staging=None):
+    if not os.path.lexists(path):
+        return True
+    if os.path.islink(path):
+        return False
+    with os.scandir(path) as entries:
+        for entry in entries:
+            if staging is not None and entry.name == os.path.basename(staging):
+                continue
+            if entry.name == "backup" and entry.is_dir(follow_symlinks=False) and not os.listdir(entry.path):
+                continue
+            return False
+    return True
+
+
 class cellSegTrack(object):
     def __init__(
         self,
         pthtodata,
-        pthtosave,
+        pthtosave=None,
         segmentation_args=None,
         concatenation3D_args=None,
         tracking_args=None,
@@ -295,13 +327,19 @@ class cellSegTrack(object):
         self.save_cells = True
         self._editable_batch_loaded = False
         self._tracking_from_run = False
+        self._result_draft_active = False
         self.path_to_data = os.path.abspath(pthtodata)
 
-        # Directory in which to save results. If folder does not exist, it will be created on pthtosave
-        self.path_to_save = correct_path(pthtosave)
+        if pthtosave is None:
+            acquisition = self.path_to_data
+            if os.path.isfile(acquisition):
+                acquisition = os.path.splitext(acquisition)[0]
+            self._result_base = f"{acquisition}-results"
+            pthtosave = _timestamped_result_directory(self._result_base)
+        else:
+            self._result_base = os.path.abspath(pthtosave)
+        self.path_to_save = correct_path(os.path.abspath(pthtosave))
         self.path_to_backup = self.path_to_save + "backup"
-        if combined_sources is not None:
-            self._check_combined_destination()
 
         printfancy("path to data = {}".format(self.path_to_data))
         printfancy("path to save = {}".format(self.path_to_save))
@@ -354,7 +392,8 @@ class cellSegTrack(object):
             self._combined_uses = uses
             self._combined_output = plan[-1][2]
         check_or_create_dir(self.path_to_save)
-        check_or_create_dir(self.path_to_backup)
+        if _result_directory_is_empty(os.path.normpath(self.path_to_save)):
+            check_or_create_dir(self.path_to_backup)
 
         # list of cells used by the pickers
         self.list_of_cells = []
@@ -852,26 +891,83 @@ class cellSegTrack(object):
         self.jitcells_selected = self.jitcells
         self._editable_batch_loaded = True
 
-    def run(self):
-        if self.total_times > 1 and self._track_args["method"] == "trackastra":
-            saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
-            self._check_trackastra_ready(saved_metadata)
-
-        self.segment()
-
-        if self.total_times > 1:
-            # run() tracks the segmentation it just wrote before reopening it.
-            self._tracking_from_run = True
+    @contextmanager
+    def _new_result(self, *, reuse_empty=False):
+        previous_attributes = vars(self).copy()
+        destination = os.path.normpath(self.path_to_save)
+        reuse_empty = reuse_empty and _result_directory_is_empty(destination)
+        with TemporaryDirectory(dir=os.path.dirname(self._result_base), prefix=".qlivecell-result-") as work:
+            draft = os.path.join(work, "result")
+            os.makedirs(os.path.join(draft, "backup"))
+            self.path_to_save = correct_path(draft)
+            self.path_to_backup = self.path_to_save + "backup"
+            self._result_draft_active = True
             try:
-                self.track()
+                yield
+                if reuse_empty and _result_directory_is_empty(destination):
+                    try:
+                        os.rmdir(os.path.join(destination, "backup"))
+                    except FileNotFoundError:
+                        pass
+                    except OSError as error:
+                        if error.errno != ENOTEMPTY:
+                            raise
+                    try:
+                        os.rename(draft, destination)
+                    except OSError as error:
+                        if error.errno not in (EEXIST, ENOTEMPTY):
+                            raise
+                    else:
+                        return
+                destination = _timestamped_result_directory(self._result_base)
+                try:
+                    os.rename(draft, destination)
+                except OSError:
+                    os.rmdir(destination)
+                    raise
+            except BaseException:
+                destination = os.path.normpath(previous_attributes["path_to_save"])
+                # Restore the previous batch attributes replaced by this workflow.
+                vars(self).clear()
+                vars(self).update(previous_attributes)
+                raise
             finally:
-                self._tracking_from_run = False
-            printclear(3)
-            print("###############           TRACKING FINISHED           ################")
-            printfancy()
+                self.path_to_save = correct_path(destination)
+                self.path_to_backup = self.path_to_save + "backup"
+                self._result_draft_active = False
 
-        self.metadata = self.init_metadata()
-        self.load(restore_metadata=False)
+    def _check_segmentation_destination(self):
+        if self._editable_batch_loaded and (
+            self.nactions or self.mitotic_events or self.apoptotic_events or self.blocked_cells
+            or any(len(changes) for changes in self.label_correspondance_T)
+            or any(len(changes) for changes in self.label_correspondance_T_subs)
+        ):
+            raise ValueError("Finish editing and use a fresh cellSegTrack object for a new run.")
+        saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
+        if saved_metadata is not None:
+            self._check_saved_calibration(saved_metadata)
+
+    def run(self):
+        self._check_segmentation_destination()
+        if self.total_times > 1 and self._track_args["method"] == "trackastra":
+            self._check_trackastra_ready(None)
+
+        with self._new_result(reuse_empty=True):
+            self.metadata = self.init_metadata()
+            self.segment()
+
+            if self.total_times > 1:
+                self._tracking_from_run = True
+                try:
+                    self.track()
+                finally:
+                    self._tracking_from_run = False
+                printclear(3)
+                print("###############           TRACKING FINISHED           ################")
+                printfancy()
+
+            self.metadata = self.init_metadata()
+            self.load(restore_metadata=False)
 
     def load(self, restore_metadata=True, batch_args=None):
         if batch_args is not None:
@@ -1087,15 +1183,8 @@ class cellSegTrack(object):
 
     def _check_combined_destination(self, staging=None):
         """Require an empty results directory apart from its ordinary empty backup folder."""
-        if not os.path.lexists(os.path.normpath(self.path_to_save)):
-            return
-        with os.scandir(self.path_to_save) as entries:
-            for entry in entries:
-                if staging is not None and entry.name == os.path.basename(staging):
-                    continue
-                if entry.name == "backup" and entry.is_dir(follow_symlinks=False) and not os.listdir(entry.path):
-                    continue
-                raise FileExistsError("Combined segmentation requires a fresh results directory.")
+        if not _result_directory_is_empty(os.path.normpath(self.path_to_save), staging):
+            raise FileExistsError("Combined segmentation requires a fresh results directory.")
 
     def _segment_combined(self):
         """Combine native predictions one observation at a time and publish final rasters only."""
@@ -1349,15 +1438,27 @@ class cellSegTrack(object):
                 rmtree(backup)
 
     def segment(self):
+        if self._result_draft_active:
+            self._segment_current_result()
+            return
+
+        if self._editable_batch_loaded:
+            raise ValueError(
+                "This object has a loaded editable batch. "
+                "Use a fresh cellSegTrack object for standalone segmentation."
+            )
+
+        self._check_segmentation_destination()
+        with self._new_result(reuse_empty=True):
+            self.metadata = self.init_metadata()
+            self._segment_current_result()
+
+    def _segment_current_result(self):
         if hasattr(self, "_combined_sources"):
             self._segment_combined()
             return
         if self._seg_args["method"] is None:
             raise Exception("no segmentation method provided")
-
-        saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
-        if saved_metadata is not None:
-            self._check_saved_calibration(saved_metadata)
 
         input_channels = self._seg_args["input_channels"]
         if input_channels is None:
@@ -1677,6 +1778,28 @@ class cellSegTrack(object):
         saved_metadata = load_metadata(self.path_to_save, missing_ok=True)
         if saved_metadata is not None:
             self._check_saved_calibration(saved_metadata)
+        if self._tracking_from_run:
+            self._track_current_result(saved_metadata)
+            return
+        if self._track_args["method"] == "trackastra":
+            self._check_trackastra_ready(None)
+        parent = self.path_to_save
+        _check_label_raster_shapes(parent, self.source_indices, (self.slices, *self.stack_dims))
+        with self._new_result():
+            for index in self.source_indices:
+                filename = f"{index}.npy"
+                child_raster = os.path.join(self.path_to_save, filename)
+                copy2(os.path.join(parent, filename), child_raster)
+                os.chmod(child_raster, S_IMODE(os.stat(child_raster).st_mode) | S_IWUSR)
+            metadata = self.init_metadata() if saved_metadata is None else saved_metadata
+            metadata.mito_cells = []
+            metadata.apo_cells = []
+            metadata.blocked_cells = []
+            metadata.nactions = 0
+            save_metadata(metadata, self.path_to_save)
+            self._track_current_result(metadata)
+
+    def _track_current_result(self, saved_metadata):
         if self._track_args["method"] == "trackastra":
             self._track_trackastra(saved_metadata)
             return
@@ -2062,6 +2185,7 @@ class cellSegTrack(object):
 
     def update_labels(self, backup=True):
         if backup:
+            check_or_create_dir(self.path_to_backup)
             backup_results(self.path_to_save, self.path_to_backup)
         else:
             _resolve_metadata_path(self.path_to_save)

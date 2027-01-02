@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from itertools import product
 
 import numpy as np
@@ -127,13 +128,14 @@ def test_public_mixed_metrics_reuse_saved_settings(tmp_path, metric, slices, sol
     assert args.get('solver') == solver
     assert fill_tracking_args(args) == args
     experiment.track()
-    observed = np.stack([np.load(tmp_path / 'output' / f'{t}.npy') for t in range(4)])
+    output = Path(experiment.path_to_save)
+    observed = np.stack([np.load(output / f'{t}.npy') for t in range(4)])
     expected = np.zeros_like(labels)
     for t, mapping in enumerate([{15: 1, 81: 2}, {81: 1, 15: 2}, {}, {81: 3}]):
         for key, value in mapping.items():
             expected[t][labels[t] == key] = value
     np.testing.assert_array_equal(observed, expected)
-    reopened = cellSegTrack(source, str(tmp_path / 'output'), tracking_args=args)
+    reopened = cellSegTrack(source, str(output), tracking_args=args)
     reopened.load()
     assert reopened._seg_args['model'] is None
     assert reopened.metadata.args['track_args'] == args
@@ -141,8 +143,9 @@ def test_public_mixed_metrics_reuse_saved_settings(tmp_path, metric, slices, sol
     replay = cellSegTrack(source, str(tmp_path / 'replay'), tracking_args=reopened.metadata.args['track_args'])
     assert replay.import_segmentation(labels, axes='TZYX') == initial
     replay.track()
+    replay_result = Path(replay.path_to_save)
     for t in range(4):
-        assert (tmp_path / 'replay' / f'{t}.npy').read_bytes() == (tmp_path / 'output' / f'{t}.npy').read_bytes()
+        assert (replay_result / f'{t}.npy').read_bytes() == (output / f'{t}.npy').read_bytes()
     assert source.read_bytes() == raw
 
 

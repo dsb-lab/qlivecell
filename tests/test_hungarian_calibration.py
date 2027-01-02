@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -152,6 +153,7 @@ def test_hungarian_physical_and_native_workflows_preserve_geometry(tmp_path, uni
                                           "cost_attributes": ["distance"], "cost_ratios": [1.]})
     with patch.object(celltrack, "tracking_distances", wraps=tracking.tracking_distances) as resolve:
         tracker.track()
+        results = Path(tracker.path_to_save)
     assert resolve.call_count == 1
     expected = labels.copy()
     expected[labels == matched] = 11

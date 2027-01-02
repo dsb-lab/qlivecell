@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -106,6 +107,46 @@ def test_track_refuses_loaded_empty_batch(tmp_path, moving_cell):
     assert_tracking_refused(obj, results)
 
 
+def test_standalone_segmentation_refuses_loaded_empty_batch(tmp_path, moving_cell):
+    source, masks = moving_cell
+    results = tmp_path / "results"
+    detected = []
+
+    def predict(volume):
+        labels = segmentation_from_image(volume)
+        detected.append(labels)
+        return labels
+
+    obj = cellSegTrack(source, str(results), tracking_args=lap_settings(),
+                       batch_args={"batch_size": 1, "batch_overlap": 0},
+                       segmentation_args={"method": "custom3D", "model": predict})
+    saved = masks.copy()
+    saved[0] = 0
+    assert masks[0].any()
+    obj.import_segmentation(saved, label_scope="stack", axes="TZYX")
+    obj.load()
+    assert obj._editable_batch_loaded and obj.batch_times_list_global == [0]
+    assert len(obj.jitcells) == 0 and obj.nactions == 0
+
+    before = result_files(results)
+    paths = sorted(tmp_path.rglob("*"))
+    selection = (obj.path_to_save, obj.path_to_backup)
+    state = editor_state(obj)
+    cells, selected, metadata = obj.jitcells, obj.jitcells_selected, obj.metadata
+    message = r"loaded editable batch\. Use a fresh cellSegTrack object for standalone segmentation"
+    with patch.object(obj, "_new_result", wraps=obj._new_result) as drafts:
+        with pytest.raises(ValueError, match=message):
+            obj.segment()
+
+    drafts.assert_not_called()
+    assert detected == []
+    assert result_files(results) == before and sorted(tmp_path.rglob("*")) == paths
+    assert (obj.path_to_save, obj.path_to_backup) == selection
+    assert obj._editable_batch_loaded and not obj._result_draft_active
+    assert editor_state(obj) == state
+    assert obj.jitcells is cells and obj.jitcells_selected is selected and obj.metadata is metadata
+
+
 @pytest.mark.parametrize("save_current_batch", [False, True])
 def test_track_preserves_annotations_and_pending_edits(tmp_path, save_current_batch):
     masks = np.zeros((5, 1, 12, 16), dtype=np.uint16)
@@ -147,6 +188,7 @@ def test_track_before_loading_saved_segmentation(tmp_path, moving_cell, start):
         obj.import_segmentation(masks, label_scope="stack", axes="TZYX")
 
     obj.track()
+    results = Path(obj.path_to_save)
     obj.load()
     (cell,) = obj.jitcells
     assert list(cell.times) == [0, 1]
@@ -172,6 +214,7 @@ def test_run_twice_tracks_with_new_settings_and_reopens(tmp_path, moving_cell):
     obj._track_args["max_lateral_displacement"] = 0.5
     obj.run()
 
+    results = Path(obj.path_to_save)
     assert {cell.label: list(cell.times) for cell in obj.jitcells} == {0: [0], 1: [1]}
     np.testing.assert_array_equal(np.load(results / "0.npy"), masks[0] > 0)
     np.testing.assert_array_equal(np.load(results / "1.npy"), 2 * (masks[1] > 0))

@@ -204,6 +204,8 @@ def test_trackastra_preflight_leaves_result_bytes_unchanged(tmp_path, run_movie,
         tracking["model"] = runtime_model(backend)
     experiment = cellSegTrack(source, str(results), segmentation_args=segmentation, tracking_args=tracking)
     assert not experiment.mitotic_events
+    if curated:
+        experiment.mitotic_events = metadata.mito_cells
     error = "without saved or active curator annotations" if curated else "Supply a model"
     with pytest.raises(ValueError, match=error):
         getattr(experiment, entry_point)()
@@ -362,6 +364,7 @@ def test_public_workflow_ignores_filtered_masks_and_reopens_without_model(tmp_pa
     backend.calls.clear()
     backend.graph = valid_graph
     experiment.track()
+    target = Path(experiment.path_to_save)
     seen_images, seen_masks, passed_options = backend.calls[0]
     np.testing.assert_array_equal(seen_images, images[:, :, 1])
     np.testing.assert_array_equal(seen_masks, observations)

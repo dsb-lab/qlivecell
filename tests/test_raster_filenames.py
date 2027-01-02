@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -63,6 +64,8 @@ def test_source_names_do_not_change_tracked_rasters(tmp_path, name_format, start
         with patch.object(celltrack, "substitute_labels", wraps=celltrack.substitute_labels) as substitute:
             tracker.track()
         changes = substitute.call_args.args[3]
+        results = Path(tracker.path_to_save)
+        paths = [results / path.name for path in paths]
         expected_changes = [[[0, 1], [1, 0]] if t % 2 else [] for t in range(total)]
         assert [sorted(table.tolist()) for table in changes] == expected_changes
         np.testing.assert_array_equal([np.load(path) for path in paths], tracked)

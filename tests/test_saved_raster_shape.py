@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -194,6 +195,7 @@ def test_valid_tracking_navigation_and_flush_preserve_geometry(tmp_path, saved_m
     np.save(paths[1], swapped[rasters[1]])
 
     tracker.track()
+    paths = [Path(tracker.path_to_save) / path.name for path in paths]
     np.testing.assert_array_equal([np.load(path) for path in paths], rasters)
     tracker.load()
     tracker.label_correspondance_T_subs[2] = np.array([[0, 1], [1, 0]], dtype=np.uint16)

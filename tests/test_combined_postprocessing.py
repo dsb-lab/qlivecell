@@ -1,5 +1,6 @@
 """Public multi-source postprocessing and native-raster composition."""
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -235,14 +236,15 @@ def test_active_combination_does_not_replace_existing_destination(tmp_path):
     source, _ = prep_inputs(tmp_path, [(labels, labels)])
     destination = tmp_path / "results"
     settings = simple_sources()
-    settings[0]["model"] = lambda image: pytest.fail("ran inference")
     experiment = cellSegTrack(source, str(destination), analysis_channel=0, segmentation_args=settings,
                               combined_segmentation_args=combine_step("a", "b"),
                               postprocessing_args=[filter_step("area", 6)])
     (destination / "0.npy").write_bytes(b"existing results")
     prior = result_bytes(destination)
-    with pytest.raises(FileExistsError, match="fresh results directory"):
-        experiment.segment()
+    experiment.segment()
+    selected = Path(experiment.path_to_save)
+    assert selected != destination and selected.parent == destination.parent
+    assert np.load(selected / "0.npy").shape == labels.shape
     assert result_bytes(destination) == prior
 
 

@@ -1,4 +1,5 @@
 """Public single-source workflow parity and failure checks."""
+from pathlib import Path
 
 from copy import deepcopy
 from unittest.mock import patch
@@ -267,6 +268,7 @@ def test_empty_observation_tracking_and_model_free_reopening(tmp_path, tracking)
     with patch.object(workflow, "postprocess_labels", side_effect=AssertionError("unexpected processing")):
         model_free.track()
         model_free.load()
+        destination = Path(model_free.path_to_save)
     tracked = np.stack([read_result(destination, t) for t in range(3)])
     np.testing.assert_array_equal(tracked > 0, np.asarray(original_masks) > 0)
     assert [(cell.label, list(cell.times)) for cell in model_free.jitcells] == [(0, [0]), (1, [2])]
@@ -360,7 +362,7 @@ def test_late_postprocessing_failure_leaves_previous_files_intact(tmp_path, reru
 
 
 @pytest.mark.parametrize("existing", ["fresh", "canonical", "legacy"])
-def test_publication_failure_restores_previous_results(tmp_path, existing):
+def test_draft_publication_failure_preserves_previous_results(tmp_path, existing):
     labels = np.zeros((2, 21, 30), np.uint16)
     labels[:, 5:13, 6:14] = 5
     source, _ = write_source(tmp_path, labels, "TYX")
@@ -377,7 +379,7 @@ def test_publication_failure_restores_previous_results(tmp_path, existing):
     replace = workflow.os.replace
 
     def fail_on_second_raster(origin, target):
-        if str(target) == str(destination / "1.npy"):
+        if Path(target) == Path(tracker.path_to_save) / "1.npy":
             raise OSError("test publication failure")
         return replace(origin, target)
 
@@ -385,11 +387,17 @@ def test_publication_failure_restores_previous_results(tmp_path, existing):
         with pytest.raises(OSError, match="test publication failure"):
             tracker.segment()
     assert result_bytes(destination) == before
-    assert not list(destination.glob(".postprocessing-*"))
+    assert Path(tracker.path_to_save) == destination
+    assert not list(tmp_path.glob(".qlivecell-result-*"))
     tracker.segment()
-    assert (destination / "metadata.json").is_file()
-    assert not (destination / "info.json").exists()
-    assert np.count_nonzero(read_result(destination)) == 36
+    selected = Path(tracker.path_to_save)
+    if existing == "fresh":
+        assert selected == destination
+    else:
+        assert selected != destination and result_bytes(destination) == before
+    assert (selected / "metadata.json").is_file()
+    assert not (selected / "info.json").exists()
+    assert np.count_nonzero(read_result(selected)) == 36
 
 
 def test_disabled_combined_configuration_never_reaches_predictor(tmp_path):
@@ -413,18 +421,20 @@ def test_disabled_combined_configuration_never_reaches_predictor(tmp_path):
     np.testing.assert_array_equal(read_result(destination)[0] > 0, labels > 0)
 
 
-def test_existing_results_can_be_replaced_without_hardlinks(tmp_path):
+def test_inner_publication_uses_copy_when_hardlinks_are_unavailable(tmp_path):
     labels = np.zeros((18, 22), np.uint16)
     labels[6:12, 8:14] = 2
     source, _ = write_source(tmp_path, labels, "YX")
     method = dict(method="custom2D", model=lambda plane: (plane[0] > 1).astype(np.uint16))
     destination = tmp_path / "result"
     cellSegTrack(source, str(destination), segmentation_args=method).segment()
-    tracker = cellSegTrack(source, str(destination), segmentation_args=method, postprocessing_args=[
+    staged = tmp_path / "postprocessed"
+    cellSegTrack(source, str(staged), segmentation_args=method, postprocessing_args=[
         dict(method="erosion", radius=1, radius_units="px"),
-    ])
+    ]).segment()
+    tracker = cellSegTrack(source, str(destination), segmentation_args=method)
     with patch.object(workflow.os, "link", side_effect=OSError("hard links unavailable")):
-        tracker.segment()
+        tracker._publish_postprocessed_segmentation(str(staged))
     assert np.count_nonzero(read_result(destination)) == 16
 
 
@@ -436,9 +446,11 @@ def test_failed_rollback_retains_and_reports_recovery_directory(tmp_path):
     destination = tmp_path / "result"
     cellSegTrack(source, str(destination), segmentation_args=method).segment()
     previous = result_bytes(destination)
-    tracker = cellSegTrack(source, str(destination), segmentation_args=method, postprocessing_args=[
+    staged = tmp_path / "postprocessed"
+    cellSegTrack(source, str(staged), segmentation_args=method, postprocessing_args=[
         dict(method="erosion", radius=1, radius_units="px"),
-    ])
+    ]).segment()
+    tracker = cellSegTrack(source, str(destination), segmentation_args=method)
     replace = workflow.os.replace
 
     def fail_publication_and_restoration(origin, target):
@@ -450,7 +462,7 @@ def test_failed_rollback_retains_and_reports_recovery_directory(tmp_path):
 
     with patch.object(workflow.os, "replace", side_effect=fail_publication_and_restoration):
         with pytest.raises(RuntimeError, match="publication and rollback failed") as raised:
-            tracker.segment()
+            tracker._publish_postprocessed_segmentation(str(staged))
 
     recovery, = destination.glob(".postprocessing-recovery-*")
     assert str(recovery) in str(raised.value)
